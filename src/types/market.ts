@@ -45,3 +45,14 @@ export interface FootprintCandle {
   delta: number;
   levels: Map<number, FootprintCell>; // Key = priceBin hasil pembulatan tickSize
 }
+
+export interface ChartThemeSettings {
+  background: string;
+  showGrid: boolean;
+  gridColor: string;
+  upColor: string;
+  downColor: string;
+  wickUpColor: string;
+  wickDownColor: string;
+  priceLineColor: string;
+}

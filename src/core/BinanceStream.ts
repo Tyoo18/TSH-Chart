@@ -22,6 +22,8 @@ const FSTREAM_BASE = "wss://fstream.binance.com/stream";
 export class BinanceStream {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
+  private watchdogTimer: number | null = null;
+  private lastMessageAt = 0;
   private reconnectAttempts = 0;
   private sessionId = 0;
   private isDestroyed = false;
@@ -41,11 +43,10 @@ export class BinanceStream {
 
     this.callbacks.onStatusChange("connecting");
 
-    // 1. Tarik historical klines & recent trades paralel via REST
     try {
       const [klinesRes, tradesRes] = await Promise.all([
         fetch(
-          `${FAPI_BASE}/klines?symbol=${symbol}&interval=${timeframe}&limit=200`,
+          `${FAPI_BASE}/klines?symbol=${symbol}&interval=${timeframe}&limit=250`,
         ),
         fetch(`${FAPI_BASE}/aggTrades?symbol=${symbol}&limit=60`),
       ]);
@@ -56,7 +57,7 @@ export class BinanceStream {
         const rawKlines: unknown[][] = await klinesRes.json();
         const klines: HistoricalKline[] = rawKlines.map((k) => {
           const volume = parseFloat(String(k[5]));
-          const buyVol = parseFloat(String(k[9])); // takerBuyBaseAssetVolume
+          const buyVol = parseFloat(String(k[9]));
           return {
             time: Math.floor(Number(k[0]) / 1000),
             open: parseFloat(String(k[1])),
@@ -99,8 +100,6 @@ export class BinanceStream {
     }
 
     if (currentSession !== this.sessionId || this.isDestroyed) return;
-
-    // 2. Buka WebSocket stream gabungan (aggTrade + depth20@100ms)
     this.openSocket(symbol, currentSession);
   }
 
@@ -110,18 +109,37 @@ export class BinanceStream {
 
     const ws = new WebSocket(url);
     this.ws = ws;
+    this.lastMessageAt = Date.now();
+
+    // Watchdog: paksa reconnect jika tidak ada frame masuk selama > 6 detik
+    this.clearWatchdog();
+    this.watchdogTimer = window.setInterval(() => {
+      if (session !== this.sessionId || this.isDestroyed) {
+        this.clearWatchdog();
+        return;
+      }
+      if (
+        ws.readyState === WebSocket.OPEN &&
+        Date.now() - this.lastMessageAt > 6000
+      ) {
+        console.warn("[BinanceStream] Stream bisu > 6s, memaksa reconnect...");
+        ws.close();
+      }
+    }, 2000);
 
     ws.onopen = () => {
       if (session !== this.sessionId || this.isDestroyed) {
         ws.close();
         return;
       }
+      this.lastMessageAt = Date.now();
       this.reconnectAttempts = 0;
       this.callbacks.onStatusChange("connected");
     };
 
     ws.onmessage = (event: MessageEvent<string>) => {
       if (session !== this.sessionId || this.isDestroyed) return;
+      this.lastMessageAt = Date.now();
 
       try {
         const msg = JSON.parse(event.data) as {
@@ -173,10 +191,10 @@ export class BinanceStream {
     };
 
     ws.onclose = () => {
+      this.clearWatchdog();
       if (session !== this.sessionId || this.isDestroyed) return;
       this.callbacks.onStatusChange("disconnected");
 
-      // Exponential backoff reconnect (1s -> 2s -> 4s -> max 10s)
       const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 10000);
       this.reconnectAttempts++;
       this.reconnectTimer = window.setTimeout(() => {
@@ -188,9 +206,17 @@ export class BinanceStream {
     };
   }
 
+  private clearWatchdog(): void {
+    if (this.watchdogTimer !== null) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
+
   public disconnect(): void {
     this.isDestroyed = true;
     this.sessionId++;
+    this.clearWatchdog();
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
