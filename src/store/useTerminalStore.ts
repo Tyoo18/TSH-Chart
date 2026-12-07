@@ -3,7 +3,9 @@ import type {
   BigTradesSettings,
   ChartThemeSettings,
   ConnectionStatus,
+  DeltaSettings,
   FootprintSettings,
+  IndicatorCategory,
   IndicatorId,
   IndicatorInstance,
   PairSymbol,
@@ -109,10 +111,10 @@ export function getQuickTicks(
 }
 
 const THEME_STORAGE_KEY = "tsh-chart-settings-v4";
-const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v4";
+const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v6";
 const TICK_MAP_STORAGE_KEY = "tsh-chart-tick-map-v1";
 const BIG_TRADES_STORAGE_KEY = "tsh-chart-bigtrades-v4";
-const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v4";
+const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v6";
 const SAVED_COLORS_KEY = "tsh-chart-saved-colors-v1";
 const FAV_TIMEFRAMES_KEY = "tsh-chart-fav-timeframes-v1";
 const FAV_SYMBOLS_KEY = "tsh-chart-fav-symbols-v1";
@@ -136,31 +138,29 @@ const DEFAULT_FAVORITE_SYMBOLS: string[] = [
 export const ALL_INDICATOR_CATALOG: Array<{
   id: IndicatorId;
   name: string;
+  category: IndicatorCategory;
   description: string;
 }> = [
   {
     id: "footprint",
     name: "Footprint Cluster",
+    category: "orderflow",
     description:
-      "Bid × Ask volume profile, POC & diagonal imbalance inside candles",
+      "DeepCharts-style thin candle with right-side volume/delta cluster & zoom values",
   },
   {
     id: "big_trades",
     name: "Big Trades",
+    category: "orderflow",
     description:
-      "Large aggressive order bubbles & liquidity zones (DeepCharts style)",
+      "Large aggressive order bubbles & liquidity zones (multi-threshold supported)",
   },
   {
     id: "delta",
     name: "Volume Delta",
+    category: "volumes",
     description: "Net buying vs selling pressure histogram at bottom pane",
   },
-];
-
-const DEFAULT_ACTIVE_INDICATORS: IndicatorInstance[] = [
-  { id: "footprint", name: "Footprint Cluster", visible: true },
-  { id: "big_trades", name: "Big Trades", visible: true },
-  { id: "delta", name: "Volume Delta", visible: true },
 ];
 
 export const DEFAULT_CHART_THEME: ChartThemeSettings = {
@@ -197,7 +197,7 @@ export const DEFAULT_CHART_THEME: ChartThemeSettings = {
 
 export const DEFAULT_FOOTPRINT_SETTINGS: FootprintSettings = {
   tickSize: DEFAULT_TICK_SIZE.XAUUSDT,
-  position: "overlay",
+  position: "right",
   displayMode: "bid_ask",
   barStyle: "histogram",
   showNumbers: true,
@@ -205,12 +205,13 @@ export const DEFAULT_FOOTPRINT_SETTINGS: FootprintSettings = {
   pocColor: "#facc15",
   showImbalance: true,
   imbalanceRatio: 3,
-  buyImbalanceColor: "#4ade80",
-  sellImbalanceColor: "#e879f9",
-  buyColor: "#00e600",
-  sellColor: "#7e22ce",
+  buyImbalanceColor: "#38bdf8",
+  sellImbalanceColor: "#fb7185",
+  buyColor: "#06b6d4",
+  sellColor: "#f97316",
   textColor: "#f4f4f5",
   showSummary: true,
+  summaryPosition: "bottom",
 };
 
 export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
@@ -239,6 +240,110 @@ export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
   zoneOpacity: 24,
   zoneBars: 10,
 };
+
+export const DEFAULT_DELTA_SETTINGS: DeltaSettings = {
+  upColor: "#00e600",
+  downColor: "#7e22ce",
+  opacity: 70,
+};
+
+export function formatIndicatorInstanceName(
+  inst: Pick<IndicatorInstance, "id" | "footprint" | "bigTrades" | "delta">,
+): string {
+  if (inst.id === "footprint") {
+    const fp = inst.footprint ?? DEFAULT_FOOTPRINT_SETTINGS;
+    const modeLabel =
+      fp.displayMode === "bid_ask"
+        ? "Bid×Ask"
+        : fp.displayMode === "delta"
+          ? "Delta"
+          : fp.displayMode === "delta_pct"
+            ? "Delta%"
+            : "Vol";
+    return `Footprint: ${modeLabel} (${fp.tickSize})`;
+  }
+  if (inst.id === "big_trades") {
+    const bt = inst.bigTrades ?? DEFAULT_BIG_TRADES_SETTINGS;
+    const unit = bt.inputMode === "quote_usd" ? "$" : "";
+    return `Big Trades (≥ ${unit}${bt.filterMin})`;
+  }
+  return "Volume Delta";
+}
+
+function createInstanceId(id: IndicatorId): string {
+  return `${id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function createDefaultInstance(
+  id: IndicatorId,
+  symbol: string,
+  referencePrice?: number,
+): IndicatorInstance {
+  if (id === "footprint") {
+    const footprint: FootprintSettings = {
+      ...DEFAULT_FOOTPRINT_SETTINGS,
+      tickSize: getDefaultTickSize(symbol, referencePrice),
+    };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, footprint }),
+      visible: true,
+      footprint,
+    };
+  }
+  if (id === "big_trades") {
+    const bigTrades: BigTradesSettings = {
+      ...DEFAULT_BIG_TRADES_SETTINGS,
+      filterMin: getDefaultBigTradeMin(symbol, referencePrice),
+    };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, bigTrades }),
+      visible: true,
+      bigTrades,
+    };
+  }
+  const delta: DeltaSettings = { ...DEFAULT_DELTA_SETTINGS };
+  return {
+    instanceId: createInstanceId(id),
+    id,
+    name: formatIndicatorInstanceName({ id, delta }),
+    visible: true,
+    delta,
+  };
+}
+
+const DEFAULT_ACTIVE_INDICATORS: IndicatorInstance[] = [
+  {
+    instanceId: "footprint-default",
+    id: "footprint",
+    name: formatIndicatorInstanceName({
+      id: "footprint",
+      footprint: DEFAULT_FOOTPRINT_SETTINGS,
+    }),
+    visible: true,
+    footprint: { ...DEFAULT_FOOTPRINT_SETTINGS },
+  },
+  {
+    instanceId: "big_trades-default",
+    id: "big_trades",
+    name: formatIndicatorInstanceName({
+      id: "big_trades",
+      bigTrades: DEFAULT_BIG_TRADES_SETTINGS,
+    }),
+    visible: true,
+    bigTrades: { ...DEFAULT_BIG_TRADES_SETTINGS },
+  },
+  {
+    instanceId: "delta-default",
+    id: "delta",
+    name: "Volume Delta",
+    visible: true,
+    delta: { ...DEFAULT_DELTA_SETTINGS },
+  },
+];
 
 const DEFAULT_SAVED_COLORS = [
   "#00e600",
@@ -296,7 +401,7 @@ interface TerminalState {
   connectionStatus: ConnectionStatus;
   isSidebarOpen: boolean;
   isSettingsOpen: boolean;
-  activeIndicatorModal: IndicatorId | null;
+  activeIndicatorModal: string | null; // instanceId
   sidebarWidth: number;
   domHeightPct: number;
 
@@ -314,13 +419,26 @@ interface TerminalState {
   setConnectionStatus: (status: ConnectionStatus) => void;
   toggleSidebar: () => void;
   toggleSettings: () => void;
-  openIndicatorSettings: (id: IndicatorId | null) => void;
+  openIndicatorSettings: (instanceId: string | null) => void;
   setSidebarWidth: (width: number) => void;
   setDomHeightPct: (pct: number) => void;
 
-  addIndicator: (id: IndicatorId) => void;
-  removeIndicator: (id: IndicatorId) => void;
-  toggleIndicatorVisibility: (id: IndicatorId) => void;
+  addIndicator: (id: IndicatorId) => string;
+  removeIndicator: (instanceId: string) => void;
+  toggleIndicatorVisibility: (instanceId: string) => void;
+  updateIndicatorInstance: (
+    instanceId: string,
+    payload: {
+      footprint?: Partial<FootprintSettings>;
+      bigTrades?: Partial<BigTradesSettings>;
+      delta?: Partial<DeltaSettings>;
+    },
+  ) => void;
+  replaceIndicatorInstance: (
+    instanceId: string,
+    snapshot: IndicatorInstance,
+  ) => void;
+  resetIndicatorInstance: (instanceId: string) => void;
 
   updateTheme: (partial: Partial<ChartThemeSettings>) => void;
   replaceTheme: (next: ChartThemeSettings) => void;
@@ -351,7 +469,66 @@ const initialFootprint: FootprintSettings = {
 };
 saveJson(FOOTPRINT_STORAGE_KEY, initialFootprint);
 
-export const useTerminalStore = create<TerminalState>((set) => ({
+function loadInitialIndicators(): IndicatorInstance[] {
+  const loaded = loadJson<IndicatorInstance[]>(
+    INDICATORS_STORAGE_KEY,
+    DEFAULT_ACTIVE_INDICATORS,
+  );
+  const validIds = new Set(ALL_INDICATOR_CATALOG.map((c) => c.id));
+  const sanitized = loaded
+    .filter((item) => item && validIds.has(item.id))
+    .map((item, idx) => {
+      const instanceId = item.instanceId || `${item.id}-migrated-${idx}`;
+      if (item.id === "footprint") {
+        const fp: FootprintSettings = {
+          ...DEFAULT_FOOTPRINT_SETTINGS,
+          ...(item.footprint ?? initialFootprint),
+          tickSize: sanitizeTickForSymbol(
+            INITIAL_SYMBOL,
+            item.footprint?.tickSize ?? safeInitialTick,
+          ),
+        };
+        return {
+          ...item,
+          instanceId,
+          footprint: fp,
+          name: formatIndicatorInstanceName({ id: "footprint", footprint: fp }),
+        };
+      }
+      if (item.id === "big_trades") {
+        const bt: BigTradesSettings = {
+          ...DEFAULT_BIG_TRADES_SETTINGS,
+          ...(item.bigTrades ?? {}),
+        };
+        return {
+          ...item,
+          instanceId,
+          bigTrades: bt,
+          name: formatIndicatorInstanceName({
+            id: "big_trades",
+            bigTrades: bt,
+          }),
+        };
+      }
+      const dl: DeltaSettings = {
+        ...DEFAULT_DELTA_SETTINGS,
+        ...(item.delta ?? {}),
+      };
+      return {
+        ...item,
+        instanceId,
+        delta: dl,
+        name: "Volume Delta",
+      };
+    });
+
+  return sanitized.length > 0 ? sanitized : DEFAULT_ACTIVE_INDICATORS;
+}
+
+const initialIndicators = loadInitialIndicators();
+saveJson(INDICATORS_STORAGE_KEY, initialIndicators);
+
+export const useTerminalStore = create<TerminalState>((set, get) => ({
   symbol: INITIAL_SYMBOL,
   timeframe: "1m",
   favoriteTimeframes: loadJson(FAV_TIMEFRAMES_KEY, DEFAULT_FAVORITE_TIMEFRAMES),
@@ -363,19 +540,18 @@ export const useTerminalStore = create<TerminalState>((set) => ({
   sidebarWidth: 320,
   domHeightPct: 54,
 
-  indicators: (() => {
-    const loaded = loadJson(INDICATORS_STORAGE_KEY, DEFAULT_ACTIVE_INDICATORS);
-    const validIds = new Set(ALL_INDICATOR_CATALOG.map((c) => c.id));
-    const filtered = loaded.filter((item) => validIds.has(item.id));
-    return filtered.length > 0 ? filtered : DEFAULT_ACTIVE_INDICATORS;
-  })(),
+  indicators: initialIndicators,
   theme: loadJson(THEME_STORAGE_KEY, DEFAULT_CHART_THEME),
-  footprint: initialFootprint,
+  footprint:
+    initialIndicators.find((i) => i.id === "footprint")?.footprint ??
+    initialFootprint,
   tickSizeBySymbol: {
     ...initialTickMap,
     [INITIAL_SYMBOL]: safeInitialTick,
   },
-  bigTrades: loadJson(BIG_TRADES_STORAGE_KEY, DEFAULT_BIG_TRADES_SETTINGS),
+  bigTrades:
+    initialIndicators.find((i) => i.id === "big_trades")?.bigTrades ??
+    loadJson(BIG_TRADES_STORAGE_KEY, DEFAULT_BIG_TRADES_SETTINGS),
   savedColors: loadJson(SAVED_COLORS_KEY, DEFAULT_SAVED_COLORS),
 
   setSymbol: (rawSymbol, referencePrice) =>
@@ -387,6 +563,38 @@ export const useTerminalStore = create<TerminalState>((set) => ({
           ? sanitizeTickForSymbol(symbol, savedTick, referencePrice)
           : getDefaultTickSize(symbol, referencePrice);
 
+      const defaultBtMin = getDefaultBigTradeMin(symbol, referencePrice);
+
+      const nextIndicators = s.indicators.map((ind) => {
+        if (ind.id === "footprint" && ind.footprint) {
+          const updatedFp = { ...ind.footprint, tickSize: nextTick };
+          return {
+            ...ind,
+            footprint: updatedFp,
+            name: formatIndicatorInstanceName({
+              id: "footprint",
+              footprint: updatedFp,
+            }),
+          };
+        }
+        if (
+          ind.id === "big_trades" &&
+          ind.bigTrades &&
+          ind.bigTrades.inputMode === "base"
+        ) {
+          const updatedBt = { ...ind.bigTrades, filterMin: defaultBtMin };
+          return {
+            ...ind,
+            bigTrades: updatedBt,
+            name: formatIndicatorInstanceName({
+              id: "big_trades",
+              bigTrades: updatedBt,
+            }),
+          };
+        }
+        return ind;
+      });
+
       const nextFp = {
         ...s.footprint,
         tickSize: nextTick,
@@ -395,12 +603,19 @@ export const useTerminalStore = create<TerminalState>((set) => ({
         s.bigTrades.inputMode === "base"
           ? {
               ...s.bigTrades,
-              filterMin: getDefaultBigTradeMin(symbol, referencePrice),
+              filterMin: defaultBtMin,
             }
           : s.bigTrades;
+
+      saveJson(INDICATORS_STORAGE_KEY, nextIndicators);
       saveJson(FOOTPRINT_STORAGE_KEY, nextFp);
       saveJson(BIG_TRADES_STORAGE_KEY, nextBt);
-      return { symbol, footprint: nextFp, bigTrades: nextBt };
+      return {
+        symbol,
+        indicators: nextIndicators,
+        footprint: nextFp,
+        bigTrades: nextBt,
+      };
     }),
 
   setTimeframe: (timeframe) => set({ timeframe }),
@@ -436,34 +651,165 @@ export const useTerminalStore = create<TerminalState>((set) => ({
   setDomHeightPct: (pct) =>
     set({ domHeightPct: Math.max(25, Math.min(78, pct)) }),
 
-  addIndicator: (id) =>
+  addIndicator: (id) => {
+    const newInst = createDefaultInstance(id, get().symbol);
     set((s) => {
-      if (s.indicators.some((ind) => ind.id === id)) return s;
-      const meta = ALL_INDICATOR_CATALOG.find((c) => c.id === id);
-      if (!meta) return s;
-      const next = [...s.indicators, { id, name: meta.name, visible: true }];
+      const next = [...s.indicators, newInst];
       saveJson(INDICATORS_STORAGE_KEY, next);
-      return { indicators: next };
-    }),
+      return {
+        indicators: next,
+        footprint: newInst.footprint ?? s.footprint,
+        bigTrades: newInst.bigTrades ?? s.bigTrades,
+      };
+    });
+    return newInst.instanceId;
+  },
 
-  removeIndicator: (id) =>
+  removeIndicator: (instanceId) =>
     set((s) => {
-      const next = s.indicators.filter((ind) => ind.id !== id);
+      const next = s.indicators.filter((ind) => ind.instanceId !== instanceId);
       saveJson(INDICATORS_STORAGE_KEY, next);
       return {
         indicators: next,
         activeIndicatorModal:
-          s.activeIndicatorModal === id ? null : s.activeIndicatorModal,
+          s.activeIndicatorModal === instanceId ? null : s.activeIndicatorModal,
       };
     }),
 
-  toggleIndicatorVisibility: (id) =>
+  toggleIndicatorVisibility: (instanceId) =>
     set((s) => {
       const next = s.indicators.map((ind) =>
-        ind.id === id ? { ...ind, visible: !ind.visible } : ind,
+        ind.instanceId === instanceId ? { ...ind, visible: !ind.visible } : ind,
       );
       saveJson(INDICATORS_STORAGE_KEY, next);
       return { indicators: next };
+    }),
+
+  updateIndicatorInstance: (instanceId, payload) =>
+    set((s) => {
+      let nextFp = s.footprint;
+      let nextBt = s.bigTrades;
+      let nextTickMap = s.tickSizeBySymbol;
+
+      const nextIndicators = s.indicators.map((ind) => {
+        if (ind.instanceId !== instanceId) return ind;
+
+        if (ind.id === "footprint" && payload.footprint) {
+          const updatedFp: FootprintSettings = {
+            ...(ind.footprint ?? s.footprint),
+            ...payload.footprint,
+          };
+          nextFp = updatedFp;
+          if (payload.footprint.tickSize !== undefined) {
+            nextTickMap = {
+              ...s.tickSizeBySymbol,
+              [s.symbol]: payload.footprint.tickSize,
+            };
+          }
+          return {
+            ...ind,
+            footprint: updatedFp,
+            name: formatIndicatorInstanceName({
+              id: "footprint",
+              footprint: updatedFp,
+            }),
+          };
+        }
+
+        if (ind.id === "big_trades" && payload.bigTrades) {
+          const updatedBt: BigTradesSettings = {
+            ...(ind.bigTrades ?? s.bigTrades),
+            ...payload.bigTrades,
+          };
+          nextBt = updatedBt;
+          return {
+            ...ind,
+            bigTrades: updatedBt,
+            name: formatIndicatorInstanceName({
+              id: "big_trades",
+              bigTrades: updatedBt,
+            }),
+          };
+        }
+
+        if (ind.id === "delta" && payload.delta) {
+          const updatedDelta: DeltaSettings = {
+            ...(ind.delta ?? DEFAULT_DELTA_SETTINGS),
+            ...payload.delta,
+          };
+          return {
+            ...ind,
+            delta: updatedDelta,
+          };
+        }
+
+        return ind;
+      });
+
+      saveJson(INDICATORS_STORAGE_KEY, nextIndicators);
+      saveJson(FOOTPRINT_STORAGE_KEY, nextFp);
+      saveJson(BIG_TRADES_STORAGE_KEY, nextBt);
+      if (nextTickMap !== s.tickSizeBySymbol) {
+        saveJson(TICK_MAP_STORAGE_KEY, nextTickMap);
+      }
+
+      return {
+        indicators: nextIndicators,
+        footprint: nextFp,
+        bigTrades: nextBt,
+        tickSizeBySymbol: nextTickMap,
+      };
+    }),
+
+  replaceIndicatorInstance: (instanceId, snapshot) =>
+    set((s) => {
+      let nextFp = s.footprint;
+      let nextBt = s.bigTrades;
+
+      const nextIndicators = s.indicators.map((ind) => {
+        if (ind.instanceId !== instanceId) return ind;
+        if (snapshot.footprint) nextFp = snapshot.footprint;
+        if (snapshot.bigTrades) nextBt = snapshot.bigTrades;
+        return snapshot;
+      });
+
+      saveJson(INDICATORS_STORAGE_KEY, nextIndicators);
+      saveJson(FOOTPRINT_STORAGE_KEY, nextFp);
+      saveJson(BIG_TRADES_STORAGE_KEY, nextBt);
+
+      return {
+        indicators: nextIndicators,
+        footprint: nextFp,
+        bigTrades: nextBt,
+      };
+    }),
+
+  resetIndicatorInstance: (instanceId) =>
+    set((s) => {
+      let nextFp = s.footprint;
+      let nextBt = s.bigTrades;
+
+      const nextIndicators = s.indicators.map((ind) => {
+        if (ind.instanceId !== instanceId) return ind;
+        const fresh = createDefaultInstance(ind.id, s.symbol);
+        if (fresh.footprint) nextFp = fresh.footprint;
+        if (fresh.bigTrades) nextBt = fresh.bigTrades;
+        return {
+          ...fresh,
+          instanceId: ind.instanceId,
+          visible: ind.visible,
+        };
+      });
+
+      saveJson(INDICATORS_STORAGE_KEY, nextIndicators);
+      saveJson(FOOTPRINT_STORAGE_KEY, nextFp);
+      saveJson(BIG_TRADES_STORAGE_KEY, nextBt);
+
+      return {
+        indicators: nextIndicators,
+        footprint: nextFp,
+        bigTrades: nextBt,
+      };
     }),
 
   updateTheme: (partial) =>
@@ -484,11 +830,28 @@ export const useTerminalStore = create<TerminalState>((set) => ({
         partial.tickSize !== undefined
           ? { ...s.tickSizeBySymbol, [s.symbol]: partial.tickSize }
           : s.tickSizeBySymbol;
+      const nextIndicators = s.indicators.map((ind) =>
+        ind.id === "footprint"
+          ? {
+              ...ind,
+              footprint: next,
+              name: formatIndicatorInstanceName({
+                id: "footprint",
+                footprint: next,
+              }),
+            }
+          : ind,
+      );
+      saveJson(INDICATORS_STORAGE_KEY, nextIndicators);
       saveJson(FOOTPRINT_STORAGE_KEY, next);
       if (partial.tickSize !== undefined) {
         saveJson(TICK_MAP_STORAGE_KEY, nextTickMap);
       }
-      return { footprint: next, tickSizeBySymbol: nextTickMap };
+      return {
+        indicators: nextIndicators,
+        footprint: next,
+        tickSizeBySymbol: nextTickMap,
+      };
     }),
   replaceFootprint: (next) =>
     set((s) => {
@@ -504,8 +867,21 @@ export const useTerminalStore = create<TerminalState>((set) => ({
   updateBigTrades: (partial) =>
     set((s) => {
       const next = { ...s.bigTrades, ...partial };
+      const nextIndicators = s.indicators.map((ind) =>
+        ind.id === "big_trades"
+          ? {
+              ...ind,
+              bigTrades: next,
+              name: formatIndicatorInstanceName({
+                id: "big_trades",
+                bigTrades: next,
+              }),
+            }
+          : ind,
+      );
+      saveJson(INDICATORS_STORAGE_KEY, nextIndicators);
       saveJson(BIG_TRADES_STORAGE_KEY, next);
-      return { bigTrades: next };
+      return { indicators: nextIndicators, bigTrades: next };
     }),
   replaceBigTrades: (next) => {
     saveJson(BIG_TRADES_STORAGE_KEY, next);

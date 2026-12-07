@@ -4,6 +4,7 @@ import {
   BarChart2,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Eye,
   EyeOff,
   PanelRightClose,
@@ -13,12 +14,13 @@ import {
   Settings,
   Star,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   ALL_INDICATOR_CATALOG,
   useTerminalStore,
 } from "../store/useTerminalStore";
-import type { Timeframe } from "../types/market";
+import type { IndicatorCategory, Timeframe } from "../types/market";
 import { SymbolSearchModal } from "./SymbolSearchModal";
 
 interface TimeframeOption {
@@ -108,11 +110,16 @@ export const Header: React.FC = () => {
   >({});
   const [indDropdownOpen, setIndDropdownOpen] = useState(false);
   const [showAddPicker, setShowAddPicker] = useState(false);
+  const [indCategory, setIndCategory] = useState<"all" | IndicatorCategory>(
+    "all",
+  );
+  const [indSearch, setIndSearch] = useState("");
+  const [chartAreaExpanded, setChartAreaExpanded] = useState(true);
 
   const tfDropdownRef = useRef<HTMLDivElement | null>(null);
   const indDropdownRef = useRef<HTMLDivElement | null>(null);
+  const indSearchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Shortcut "/" untuk buka Symbol Search cepat seperti TradingView
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -132,6 +139,7 @@ export const Header: React.FC = () => {
   useEffect(() => {
     if (!indDropdownOpen && !tfDropdownOpen) {
       setShowAddPicker(false);
+      setIndSearch("");
       return;
     }
 
@@ -149,14 +157,27 @@ export const Header: React.FC = () => {
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [indDropdownOpen, tfDropdownOpen]);
 
-  // Urutkan timeframe favorit sesuai urutan standar + pastikan TF aktif selalu terlihat
+  useEffect(() => {
+    if (showAddPicker) {
+      window.setTimeout(() => {
+        indSearchInputRef.current?.focus();
+      }, 20);
+    }
+  }, [showAddPicker]);
+
   const barTimeframes = ALL_TF_ORDER.filter(
     (tf) => favoriteTimeframes.includes(tf) || tf === timeframe,
   );
 
-  const availableToAdd = ALL_INDICATOR_CATALOG.filter(
-    (item) => !indicators.some((active) => active.id === item.id),
-  );
+  const filteredCatalog = ALL_INDICATOR_CATALOG.filter((item) => {
+    if (indCategory !== "all" && item.category !== indCategory) return false;
+    const q = indSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.name.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q)
+    );
+  });
 
   const statusConfig = {
     connected: {
@@ -208,7 +229,6 @@ export const Header: React.FC = () => {
             style={{ backgroundColor: theme.uiBorder }}
           />
 
-          {/* TradingView-style Symbol Search Button */}
           <button
             type="button"
             onClick={() => setSymbolModalOpen(true)}
@@ -228,7 +248,7 @@ export const Header: React.FC = () => {
             style={{ backgroundColor: theme.uiBorder }}
           />
 
-          {/* TradingView-style Timeframe Bar + Dropdown */}
+          {/* Timeframe Bar + Dropdown */}
           <div
             ref={tfDropdownRef}
             onMouseDown={(e) => e.stopPropagation()}
@@ -269,7 +289,6 @@ export const Header: React.FC = () => {
               <ChevronDown className="h-3.5 w-3.5" />
             </button>
 
-            {/* Timeframe Dropdown Menu */}
             {tfDropdownOpen && (
               <div
                 className="absolute top-full left-0 z-50 mt-1.5 max-h-[75vh] w-52 overflow-y-auto rounded-lg border py-1.5 shadow-2xl"
@@ -373,7 +392,7 @@ export const Header: React.FC = () => {
             style={{ backgroundColor: theme.uiBorder }}
           />
 
-          {/* INDICATORS DROPDOWN */}
+          {/* DEEPCHARTS-STYLE INDICATORS DROPDOWN & SEARCH */}
           <div
             ref={indDropdownRef}
             onMouseDown={(e) => e.stopPropagation()}
@@ -402,88 +421,121 @@ export const Header: React.FC = () => {
 
             {indDropdownOpen && (
               <div
-                className="absolute top-full left-0 z-50 mt-1.5 w-70 rounded-lg border p-2.5 shadow-2xl"
+                className={`absolute top-full left-0 z-50 mt-1.5 rounded-lg border p-3 shadow-2xl transition-all ${
+                  showAddPicker ? "w-96" : "w-76"
+                }`}
                 style={{
                   backgroundColor: theme.uiSurface,
                   borderColor: theme.uiBorder,
                 }}
               >
-                <div className="mb-2 flex items-center justify-between px-1">
-                  <span className="text-xs font-semibold text-zinc-100">
+                {/* Top Header */}
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="text-sm font-semibold text-zinc-100">
                     Indicators
                   </span>
-                  <span className="font-mono text-[10px] text-zinc-400">
-                    Chart Area 1
-                  </span>
-                </div>
-
-                <div className="space-y-1">
-                  {indicators.length === 0 ? (
-                    <div className="rounded border border-dashed border-white/10 py-4 text-center text-[11px] text-zinc-500">
-                      No active indicators
-                    </div>
-                  ) : (
-                    indicators.map((ind) => (
-                      <div
-                        key={ind.id}
-                        className="flex items-center justify-between rounded-md px-2 py-1.5 transition-colors hover:bg-white/5"
-                        style={{ backgroundColor: theme.uiElevated }}
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => removeIndicator(ind.id)}
-                            title="Remove indicator"
-                            className="text-rose-400/80 transition-colors hover:text-rose-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIndDropdownOpen(false);
-                              openIndicatorSettings(ind.id);
-                            }}
-                            className={`truncate text-left text-[11px] font-medium hover:underline ${
-                              ind.visible
-                                ? "text-zinc-100"
-                                : "text-zinc-500 line-through"
-                            }`}
-                          >
-                            {ind.name}
-                          </button>
-                        </div>
-
-                        <div className="flex items-center gap-1 pl-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIndDropdownOpen(false);
-                              openIndicatorSettings(ind.id);
-                            }}
-                            title={`${ind.name} settings`}
-                            className="rounded p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
-                          >
-                            <Settings className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => toggleIndicatorVisibility(ind.id)}
-                            title={ind.visible ? "Hide" : "Show"}
-                            className="rounded p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
-                          >
-                            {ind.visible ? (
-                              <Eye className="h-3.5 w-3.5 text-zinc-200" />
-                            ) : (
-                              <EyeOff className="h-3.5 w-3.5 text-zinc-500" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    ))
+                  {showAddPicker && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddPicker(false)}
+                      className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
                   )}
                 </div>
 
+                {/* Chart Area 1 Collapsible Pill */}
+                <button
+                  type="button"
+                  onClick={() => setChartAreaExpanded((v) => !v)}
+                  className="mb-2 flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/5"
+                  style={{
+                    backgroundColor: theme.uiElevated,
+                    borderColor: theme.uiBorder,
+                  }}
+                >
+                  {chartAreaExpanded ? (
+                    <ChevronUp className="h-3 w-3 text-zinc-400" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 text-zinc-400" />
+                  )}
+                  <span>Chart Area 1</span>
+                </button>
+
+                {/* Active Indicator Instances */}
+                {chartAreaExpanded && (
+                  <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
+                    {indicators.length === 0 ? (
+                      <div className="rounded border border-dashed border-white/10 py-4 text-center text-[11px] text-zinc-500">
+                        No active indicators
+                      </div>
+                    ) : (
+                      indicators.map((ind) => (
+                        <div
+                          key={ind.instanceId}
+                          className="flex items-center justify-between rounded-md px-2 py-1.5 transition-colors hover:bg-white/5"
+                          style={{ backgroundColor: theme.uiElevated }}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => removeIndicator(ind.instanceId)}
+                              title="Remove indicator"
+                              className="text-rose-400/80 transition-colors hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIndDropdownOpen(false);
+                                openIndicatorSettings(ind.instanceId);
+                              }}
+                              className={`truncate text-left text-[11px] font-medium hover:underline ${
+                                ind.visible
+                                  ? "text-zinc-100"
+                                  : "text-zinc-500 line-through"
+                              }`}
+                            >
+                              {ind.name}
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-1 pl-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIndDropdownOpen(false);
+                                openIndicatorSettings(ind.instanceId);
+                              }}
+                              title={`${ind.name} settings`}
+                              className="rounded p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+                            >
+                              <Settings className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleIndicatorVisibility(ind.instanceId)
+                              }
+                              title={ind.visible ? "Hide" : "Show"}
+                              className="rounded p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+                            >
+                              {ind.visible ? (
+                                <Eye className="h-3.5 w-3.5 text-zinc-200" />
+                              ) : (
+                                <EyeOff className="h-3.5 w-3.5 text-zinc-500" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {/* Bottom Section: Add Indicator Button OR Searchable Catalog */}
                 <div
                   className="mt-2.5 border-t pt-2.5"
                   style={{ borderColor: theme.uiBorder }}
@@ -491,52 +543,131 @@ export const Header: React.FC = () => {
                   {!showAddPicker ? (
                     <button
                       type="button"
-                      disabled={availableToAdd.length === 0}
                       onClick={() => setShowAddPicker(true)}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-90"
                       style={{ backgroundColor: theme.uiAccent }}
                     >
-                      <span>
-                        {availableToAdd.length === 0
-                          ? "All indicators active"
-                          : "Add indicator"}
-                      </span>
+                      <span>Add indicator</span>
                       <Plus className="h-3.5 w-3.5" />
                     </button>
                   ) : (
-                    <div className="space-y-1">
-                      <div className="mb-1 flex items-center justify-between px-1 text-[10px] text-zinc-400">
-                        <span>Available indicators</span>
-                        <button
-                          type="button"
-                          onClick={() => setShowAddPicker(false)}
-                          className="text-zinc-300 hover:underline"
-                        >
-                          Back
-                        </button>
+                    <div className="space-y-2">
+                      {/* Category Filter Tabs (DeepCharts Style) */}
+                      <div
+                        className="grid grid-cols-3 rounded-md border p-0.5 text-[11px]"
+                        style={{
+                          backgroundColor: theme.uiElevated,
+                          borderColor: theme.uiBorder,
+                        }}
+                      >
+                        {(
+                          [
+                            { id: "all", label: "All" },
+                            { id: "orderflow", label: "Orderflow" },
+                            { id: "volumes", label: "Volumes" },
+                          ] as const
+                        ).map((tab) => {
+                          const active = indCategory === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setIndCategory(tab.id)}
+                              className={`rounded py-1 font-medium transition-colors ${
+                                active
+                                  ? "text-white"
+                                  : "text-zinc-400 hover:text-zinc-200"
+                              }`}
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: theme.uiSurface,
+                                      boxShadow: `inset 0 0 0 1px ${theme.uiAccent}`,
+                                    }
+                                  : undefined
+                              }
+                            >
+                              {tab.label}
+                            </button>
+                          );
+                        })}
                       </div>
-                      {availableToAdd.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            addIndicator(item.id);
-                            setShowAddPicker(false);
-                          }}
-                          className="flex w-full flex-col items-start rounded border p-2 text-left transition-colors hover:border-white/30"
-                          style={{
-                            backgroundColor: theme.uiElevated,
-                            borderColor: theme.uiBorder,
-                          }}
-                        >
-                          <span className="text-[11px] font-semibold text-zinc-100">
-                            {item.name}
-                          </span>
-                          <span className="mt-0.5 text-[10px] leading-tight text-zinc-400">
-                            {item.description}
-                          </span>
-                        </button>
-                      ))}
+
+                      {/* Search Input */}
+                      <div
+                        className="flex items-center gap-2 rounded-md border px-2.5 py-1.5"
+                        style={{
+                          backgroundColor: theme.uiElevated,
+                          borderColor: theme.uiBorder,
+                        }}
+                      >
+                        <input
+                          ref={indSearchInputRef}
+                          type="text"
+                          value={indSearch}
+                          onChange={(e) => setIndSearch(e.target.value)}
+                          placeholder="Search indicator"
+                          className="w-full bg-transparent text-xs text-zinc-100 placeholder-zinc-500 outline-none"
+                        />
+                        {indSearch ? (
+                          <button
+                            type="button"
+                            onClick={() => setIndSearch("")}
+                            className="text-zinc-400 hover:text-zinc-200"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        ) : (
+                          <Search className="h-3.5 w-3.5 text-zinc-400" />
+                        )}
+                      </div>
+
+                      {/* Catalog List */}
+                      <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5">
+                        {filteredCatalog.length === 0 ? (
+                          <div className="py-4 text-center text-[11px] text-zinc-500">
+                            No matching indicators
+                          </div>
+                        ) : (
+                          filteredCatalog.map((item) => {
+                            const activeCount = indicators.filter(
+                              (i) => i.id === item.id,
+                            ).length;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  addIndicator(item.id);
+                                  setShowAddPicker(false);
+                                }}
+                                className="flex w-full items-center justify-between rounded-md border px-2.5 py-2 text-left transition-colors hover:border-white/25 hover:bg-white/5"
+                                style={{
+                                  backgroundColor: theme.uiElevated,
+                                  borderColor: theme.uiBorder,
+                                }}
+                              >
+                                <div className="min-w-0 pr-2">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[11px] font-semibold text-zinc-100">
+                                      {item.name}
+                                    </span>
+                                    {activeCount > 0 && (
+                                      <span className="rounded bg-white/10 px-1.5 py-0.2 font-mono text-[9px] text-zinc-300">
+                                        {activeCount} active
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-0.5 truncate text-[10px] text-zinc-400">
+                                    {item.description}
+                                  </p>
+                                </div>
+                                <Plus className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

@@ -23,22 +23,36 @@ export type PriceLineLength = "full" | "current";
 
 export type LineStyleType = "solid" | "dashed" | "dotted";
 
-export type FootprintPosition = "overlay" | "right" | "left";
+export type FootprintPosition = "right" | "overlay" | "left";
 
-export type FootprintDisplayMode = "bid_ask" | "volume" | "delta" | "delta_pct";
+export type FootprintDisplayMode = "delta" | "bid_ask" | "volume" | "delta_pct";
 
 export type FootprintBarStyle = "histogram" | "box";
 
+export type FootprintSummaryPosition = "bottom" | "top";
+
 export type IndicatorId = "footprint" | "big_trades" | "delta";
+
+export type IndicatorCategory = "orderflow" | "volumes";
 
 export type BigTradesInputMode = "base" | "quote_usd";
 
 export type BigTradesMarkerShape = "circle" | "square";
 
+export interface DeltaSettings {
+  upColor: string;
+  downColor: string;
+  opacity: number;
+}
+
 export interface IndicatorInstance {
+  instanceId: string;
   id: IndicatorId;
   name: string;
   visible: boolean;
+  footprint?: FootprintSettings;
+  bigTrades?: BigTradesSettings;
+  delta?: DeltaSettings;
 }
 
 export interface AggTrade {
@@ -101,6 +115,7 @@ export interface FootprintSettings {
   sellColor: string;
   textColor: string;
   showSummary: boolean;
+  summaryPosition: FootprintSummaryPosition;
 }
 
 export interface BigTradesSettings {

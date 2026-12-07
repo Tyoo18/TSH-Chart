@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CandlestickSeries,
   ColorType,
@@ -13,8 +13,16 @@ import {
 } from "lightweight-charts";
 import { BinanceStream } from "../core/BinanceStream";
 import { CandleAggregator, TIMEFRAME_SECONDS } from "../core/CandleAggregator";
-import { FootprintPrimitive } from "../plugins/FootprintPrimitive";
-import { useTerminalStore } from "../store/useTerminalStore";
+import {
+  FOOTPRINT_ZOOM_MIN_SPACING,
+  FootprintPrimitive,
+} from "../plugins/FootprintPrimitive";
+import {
+  DEFAULT_BIG_TRADES_SETTINGS,
+  DEFAULT_DELTA_SETTINGS,
+  DEFAULT_FOOTPRINT_SETTINGS,
+  useTerminalStore,
+} from "../store/useTerminalStore";
 import type {
   FootprintCandle,
   LineStyleType,
@@ -107,6 +115,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const primitiveDirtyRef = useRef<boolean>(false);
     const lastSeriesTimeRef = useRef<number>(0);
     const lastHudSigRef = useRef<string>("");
+    const useThinCandlesRef = useRef<boolean>(false);
 
     const lastBadgeElRef = useRef<HTMLDivElement | null>(null);
     const lastPriceTextRef = useRef<HTMLSpanElement | null>(null);
@@ -123,20 +132,35 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const indicators = useTerminalStore((s) => s.indicators);
     const theme = useTerminalStore((s) => s.theme);
     const footprint = useTerminalStore((s) => s.footprint);
-    const bigTrades = useTerminalStore((s) => s.bigTrades);
 
-    const showFootprint = Boolean(
-      indicators.find((i) => i.id === "footprint")?.visible,
+    const visibleFootprints = useMemo(
+      () =>
+        indicators
+          .filter((i) => i.id === "footprint" && i.visible)
+          .map((i) => i.footprint ?? DEFAULT_FOOTPRINT_SETTINGS),
+      [indicators],
     );
-    const showBigTrades = Boolean(
-      indicators.find((i) => i.id === "big_trades")?.visible,
+
+    const visibleBigTrades = useMemo(
+      () =>
+        indicators
+          .filter((i) => i.id === "big_trades" && i.visible)
+          .map((i) => i.bigTrades ?? DEFAULT_BIG_TRADES_SETTINGS),
+      [indicators],
     );
-    const showDeltaHistogram = Boolean(
-      indicators.find((i) => i.id === "delta")?.visible,
+
+    const activeDeltaInstance = useMemo(
+      () => indicators.find((i) => i.id === "delta" && i.visible),
+      [indicators],
     );
+    const showDeltaHistogram = Boolean(activeDeltaInstance);
+    const deltaStyle = activeDeltaInstance?.delta ?? DEFAULT_DELTA_SETTINGS;
 
     const themeRef = useRef(theme);
     themeRef.current = theme;
+
+    const deltaStyleRef = useRef(deltaStyle);
+    deltaStyleRef.current = deltaStyle;
 
     const symbolRef = useRef(symbol);
     symbolRef.current = symbol;
@@ -145,22 +169,62 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     timeframeRef.current = timeframe;
 
     const optionsRef = useRef({
-      showFootprint,
-      showBigTrades,
+      footprints: visibleFootprints,
+      bigTradesList: visibleBigTrades,
       theme,
-      footprint,
-      bigTrades,
     });
     optionsRef.current = {
-      showFootprint,
-      showBigTrades,
+      footprints: visibleFootprints,
+      bigTradesList: visibleBigTrades,
       theme,
-      footprint,
-      bigTrades,
     };
 
     const [hud, setHud] = useState<HudStats | null>(null);
     const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
+
+    const applyCandleAppearance = useRef(() => {
+      const chart = chartRef.current;
+      const candleSeries = candleSeriesRef.current;
+      if (!chart || !candleSeries) return;
+
+      const t = themeRef.current;
+      const fps = optionsRef.current.footprints;
+      const barSpacing = chart.timeScale().options().barSpacing;
+      const hasThinCandleLayout = fps.some(
+        (fp) => fp.position === "right" || fp.displayMode === "bid_ask",
+      );
+      const thinMode =
+        hasThinCandleLayout && barSpacing >= FOOTPRINT_ZOOM_MIN_SPACING;
+
+      useThinCandlesRef.current = thinMode;
+
+      if (thinMode) {
+        // Sembunyikan body tebal bawaan; thin candle & histogram kanan digambar oleh FootprintPrimitive
+        candleSeries.applyOptions({
+          upColor: "rgba(0,0,0,0)",
+          downColor: "rgba(0,0,0,0)",
+          borderVisible: false,
+          wickVisible: false,
+          priceLineVisible: t.showLastPriceLine && t.priceLineLength === "full",
+          priceLineColor: t.priceLineColor,
+          priceLineStyle: mapLineStyle(t.priceLineStyle),
+        });
+      } else {
+        candleSeries.applyOptions({
+          upColor: t.upColor,
+          downColor: t.downColor,
+          borderVisible: t.showBorders,
+          borderUpColor: t.borderUpColor,
+          borderDownColor: t.borderDownColor,
+          wickVisible: t.showWicks,
+          wickUpColor: t.wickUpColor,
+          wickDownColor: t.wickDownColor,
+          priceLineVisible: t.showLastPriceLine && t.priceLineLength === "full",
+          priceLineColor: t.priceLineColor,
+          priceLineStyle: mapLineStyle(t.priceLineStyle),
+        });
+      }
+    });
 
     const syncHud = useRef(() => {
       const candles = aggregatorRef.current.getCandles();
@@ -330,7 +394,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       }
     });
 
-    // 1. Setup Chart Instance (dengan timezone Asia/Jakarta UTC+7)
+    // 1. Setup Chart Instance
     useEffect(() => {
       const el = containerRef.current;
       if (!el) return;
@@ -465,6 +529,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       });
 
       chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+        applyCandleAppearance.current();
         syncAxisBadgesDom.current();
       });
 
@@ -496,6 +561,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       };
 
       const onWheel = () => {
+        applyCandleAppearance.current();
         syncAxisBadgesDom.current();
       };
 
@@ -564,21 +630,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         timeScale: { borderColor: theme.uiBorder },
       });
 
-      candleSeries.applyOptions({
-        upColor: theme.upColor,
-        downColor: theme.downColor,
-        borderVisible: theme.showBorders,
-        borderUpColor: theme.borderUpColor,
-        borderDownColor: theme.borderDownColor,
-        wickVisible: theme.showWicks,
-        wickUpColor: theme.wickUpColor,
-        wickDownColor: theme.wickDownColor,
-        priceLineVisible:
-          theme.showLastPriceLine && theme.priceLineLength === "full",
-        priceLineColor: theme.priceLineColor,
-        priceLineStyle: mapLineStyle(theme.priceLineStyle),
-      });
+      applyCandleAppearance.current();
 
+      const alpha = Math.max(0.1, Math.min(1, deltaStyle.opacity / 100));
       const candles = aggregatorRef.current.getCandles();
       if (candles.length > 0) {
         deltaSeries.setData(
@@ -587,22 +641,15 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             value: c.delta,
             color:
               c.delta >= 0
-                ? hexToRgba(theme.upColor, 0.65)
-                : hexToRgba(theme.downColor, 0.75),
+                ? hexToRgba(deltaStyle.upColor, alpha)
+                : hexToRgba(deltaStyle.downColor, alpha),
           })),
         );
       }
 
       primitiveDirtyRef.current = true;
       syncAxisBadgesDom.current();
-    }, [
-      theme,
-      footprint,
-      bigTrades,
-      showFootprint,
-      showBigTrades,
-      aggregatorRef,
-    ]);
+    }, [theme, visibleFootprints, visibleBigTrades, deltaStyle, aggregatorRef]);
 
     // 4. Toggle visibilitas Volume Delta Histogram
     useEffect(() => {
@@ -631,7 +678,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       lastHudSigRef.current = "";
       setHud(null);
 
-      // Reset autoScale sumbu harga agar tidak stuck di harga pair sebelumnya
       chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
       setIsAutoScale(true);
 
@@ -656,7 +702,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         onHistoricalKlines: (klines) => {
           aggregatorRef.current.seedHistoricalCandles(klines);
           const allCandles = aggregatorRef.current.getCandles();
-          const t = themeRef.current;
+          const dl = deltaStyleRef.current;
+          const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           if (allCandles.length > 0) {
             const latest = allCandles[allCandles.length - 1];
@@ -687,17 +734,17 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
               value: c.delta,
               color:
                 c.delta >= 0
-                  ? hexToRgba(t.upColor, 0.65)
-                  : hexToRgba(t.downColor, 0.75),
+                  ? hexToRgba(dl.upColor, alpha)
+                  : hexToRgba(dl.downColor, alpha),
             })),
           );
 
-          // Fit ulang sumbu harga & scroll ke candle terbaru
           chartRef.current
             ?.priceScale("right")
             .applyOptions({ autoScale: true });
           chartRef.current?.timeScale().scrollToRealTime();
           setIsAutoScale(true);
+          applyCandleAppearance.current();
 
           primitiveDirtyRef.current = true;
           hudDirty = true;
@@ -705,7 +752,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         onHistoricalTrades: (trades) => {
           aggregatorRef.current.seedRecentTrades(trades);
           const allCandles = aggregatorRef.current.getCandles();
-          const t = themeRef.current;
+          const dl = deltaStyleRef.current;
+          const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           if (allCandles.length > 0) {
             lastSeriesTimeRef.current = allCandles[allCandles.length - 1].time;
@@ -724,8 +772,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                 value: c.delta,
                 color:
                   c.delta >= 0
-                    ? hexToRgba(t.upColor, 0.65)
-                    : hexToRgba(t.downColor, 0.75),
+                    ? hexToRgba(dl.upColor, alpha)
+                    : hexToRgba(dl.downColor, alpha),
               })),
             );
           }
@@ -735,7 +783,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         },
         onTrade: (trade) => {
           const updatedCandle = aggregatorRef.current.processTrade(trade);
-          const t = themeRef.current;
+          const dl = deltaStyleRef.current;
+          const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           const safeTime = Math.max(
             updatedCandle.time,
@@ -760,8 +809,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
               value: latestCandle.delta,
               color:
                 latestCandle.delta >= 0
-                  ? hexToRgba(t.upColor, 0.65)
-                  : hexToRgba(t.downColor, 0.75),
+                  ? hexToRgba(dl.upColor, alpha)
+                  : hexToRgba(dl.downColor, alpha),
             });
           } catch {
             const allCandles = aggregatorRef.current.getCandles();
@@ -783,8 +832,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                   value: c.delta,
                   color:
                     c.delta >= 0
-                      ? hexToRgba(t.upColor, 0.65)
-                      : hexToRgba(t.downColor, 0.75),
+                      ? hexToRgba(dl.upColor, alpha)
+                      : hexToRgba(dl.downColor, alpha),
                 })),
               );
             }
