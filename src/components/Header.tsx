@@ -36,6 +36,7 @@ export const Header: React.FC = () => {
   const showDeltaHistogram = useTerminalStore((s) => s.showDeltaHistogram);
   const connectionStatus = useTerminalStore((s) => s.connectionStatus);
   const isSidebarOpen = useTerminalStore((s) => s.isSidebarOpen);
+  const theme = useTerminalStore((s) => s.theme);
 
   const setSymbol = useTerminalStore((s) => s.setSymbol);
   const setTimeframe = useTerminalStore((s) => s.setTimeframe);
@@ -65,7 +66,13 @@ export const Header: React.FC = () => {
   }[connectionStatus];
 
   return (
-    <header className="flex h-10 shrink-0 items-center justify-between border-b border-[#2a2e39] bg-[#131722] px-2.5 text-xs select-none">
+    <header
+      style={{
+        backgroundColor: theme.uiSurface,
+        borderColor: theme.uiBorder,
+      }}
+      className="flex h-10 shrink-0 items-center justify-between border-b px-2.5 text-xs select-none"
+    >
       {/* Kiri: Brand + Pair + Timeframe + Indicators */}
       <div className="flex items-center gap-1.5">
         {/* Brand Logo */}

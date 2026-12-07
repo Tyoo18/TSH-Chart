@@ -17,6 +17,8 @@ function getWibClock(): string {
 export const App: React.FC = () => {
   const symbol = useTerminalStore((s) => s.symbol);
   const isSidebarOpen = useTerminalStore((s) => s.isSidebarOpen);
+  const setSidebarWidth = useTerminalStore((s) => s.setSidebarWidth);
+  const theme = useTerminalStore((s) => s.theme);
 
   const aggregatorRef = useRef<CandleAggregator>(
     new CandleAggregator(
@@ -42,8 +44,33 @@ export const App: React.FC = () => {
     latestDepthRef.current = depth;
   }, []);
 
+  // Drag handler untuk ubah lebar panel kanan (DOM & Tape)
+  const handleSidebarResizeDown = (e: React.PointerEvent) => {
+    e.preventDefault();
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const nextWidth = window.innerWidth - moveEvent.clientX;
+      setSidebarWidth(nextWidth);
+    };
+
+    const onUp = () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#131722] text-zinc-100">
+    <div
+      style={{ backgroundColor: theme.uiSurface }}
+      className="flex h-screen w-screen flex-col overflow-hidden text-zinc-100"
+    >
       <Header />
 
       <main className="flex min-h-0 flex-1 overflow-hidden">
@@ -55,8 +82,14 @@ export const App: React.FC = () => {
             />
           </div>
 
-          {/* Bottom Status Bar ala TradingView */}
-          <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[#2a2e39] bg-[#131722] px-3 text-[11px] text-zinc-400 select-none">
+          {/* Bottom Status Bar */}
+          <footer
+            style={{
+              backgroundColor: theme.uiSurface,
+              borderColor: theme.uiBorder,
+            }}
+            className="flex h-7 shrink-0 items-center justify-between border-t px-3 text-[11px] text-zinc-400 select-none"
+          >
             <span className="font-medium text-zinc-300">
               TSH-Chart{" "}
               <span className="font-normal text-zinc-500">
@@ -70,10 +103,19 @@ export const App: React.FC = () => {
         </div>
 
         {isSidebarOpen && (
-          <OrderflowSidebar
-            aggregatorRef={aggregatorRef}
-            latestDepthRef={latestDepthRef}
-          />
+          <>
+            {/* Drag Splitter Vertikal (Chart <-> Sidebar Kanan) */}
+            <div
+              onPointerDown={handleSidebarResizeDown}
+              title="Drag to resize sidebar width"
+              style={{ backgroundColor: theme.uiBorder }}
+              className="w-1 shrink-0 cursor-col-resize transition-colors hover:bg-blue-500/70"
+            />
+            <OrderflowSidebar
+              aggregatorRef={aggregatorRef}
+              latestDepthRef={latestDepthRef}
+            />
+          </>
         )}
       </main>
 

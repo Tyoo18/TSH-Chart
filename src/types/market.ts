@@ -4,13 +4,17 @@ export type Timeframe = "1m" | "5m" | "15m" | "1h";
 
 export type ConnectionStatus = "connecting" | "connected" | "disconnected";
 
+export type PriceLineLength = "full" | "current";
+
+export type LineStyleType = "solid" | "dashed" | "dotted";
+
 export interface AggTrade {
   id: number;
   price: number;
   qty: number;
-  quoteQty: number; // price * qty (nilai dalam USDT)
-  time: number; // timestamp dalam milidetik
-  isBuyerMaker: boolean; // false = Buy Aggressor, true = Sell Aggressor
+  quoteQty: number;
+  time: number;
+  isBuyerMaker: boolean;
 }
 
 export interface OrderBookLevel {
@@ -34,7 +38,7 @@ export interface FootprintCell {
 }
 
 export interface FootprintCandle {
-  time: number; // Unix timestamp dalam DETIK (format wajib Lightweight Charts)
+  time: number; // Unix timestamp dalam DETIK
   open: number;
   high: number;
   low: number;
@@ -43,16 +47,41 @@ export interface FootprintCandle {
   buyVol: number;
   sellVol: number;
   delta: number;
-  levels: Map<number, FootprintCell>; // Key = priceBin hasil pembulatan tickSize
+  isHistoricalSeed?: boolean;
+  levels: Map<number, FootprintCell>;
 }
 
 export interface ChartThemeSettings {
-  background: string;
-  showGrid: boolean;
-  gridColor: string;
+  // Symbol / Candles
   upColor: string;
   downColor: string;
+  showBorders: boolean;
+  borderUpColor: string;
+  borderDownColor: string;
+  showWicks: boolean;
   wickUpColor: string;
   wickDownColor: string;
+
+  // Scales & Lines
+  showLastPriceLine: boolean;
   priceLineColor: string;
+  priceLineLength: PriceLineLength;
+  priceLineStyle: LineStyleType;
+  showBidAskLines: boolean;
+  bidLineColor: string;
+  askLineColor: string;
+  showCountdown: boolean;
+
+  // Canvas
+  background: string;
+  showVertGrid: boolean;
+  showHorzGrid: boolean;
+  gridColor: string;
+  crosshairColor: string;
+
+  // Overall UI Theme
+  uiSurface: string;
+  uiElevated: string;
+  uiBorder: string;
+  uiAccent: string;
 }

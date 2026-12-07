@@ -7,15 +7,21 @@ import {
   type HistogramData,
   HistogramSeries,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
+  LineStyle,
   type Time,
   createChart,
 } from "lightweight-charts";
 import { BinanceStream } from "../core/BinanceStream";
-import { CandleAggregator } from "../core/CandleAggregator";
+import { CandleAggregator, TIMEFRAME_SECONDS } from "../core/CandleAggregator";
 import { FootprintPrimitive } from "../plugins/FootprintPrimitive";
 import { useTerminalStore } from "../store/useTerminalStore";
-import type { FootprintCandle, OrderBookSnapshot } from "../types/market";
+import type {
+  FootprintCandle,
+  LineStyleType,
+  OrderBookSnapshot,
+} from "../types/market";
 
 interface ChartContainerProps {
   aggregatorRef: React.MutableRefObject<CandleAggregator>;
@@ -24,7 +30,6 @@ interface ChartContainerProps {
 
 interface HudStats {
   livePrice: number;
-  isLiveBull: boolean;
   open: number;
   high: number;
   low: number;
@@ -33,7 +38,6 @@ interface HudStats {
   sellVol: number;
   delta: number;
   cvd: number;
-  isInspectingHistory: boolean;
 }
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -45,6 +49,22 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function mapLineStyle(style: LineStyleType): LineStyle {
+  if (style === "dashed") return LineStyle.Dashed;
+  if (style === "dotted") return LineStyle.Dotted;
+  return LineStyle.Solid;
+}
+
+function formatCountdown(remainingSec: number): string {
+  const clamped = Math.max(0, Math.floor(remainingSec));
+  const h = Math.floor(clamped / 3600);
+  const m = Math.floor((clamped % 3600) / 60);
+  const s = clamped % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${String(h).padStart(2, "0")}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
 export const ChartContainer: React.FC<ChartContainerProps> = ({
   aggregatorRef,
   onDepthUpdate,
@@ -54,6 +74,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const deltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const primitiveRef = useRef<FootprintPrimitive | null>(null);
+  const bidPriceLineRef = useRef<IPriceLine | null>(null);
+  const askPriceLineRef = useRef<IPriceLine | null>(null);
+  const internalDepthRef = useRef<OrderBookSnapshot | null>(null);
   const hoveredTimeRef = useRef<number | null>(null);
 
   const symbol = useTerminalStore((s) => s.symbol);
@@ -68,10 +91,15 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
   const themeRef = useRef(theme);
   themeRef.current = theme;
 
-  const optionsRef = useRef({ visible: showFootprint, tickSize });
-  optionsRef.current = { visible: showFootprint, tickSize };
+  const optionsRef = useRef({ showFootprint, tickSize, theme });
+  optionsRef.current = { showFootprint, tickSize, theme };
 
   const [hud, setHud] = useState<HudStats | null>(null);
+  const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
+  const [countdownBadge, setCountdownBadge] = useState<{
+    text: string;
+    top: number;
+  } | null>(null);
 
   const syncHud = useRef(() => {
     const candles = aggregatorRef.current.getCandles();
@@ -80,20 +108,17 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     const latestCandle = candles[candles.length - 1];
     const targetTime = hoveredTimeRef.current;
     let targetCandle: FootprintCandle = latestCandle;
-    let isInspectingHistory = false;
     let cvd = 0;
 
     for (const c of candles) {
       cvd += c.delta;
       if (targetTime !== null && c.time === targetTime) {
         targetCandle = c;
-        isInspectingHistory = c.time !== latestCandle.time;
       }
     }
 
     setHud({
       livePrice: latestCandle.close,
-      isLiveBull: latestCandle.close >= latestCandle.open,
       open: targetCandle.open,
       high: targetCandle.high,
       low: targetCandle.low,
@@ -102,11 +127,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       sellVol: targetCandle.sellVol,
       delta: targetCandle.delta,
       cvd,
-      isInspectingHistory,
     });
   });
 
-  // 1. Setup Chart Instance sekali saat mount
+  // 1. Setup Chart Instance + Navigasi 2D bebas ala TradingView
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -123,25 +147,37 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       },
       grid: {
         vertLines: {
-          visible: initialTheme.showGrid,
+          visible: initialTheme.showVertGrid,
           color: initialTheme.gridColor,
         },
         horzLines: {
-          visible: initialTheme.showGrid,
+          visible: initialTheme.showHorzGrid,
           color: initialTheme.gridColor,
         },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "#363a45", width: 1, style: 2 },
-        horzLine: { color: "#363a45", width: 1, style: 2 },
+        vertLine: { color: initialTheme.crosshairColor, width: 1, style: 2 },
+        horzLine: { color: initialTheme.crosshairColor, width: 1, style: 2 },
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: true,
+      },
+      handleScale: {
+        axisPressedMouseMove: { time: true, price: true },
+        mouseWheel: true,
+        pinch: true,
       },
       rightPriceScale: {
-        borderColor: "#2a2e39",
+        borderColor: initialTheme.uiBorder,
+        autoScale: true,
         scaleMargins: { top: 0.08, bottom: 0.22 },
       },
       timeScale: {
-        borderColor: "#2a2e39",
+        borderColor: initialTheme.uiBorder,
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 8,
@@ -152,11 +188,18 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     const candleSeries = chart.addSeries(CandlestickSeries, {
       upColor: initialTheme.upColor,
       downColor: initialTheme.downColor,
-      borderUpColor: initialTheme.upColor,
-      borderDownColor: initialTheme.downColor,
+      borderVisible: initialTheme.showBorders,
+      borderUpColor: initialTheme.borderUpColor,
+      borderDownColor: initialTheme.borderDownColor,
+      wickVisible: initialTheme.showWicks,
       wickUpColor: initialTheme.wickUpColor,
       wickDownColor: initialTheme.wickDownColor,
+      lastValueVisible: true,
+      priceLineVisible:
+        initialTheme.showLastPriceLine &&
+        initialTheme.priceLineLength === "full",
       priceLineColor: initialTheme.priceLineColor,
+      priceLineStyle: mapLineStyle(initialTheme.priceLineStyle),
     });
 
     const deltaSeries = chart.addSeries(HistogramSeries, {
@@ -171,6 +214,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     const primitive = new FootprintPrimitive(
       () => aggregatorRef.current,
       () => optionsRef.current,
+      () => internalDepthRef.current,
     );
     candleSeries.attachPrimitive(primitive);
 
@@ -182,6 +226,36 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       }
       syncHud.current();
     });
+
+    // Buka kunci autoScale saat user drag vertikal di kanvas (biar bisa pan atas-bawah bebas)
+    let isDragging = false;
+    let dragStartY = 0;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button === 0) {
+        isDragging = true;
+        dragStartY = e.clientY;
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!isDragging) return;
+      if (Math.abs(e.clientY - dragStartY) > 5) {
+        const rightScale = chart.priceScale("right");
+        if (rightScale.options().autoScale) {
+          rightScale.applyOptions({ autoScale: false });
+          setIsAutoScale(false);
+        }
+      }
+    };
+
+    const onPointerUp = () => {
+      isDragging = false;
+    };
+
+    el.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
 
     const resizeObserver = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
@@ -197,6 +271,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     primitiveRef.current = primitive;
 
     return () => {
+      el.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
       resizeObserver.disconnect();
       candleSeries.detachPrimitive(primitive);
       chart.remove();
@@ -219,20 +296,45 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         background: { type: ColorType.Solid, color: theme.background },
       },
       grid: {
-        vertLines: { visible: theme.showGrid, color: theme.gridColor },
-        horzLines: { visible: theme.showGrid, color: theme.gridColor },
+        vertLines: { visible: theme.showVertGrid, color: theme.gridColor },
+        horzLines: { visible: theme.showHorzGrid, color: theme.gridColor },
       },
+      crosshair: {
+        vertLine: { color: theme.crosshairColor },
+        horzLine: { color: theme.crosshairColor },
+      },
+      rightPriceScale: { borderColor: theme.uiBorder },
+      timeScale: { borderColor: theme.uiBorder },
     });
 
     candleSeries.applyOptions({
       upColor: theme.upColor,
       downColor: theme.downColor,
-      borderUpColor: theme.upColor,
-      borderDownColor: theme.downColor,
+      borderVisible: theme.showBorders,
+      borderUpColor: theme.borderUpColor,
+      borderDownColor: theme.borderDownColor,
+      wickVisible: theme.showWicks,
       wickUpColor: theme.wickUpColor,
       wickDownColor: theme.wickDownColor,
+      priceLineVisible:
+        theme.showLastPriceLine && theme.priceLineLength === "full",
       priceLineColor: theme.priceLineColor,
+      priceLineStyle: mapLineStyle(theme.priceLineStyle),
     });
+
+    // Update label Bid / Ask pada sumbu harga kanan
+    if (bidPriceLineRef.current) {
+      bidPriceLineRef.current.applyOptions({
+        axisLabelVisible: theme.showBidAskLines,
+        color: theme.bidLineColor,
+      });
+    }
+    if (askPriceLineRef.current) {
+      askPriceLineRef.current.applyOptions({
+        axisLabelVisible: theme.showBidAskLines,
+        color: theme.askLineColor,
+      });
+    }
 
     const candles = aggregatorRef.current.getCandles();
     if (candles.length > 0) {
@@ -247,6 +349,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         })),
       );
     }
+
+    primitiveRef.current?.triggerUpdate();
   }, [theme, aggregatorRef]);
 
   // 3. Toggle visibilitas Footprint & Delta tanpa reconnect WS
@@ -264,7 +368,44 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     });
   }, [showDeltaHistogram]);
 
-  // 4. Connect BinanceStream setiap kali symbol / timeframe / tickSize berubah
+  // 4. Countdown Timer Penutupan Candle (di posisi sumbu harga kanan)
+  useEffect(() => {
+    if (!theme.showCountdown) {
+      setCountdownBadge(null);
+      return;
+    }
+
+    const updateTimer = () => {
+      const latest = aggregatorRef.current.getLatestCandle();
+      const series = candleSeriesRef.current;
+      if (!latest || !series) {
+        setCountdownBadge(null);
+        return;
+      }
+
+      const tfSec = TIMEFRAME_SECONDS[timeframe];
+      const nowSec = Math.floor(Date.now() / 1000);
+      const closeAt = latest.time + tfSec;
+      const remaining = closeAt - nowSec;
+      const yCoord = series.priceToCoordinate(latest.close);
+
+      if (yCoord === null) {
+        setCountdownBadge(null);
+        return;
+      }
+
+      setCountdownBadge({
+        text: formatCountdown(remaining),
+        top: yCoord + 11,
+      });
+    };
+
+    updateTimer();
+    const id = window.setInterval(updateTimer, 500);
+    return () => clearInterval(id);
+  }, [timeframe, theme.showCountdown, aggregatorRef]);
+
+  // 5. Connect BinanceStream setiap kali symbol / timeframe / tickSize berubah
   useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const deltaSeries = deltaSeriesRef.current;
@@ -273,7 +414,17 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     aggregatorRef.current.reset(timeframe, tickSize);
     candleSeries.setData([]);
     deltaSeries.setData([]);
+    internalDepthRef.current = null;
     setHud(null);
+
+    if (bidPriceLineRef.current) {
+      candleSeries.removePriceLine(bidPriceLineRef.current);
+      bidPriceLineRef.current = null;
+    }
+    if (askPriceLineRef.current) {
+      candleSeries.removePriceLine(askPriceLineRef.current);
+      askPriceLineRef.current = null;
+    }
 
     let hudDirty = false;
     let rafId = 0;
@@ -343,7 +494,46 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         hudDirty = true;
       },
       onDepth: (depth) => {
+        internalDepthRef.current = depth;
         onDepthUpdate(depth);
+
+        const bestBid = depth.bids?.[0]?.price;
+        const bestAsk = depth.asks?.[0]?.price;
+        const t = themeRef.current;
+
+        if (bestBid !== undefined) {
+          if (!bidPriceLineRef.current) {
+            bidPriceLineRef.current = candleSeries.createPriceLine({
+              price: bestBid,
+              color: t.bidLineColor,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dotted,
+              lineVisible: false, // Garis digambar dari current candle di FootprintPrimitive
+              axisLabelVisible: t.showBidAskLines,
+              title: "Bid",
+            });
+          } else {
+            bidPriceLineRef.current.applyOptions({ price: bestBid });
+          }
+        }
+
+        if (bestAsk !== undefined) {
+          if (!askPriceLineRef.current) {
+            askPriceLineRef.current = candleSeries.createPriceLine({
+              price: bestAsk,
+              color: t.askLineColor,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dotted,
+              lineVisible: false,
+              axisLabelVisible: t.showBidAskLines,
+              title: "Ask",
+            });
+          } else {
+            askPriceLineRef.current.applyOptions({ price: bestAsk });
+          }
+        }
+
+        primitiveRef.current?.triggerUpdate();
       },
       onStatusChange: (status) => {
         setConnectionStatus(status);
@@ -365,6 +555,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     setConnectionStatus,
   ]);
 
+  const handleResetAutoScale = () => {
+    chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
+    setIsAutoScale(true);
+  };
+
   return (
     <div
       className="relative h-full w-full select-none"
@@ -378,7 +573,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
               <span className="font-semibold tracking-tight text-zinc-100">
                 {symbol.replace("USDT", " / USDT")}
               </span>
-              <span className="rounded bg-[#1e222d] px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300">
+              <span
+                className="rounded px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300"
+                style={{ backgroundColor: theme.uiElevated }}
+              >
                 {timeframe} · PERP
               </span>
               <span
@@ -447,7 +645,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
             </div>
           </div>
 
-          {/* Baris kedua: Orderflow Metrics */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-zinc-400 tabular-nums">
             <span>
               Buy <span className="text-zinc-200">{hud.buyVol.toFixed(2)}</span>
@@ -477,6 +674,34 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
             </span>
           </div>
         </div>
+      )}
+
+      {/* Countdown Timer di Sumbu Harga Kanan */}
+      {countdownBadge && (
+        <div
+          className="pointer-events-none absolute right-1 z-20 rounded-xs px-1.5 py-px font-mono text-[10px] font-semibold text-white shadow"
+          style={{
+            top: `${countdownBadge.top}px`,
+            backgroundColor: theme.priceLineColor,
+          }}
+        >
+          {countdownBadge.text}
+        </div>
+      )}
+
+      {/* Tombol Auto-Scale (A) di pojok kanan bawah skala harga ala TV */}
+      {!isAutoScale && (
+        <button
+          onClick={handleResetAutoScale}
+          title="Auto (fits data to screen)"
+          className="absolute right-2 bottom-7 z-20 flex h-5 w-5 items-center justify-center rounded border text-[10px] font-bold text-zinc-200 shadow transition-colors hover:text-white"
+          style={{
+            backgroundColor: theme.uiElevated,
+            borderColor: theme.uiBorder,
+          }}
+        >
+          A
+        </button>
       )}
 
       <div ref={containerRef} className="h-full w-full" />

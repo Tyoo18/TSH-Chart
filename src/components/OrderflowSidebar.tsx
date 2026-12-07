@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { CandleAggregator } from "../core/CandleAggregator";
 import { useTerminalStore } from "../store/useTerminalStore";
 import type { AggTrade, OrderBookSnapshot, PairSymbol } from "../types/market";
@@ -42,8 +42,12 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = ({
 }) => {
   const symbol = useTerminalStore((s) => s.symbol);
   const bigTradeThreshold = useTerminalStore((s) => s.bigTradeThreshold);
+  const sidebarWidth = useTerminalStore((s) => s.sidebarWidth);
+  const domHeightPct = useTerminalStore((s) => s.domHeightPct);
+  const setDomHeightPct = useTerminalStore((s) => s.setDomHeightPct);
   const theme = useTerminalStore((s) => s.theme);
 
+  const asideRef = useRef<HTMLElement | null>(null);
   const [depth, setDepth] = useState<OrderBookSnapshot | null>(null);
   const [trades, setTrades] = useState<AggTrade[]>([]);
   const [onlyBigTrades, setOnlyBigTrades] = useState(false);
@@ -61,8 +65,35 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = ({
     return () => clearInterval(timer);
   }, [aggregatorRef, latestDepthRef]);
 
-  const asks = depth ? [...depth.asks].slice(0, 12).reverse() : [];
-  const bids = depth ? depth.bids.slice(0, 12) : [];
+  // Drag handler untuk ubah tinggi sekat DOM vs Time & Sales
+  const handleVerticalSplitDown = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const container = asideRef.current;
+    if (!container) return;
+
+    document.body.style.cursor = "row-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const pct = ((moveEvent.clientY - rect.top) / rect.height) * 100;
+      setDomHeightPct(pct);
+    };
+
+    const onUp = () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const asks = depth ? [...depth.asks].slice(0, 16).reverse() : [];
+  const bids = depth ? depth.bids.slice(0, 16) : [];
 
   const totalAskQty = asks.reduce((acc, l) => acc + l.qty, 0);
   const totalBidQty = bids.reduce((acc, l) => acc + l.qty, 0);
@@ -85,20 +116,40 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = ({
     : trades;
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-l border-[#2a2e39] bg-[#131722] text-[11px] select-none">
-      {/* BAGIAN 1: ORDER BOOK (DOM) */}
-      <div className="flex flex-col border-b border-[#2a2e39]">
-        <div className="flex items-center justify-between border-b border-[#2a2e39]/80 px-3 py-2">
+    <aside
+      ref={asideRef}
+      style={{
+        width: `${sidebarWidth}px`,
+        backgroundColor: theme.uiSurface,
+        borderColor: theme.uiBorder,
+      }}
+      className="flex h-full shrink-0 flex-col border-l text-[11px] select-none"
+    >
+      {/* BAGIAN 1: ORDER BOOK (DOM) - Tinggi fleksibel sesuai splitter */}
+      <div
+        style={{ height: `${domHeightPct}%` }}
+        className="flex min-h-35 flex-col overflow-hidden"
+      >
+        <div
+          className="flex shrink-0 items-center justify-between border-b px-3 py-2"
+          style={{ borderColor: theme.uiBorder }}
+        >
           <span className="font-semibold tracking-wide text-zinc-200">
             Order Book
           </span>
-          <span className="rounded bg-[#1e222d] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+          <span
+            className="rounded px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+            style={{ backgroundColor: theme.uiElevated }}
+          >
             L2 · 100ms
           </span>
         </div>
 
         {/* Bar Imbalance Bid vs Ask */}
-        <div className="border-b border-[#2a2e39]/60 px-3 py-2">
+        <div
+          className="shrink-0 border-b px-3 py-2"
+          style={{ borderColor: theme.uiBorder }}
+        >
           <div className="mb-1.5 flex justify-between font-mono text-[10px] tabular-nums">
             <span style={{ color: theme.upColor }}>
               {bidRatioPct.toFixed(0)}% ({totalBidQty.toFixed(1)})
@@ -122,20 +173,23 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = ({
         </div>
 
         {/* Header Kolom DOM */}
-        <div className="grid grid-cols-3 border-b border-[#2a2e39]/60 px-3 py-1 text-[10px] font-medium text-zinc-400">
+        <div
+          className="grid shrink-0 grid-cols-3 border-b px-3 py-1 text-[10px] font-medium text-zinc-400"
+          style={{ borderColor: theme.uiBorder }}
+        >
           <span>Price</span>
           <span className="text-right">Size</span>
           <span className="text-right">Total</span>
         </div>
 
-        {/* List Asks */}
-        <div className="flex flex-col font-mono">
+        {/* List Asks (Scrollable, rata bawah mendekati spread) */}
+        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto font-mono">
           {asks.map((level) => {
             const widthPct = Math.min(100, (level.qty / maxLevelQty) * 100);
             return (
               <div
                 key={`ask-${level.price}`}
-                className="relative grid grid-cols-3 items-center px-3 py-0.5 tabular-nums hover:bg-[#1e222d]/60"
+                className="relative grid shrink-0 grid-cols-3 items-center px-3 py-0.5 tabular-nums hover:bg-white/5"
               >
                 <div
                   className="pointer-events-none absolute top-0 right-0 bottom-0"
@@ -162,7 +216,13 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = ({
         </div>
 
         {/* Spread Bar */}
-        <div className="flex items-center justify-between border-y border-[#2a2e39] bg-[#1e222d]/70 px-3 py-1 font-mono text-[10px]">
+        <div
+          className="flex shrink-0 items-center justify-between border-y px-3 py-1 font-mono text-[10px]"
+          style={{
+            backgroundColor: theme.uiElevated,
+            borderColor: theme.uiBorder,
+          }}
+        >
           <span className="font-semibold text-zinc-200">
             {bestBid > 0 ? bestBid.toFixed(decimals) : "—"}
           </span>
@@ -171,14 +231,14 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = ({
           </span>
         </div>
 
-        {/* List Bids */}
-        <div className="flex flex-col font-mono">
+        {/* List Bids (Scrollable, rata atas dari spread) */}
+        <div className="min-h-0 flex-1 overflow-y-auto font-mono">
           {bids.map((level) => {
             const widthPct = Math.min(100, (level.qty / maxLevelQty) * 100);
             return (
               <div
                 key={`bid-${level.price}`}
-                className="relative grid grid-cols-3 items-center px-3 py-0.5 tabular-nums hover:bg-[#1e222d]/60"
+                className="relative grid shrink-0 grid-cols-3 items-center px-3 py-0.5 tabular-nums hover:bg-white/5"
               >
                 <div
                   className="pointer-events-none absolute top-0 right-0 bottom-0"
@@ -205,26 +265,51 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = ({
         </div>
       </div>
 
+      {/* DRAG SPLITTER HORIZONTAL (DOM <-> Time & Sales) */}
+      <div
+        onPointerDown={handleVerticalSplitDown}
+        title="Drag to resize Order Book & Time & Sales"
+        style={{
+          backgroundColor: theme.uiBorder,
+        }}
+        className="group flex h-1.5 shrink-0 cursor-row-resize items-center justify-center transition-colors hover:bg-blue-500/60"
+      >
+        <div className="h-0.5 w-8 rounded-full bg-zinc-500/60 group-hover:bg-white" />
+      </div>
+
       {/* BAGIAN 2: TIME & SALES (LIVE TAPE) */}
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center justify-between border-b border-[#2a2e39]/80 px-3 py-2">
+      <div className="flex min-h-30 flex-1 flex-col overflow-hidden">
+        <div
+          className="flex shrink-0 items-center justify-between border-b px-3 py-2"
+          style={{ borderColor: theme.uiBorder }}
+        >
           <span className="font-semibold tracking-wide text-zinc-200">
             Time & Sales
           </span>
           <button
             onClick={() => setOnlyBigTrades((v) => !v)}
-            className={`rounded px-2 py-0.5 text-[10px] font-medium transition-colors ${
+            className="rounded px-2 py-0.5 text-[10px] font-medium transition-colors"
+            style={
               onlyBigTrades
-                ? "bg-[#2962ff]/20 text-[#2962ff]"
-                : "bg-[#1e222d] text-zinc-400 hover:text-zinc-200"
-            }`}
+                ? {
+                    backgroundColor: hexToRgba(theme.uiAccent, 0.22),
+                    color: theme.uiAccent,
+                  }
+                : {
+                    backgroundColor: theme.uiElevated,
+                    color: "#a1a1aa",
+                  }
+            }
           >
             {onlyBigTrades ? "Big Only" : "All Ticks"}
           </button>
         </div>
 
         {/* Header Kolom Tape */}
-        <div className="grid grid-cols-12 border-b border-[#2a2e39]/60 px-3 py-1 text-[10px] font-medium text-zinc-400">
+        <div
+          className="grid shrink-0 grid-cols-12 border-b px-3 py-1 text-[10px] font-medium text-zinc-400"
+          style={{ borderColor: theme.uiBorder }}
+        >
           <span className="col-span-3">Time</span>
           <span className="col-span-4">Price</span>
           <span className="col-span-2 text-right">Qty</span>
@@ -246,7 +331,7 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = ({
               return (
                 <div
                   key={`${t.id}-${t.time}`}
-                  className={`grid grid-cols-12 items-center border-b border-[#1e222d]/60 px-3 py-0.75 tabular-nums ${
+                  className={`grid grid-cols-12 items-center border-b border-white/3 px-3 py-0.75 tabular-nums ${
                     isBig ? "font-semibold" : ""
                   }`}
                   style={
