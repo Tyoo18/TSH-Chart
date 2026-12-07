@@ -8,6 +8,12 @@ export type PriceLineLength = "full" | "current";
 
 export type LineStyleType = "solid" | "dashed" | "dotted";
 
+export type FootprintPosition = "overlay" | "right" | "left";
+
+export type FootprintDisplayMode = "bid_ask" | "volume" | "delta" | "delta_pct";
+
+export type FootprintBarStyle = "histogram" | "box";
+
 export interface AggTrade {
   id: number;
   price: number;
@@ -51,6 +57,23 @@ export interface FootprintCandle {
   levels: Map<number, FootprintCell>;
 }
 
+export interface FootprintSettings {
+  position: FootprintPosition;
+  displayMode: FootprintDisplayMode;
+  barStyle: FootprintBarStyle;
+  showNumbers: boolean;
+  showPoc: boolean;
+  pocColor: string;
+  showImbalance: boolean;
+  imbalanceRatio: number;
+  buyImbalanceColor: string;
+  sellImbalanceColor: string;
+  buyColor: string;
+  sellColor: string;
+  textColor: string;
+  showSummary: boolean;
+}
+
 export interface ChartThemeSettings {
   // Symbol / Candles
   upColor: string;
@@ -63,6 +86,7 @@ export interface ChartThemeSettings {
   wickDownColor: string;
 
   // Scales & Lines
+  noOverlappingLabels: boolean;
   showLastPriceLine: boolean;
   priceLineColor: string;
   priceLineLength: PriceLineLength;

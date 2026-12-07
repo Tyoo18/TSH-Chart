@@ -14,9 +14,9 @@ const PAIRS: PairSymbol[] = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const TIMEFRAMES: Timeframe[] = ["1m", "5m", "15m", "1h"];
 
 const TICK_OPTIONS: Record<PairSymbol, number[]> = {
-  BTCUSDT: [5, 10, 25, 50],
-  ETHUSDT: [0.5, 1, 2.5, 5],
-  SOLUSDT: [0.05, 0.1, 0.25, 0.5],
+  BTCUSDT: [10, 25, 50, 100],
+  ETHUSDT: [1, 2, 5, 10],
+  SOLUSDT: [0.1, 0.2, 0.5, 1],
 };
 
 const BIG_TRADE_OPTIONS = [

@@ -12,6 +12,8 @@ import { CandleAggregator } from "../core/CandleAggregator";
 import type {
   ChartThemeSettings,
   FootprintCandle,
+  FootprintCell,
+  FootprintSettings,
   OrderBookSnapshot,
 } from "../types/market";
 
@@ -21,14 +23,21 @@ export interface FootprintOverlayOptions {
   showFootprint: boolean;
   tickSize: number;
   theme: ChartThemeSettings;
+  footprint: FootprintSettings;
 }
 
 function formatCompactVol(vol: number): string {
-  if (vol === 0) return "0";
-  if (vol >= 1000) return `${(vol / 1000).toFixed(1)}k`;
-  if (vol >= 10) return vol.toFixed(1);
-  if (vol >= 1) return vol.toFixed(2);
-  return vol.toFixed(3);
+  const abs = Math.abs(vol);
+  if (abs === 0) return "0";
+  if (abs >= 1000) return `${(vol / 1000).toFixed(1)}k`;
+  if (abs >= 10) return vol.toFixed(1);
+  if (abs >= 1) return vol.toFixed(2);
+  return vol.toFixed(2);
+}
+
+function formatSignedVol(vol: number): string {
+  const prefix = vol > 0 ? "+" : "";
+  return `${prefix}${formatCompactVol(vol)}`;
 }
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -38,6 +47,57 @@ function hexToRgba(hex: string, alpha: number): string {
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function buildMergedCells(
+  levels: Map<number, FootprintCell>,
+  tickSize: number,
+  stepSize: number,
+  imbalanceRatio: number,
+): FootprintCell[] {
+  const decimals = stepSize < 1 ? Math.ceil(-Math.log10(stepSize)) : 0;
+  const grouped = new Map<number, FootprintCell>();
+
+  for (const cell of levels.values()) {
+    const rawBin =
+      Math.floor((cell.price + tickSize * 0.0001) / stepSize) * stepSize;
+    const bin = Number(rawBin.toFixed(decimals));
+
+    let target = grouped.get(bin);
+    if (!target) {
+      target = {
+        price: bin,
+        buyVol: 0,
+        sellVol: 0,
+        delta: 0,
+        buyImbalance: false,
+        sellImbalance: false,
+      };
+      grouped.set(bin, target);
+    }
+
+    target.buyVol += cell.buyVol;
+    target.sellVol += cell.sellVol;
+    target.delta = target.buyVol - target.sellVol;
+  }
+
+  const sorted = Array.from(grouped.values()).sort((a, b) => a.price - b.price);
+
+  // Hitung Diagonal Imbalance pada bin yang sudah disesuaikan skala vertikalnya
+  for (let i = 1; i < sorted.length; i++) {
+    const curr = sorted[i];
+    const below = sorted[i - 1];
+    if (Math.abs(curr.price - below.price - stepSize) <= stepSize * 0.15) {
+      if (below.sellVol > 0 && curr.buyVol >= below.sellVol * imbalanceRatio) {
+        curr.buyImbalance = true;
+      }
+      if (curr.buyVol > 0 && below.sellVol >= curr.buyVol * imbalanceRatio) {
+        below.sellImbalance = true;
+      }
+    }
+  }
+
+  return sorted;
 }
 
 class FootprintPaneRenderer implements IPrimitivePaneRenderer {
@@ -63,7 +123,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
   public draw(target: CanvasTarget): void {
     const opts = this.getOptions();
-    const { theme } = opts;
+    const { theme, footprint } = opts;
     const aggregator = this.getAggregator();
     const candles = aggregator.getCandles();
     if (candles.length === 0) return;
@@ -75,6 +135,19 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
     const barSpacing = timeScale.options().barSpacing;
     const latestCandle = candles[candles.length - 1];
 
+    // Hitung skala vertikal 1 tick agar baris otomatis di-merge saat zoom out vertikal
+    const refPrice = latestCandle.close;
+    const yRef1 = this.series.priceToCoordinate(refPrice);
+    const yRef2 = this.series.priceToCoordinate(refPrice + opts.tickSize);
+    const cssPxPerTick =
+      yRef1 !== null && yRef2 !== null ? Math.abs(yRef1 - yRef2) : 14;
+    const minReadableRowCssPx = 14;
+    const mergeFactor =
+      cssPxPerTick > 0.1
+        ? Math.max(1, Math.ceil(minReadableRowCssPx / cssPxPerTick))
+        : 1;
+    const effectiveStep = opts.tickSize * mergeFactor;
+
     target.useBitmapCoordinateSpace(
       ({
         context: ctx,
@@ -84,8 +157,8 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
       }) => {
         ctx.save();
 
-        // 1. RENDER FOOTPRINT CLUSTERS (muncul saat barSpacing >= 26px)
-        if (opts.showFootprint && barSpacing >= 26) {
+        // 1. RENDER FOOTPRINT CLUSTERS (muncul saat barSpacing >= 32px)
+        if (opts.showFootprint && barSpacing >= 32) {
           ctx.textBaseline = "middle";
           const startIdx = Math.max(0, Math.floor(visibleRange.from) - 1);
           const endIdx = Math.min(
@@ -93,9 +166,15 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
             Math.ceil(visibleRange.to) + 1,
           );
 
-          const boxHalfWidth = Math.min(barSpacing * 0.45, 58) * hRatio;
+          const isSidePosition =
+            footprint.position === "right" || footprint.position === "left";
+          const boxWidth = isSidePosition
+            ? Math.min(barSpacing * 0.72, 108) * hRatio
+            : Math.min(barSpacing * 0.88, 120) * hRatio;
+          const halfWidth = boxWidth / 2;
+
           const fontSize =
-            Math.max(8, Math.min(11, Math.floor(barSpacing * 0.16))) * vRatio;
+            Math.max(8, Math.min(11, Math.floor(barSpacing * 0.15))) * vRatio;
           ctx.font = `600 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
 
           for (let i = startIdx; i <= endIdx; i++) {
@@ -106,19 +185,39 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
             if (xCoord === null) continue;
             const xCenter = xCoord * hRatio;
 
+            // Tentukan posisi horizontal cluster relatif terhadap candle
+            let xLeft = xCenter - halfWidth;
+            if (footprint.position === "right") {
+              xLeft = xCenter + Math.max(4, barSpacing * 0.14) * hRatio;
+            } else if (footprint.position === "left") {
+              xLeft =
+                xCenter - Math.max(4, barSpacing * 0.14) * hRatio - boxWidth;
+            }
+            const xMidBox = xLeft + halfWidth;
+
+            const cells = buildMergedCells(
+              candle.levels,
+              opts.tickSize,
+              effectiveStep,
+              footprint.imbalanceRatio,
+            );
+
             let pocPrice = -1;
             let maxLevelVol = -1;
-            for (const cell of candle.levels.values()) {
-              const total = cell.buyVol + cell.sellVol;
+            let maxSideVol = -1;
+            for (const c of cells) {
+              const total = c.buyVol + c.sellVol;
               if (total > maxLevelVol) {
                 maxLevelVol = total;
-                pocPrice = cell.price;
+                pocPrice = c.price;
               }
+              if (c.buyVol > maxSideVol) maxSideVol = c.buyVol;
+              if (c.sellVol > maxSideVol) maxSideVol = c.sellVol;
             }
 
-            for (const cell of candle.levels.values()) {
+            for (const cell of cells) {
               const yTopCoord = this.series.priceToCoordinate(
-                cell.price + opts.tickSize,
+                cell.price + effectiveStep,
               );
               const yBotCoord = this.series.priceToCoordinate(cell.price);
               if (yTopCoord === null || yBotCoord === null) continue;
@@ -128,65 +227,118 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               const rowHeight = Math.max(2, rawHeight - 1 * vRatio);
               const yMid = yTop + rowHeight / 2;
 
-              const isPoc = cell.price === pocPrice && maxLevelVol > 0;
-              const cellRatio =
-                maxLevelVol > 0
-                  ? (cell.buyVol + cell.sellVol) / maxLevelVol
-                  : 0;
+              const totalVol = cell.buyVol + cell.sellVol;
+              const isPoc =
+                footprint.showPoc && cell.price === pocPrice && maxLevelVol > 0;
+              const volRatio = maxLevelVol > 0 ? totalVol / maxLevelVol : 0;
 
-              // Sisi Kiri: Sell Volume
-              const sellAlpha = cell.sellImbalance
-                ? 0.62
-                : Math.min(0.38, 0.12 + cellRatio * 0.24);
-              ctx.fillStyle = hexToRgba(theme.downColor, sellAlpha);
-              ctx.fillRect(
-                xCenter - boxHalfWidth,
-                yTop,
-                boxHalfWidth - 0.5 * hRatio,
-                rowHeight,
-              );
+              // Gambar background bar sesuai Display Mode & Bar Style
+              if (footprint.displayMode === "bid_ask") {
+                const sellRatio =
+                  maxSideVol > 0 ? cell.sellVol / maxSideVol : 0;
+                const buyRatio = maxSideVol > 0 ? cell.sellVol / maxSideVol : 0;
 
-              // Sisi Kanan: Buy Volume
-              const buyAlpha = cell.buyImbalance
-                ? 0.62
-                : Math.min(0.38, 0.12 + cellRatio * 0.24);
-              ctx.fillStyle = hexToRgba(theme.upColor, buyAlpha);
-              ctx.fillRect(
-                xCenter + 0.5 * hRatio,
-                yTop,
-                boxHalfWidth - 0.5 * hRatio,
-                rowHeight,
-              );
+                const sellBarW =
+                  footprint.barStyle === "histogram"
+                    ? Math.max(2 * hRatio, (halfWidth - 1 * hRatio) * sellRatio)
+                    : halfWidth - 0.5 * hRatio;
 
-              // Highlight POC
-              if (isPoc && rowHeight >= 5 * vRatio) {
-                ctx.strokeStyle = "rgba(250, 204, 21, 0.8)";
-                ctx.lineWidth = 1 * hRatio;
-                ctx.strokeRect(
-                  xCenter - boxHalfWidth,
-                  yTop,
-                  boxHalfWidth * 2,
-                  rowHeight,
+                const buyBarW =
+                  footprint.barStyle === "histogram"
+                    ? Math.max(2 * hRatio, (halfWidth - 1 * hRatio) * buyRatio)
+                    : halfWidth - 0.5 * hRatio;
+
+                // Sisi Kiri (Sell) rata ke garis tengah
+                ctx.fillStyle = hexToRgba(
+                  footprint.sellColor,
+                  cell.sellImbalance && footprint.showImbalance ? 0.62 : 0.34,
                 );
+                ctx.fillRect(xMidBox - sellBarW, yTop, sellBarW, rowHeight);
+
+                // Sisi Kanan (Buy) rata dari garis tengah ke kanan
+                ctx.fillStyle = hexToRgba(
+                  footprint.buyColor,
+                  cell.buyImbalance && footprint.showImbalance ? 0.62 : 0.34,
+                );
+                ctx.fillRect(xMidBox + 0.5 * hRatio, yTop, buyBarW, rowHeight);
+              } else {
+                const isPosDelta = cell.delta >= 0;
+                const baseColor =
+                  footprint.displayMode === "volume"
+                    ? theme.uiAccent
+                    : isPosDelta
+                      ? footprint.buyColor
+                      : footprint.sellColor;
+                const barW =
+                  footprint.barStyle === "histogram"
+                    ? Math.max(3 * hRatio, boxWidth * volRatio)
+                    : boxWidth;
+
+                ctx.fillStyle = hexToRgba(baseColor, 0.25 + volRatio * 0.35);
+                ctx.fillRect(xLeft, yTop, barW, rowHeight);
               }
 
-              // Teks angka saat tinggi baris cukup
-              if (rowHeight >= 10 * vRatio && barSpacing >= 34) {
-                const padding = 3 * hRatio;
-                ctx.textAlign = "right";
-                ctx.fillStyle = "#f4f4f5";
-                ctx.fillText(
-                  formatCompactVol(cell.sellVol),
-                  xCenter - padding,
-                  yMid,
-                );
+              // Border POC
+              if (isPoc && rowHeight >= 5 * vRatio) {
+                ctx.strokeStyle = footprint.pocColor;
+                ctx.lineWidth = 1.2 * hRatio;
+                ctx.strokeRect(xLeft, yTop, boxWidth, rowHeight);
+              }
 
-                ctx.textAlign = "left";
-                ctx.fillStyle = "#f4f4f5";
+              // Teks Angka Footprint
+              if (footprint.showNumbers && rowHeight >= 10 * vRatio) {
+                const pad = 3 * hRatio;
+                if (footprint.displayMode === "bid_ask") {
+                  ctx.textAlign = "right";
+                  ctx.fillStyle =
+                    cell.sellImbalance && footprint.showImbalance
+                      ? footprint.sellImbalanceColor
+                      : footprint.textColor;
+                  ctx.fillText(
+                    formatCompactVol(cell.sellVol),
+                    xMidBox - pad,
+                    yMid,
+                  );
+
+                  ctx.textAlign = "left";
+                  ctx.fillStyle =
+                    cell.buyImbalance && footprint.showImbalance
+                      ? footprint.buyImbalanceColor
+                      : footprint.textColor;
+                  ctx.fillText(
+                    formatCompactVol(cell.buyVol),
+                    xMidBox + pad,
+                    yMid,
+                  );
+                } else {
+                  ctx.textAlign = "center";
+                  ctx.fillStyle = footprint.textColor;
+                  let label = formatCompactVol(totalVol);
+                  if (footprint.displayMode === "delta") {
+                    label = formatSignedVol(cell.delta);
+                  } else if (footprint.displayMode === "delta_pct") {
+                    const pct =
+                      totalVol > 0 ? (cell.delta / totalVol) * 100 : 0;
+                    label = `${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%`;
+                  }
+                  ctx.fillText(label, xMidBox, yMid);
+                }
+              }
+            }
+
+            // Summary Bar bawah candle (ala TradingView Footprint Summary)
+            if (footprint.showSummary && barSpacing >= 46) {
+              const yLowCoord = this.series.priceToCoordinate(candle.low);
+              if (yLowCoord !== null) {
+                const ySummary = yLowCoord * vRatio + 12 * vRatio;
+                ctx.textAlign = "center";
+                ctx.font = `600 ${Math.max(8, Math.floor(fontSize * 0.9))}px "JetBrains Mono", ui-monospace, monospace`;
+                ctx.fillStyle =
+                  candle.delta >= 0 ? footprint.buyColor : footprint.sellColor;
                 ctx.fillText(
-                  formatCompactVol(cell.buyVol),
-                  xCenter + padding,
-                  yMid,
+                  `Δ ${formatSignedVol(candle.delta)}`,
+                  xMidBox,
+                  ySummary,
                 );
               }
             }

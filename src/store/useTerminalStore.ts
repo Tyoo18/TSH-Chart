@@ -2,20 +2,23 @@ import { create } from "zustand";
 import type {
   ChartThemeSettings,
   ConnectionStatus,
+  FootprintSettings,
   PairSymbol,
   Timeframe,
 } from "../types/market";
 
 const DEFAULT_TICK_SIZE: Record<PairSymbol, number> = {
-  BTCUSDT: 10,
-  ETHUSDT: 1,
-  SOLUSDT: 0.1,
+  BTCUSDT: 25,
+  ETHUSDT: 2,
+  SOLUSDT: 0.2,
 };
 
-const THEME_STORAGE_KEY = "tsh-chart-settings-v2";
+const THEME_STORAGE_KEY = "tsh-chart-settings-v3";
+const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v1";
+const SAVED_COLORS_KEY = "tsh-chart-saved-colors-v1";
 
 export const DEFAULT_CHART_THEME: ChartThemeSettings = {
-  // Symbol / Candles (Setup Hijau / Ungu)
+  // Symbol / Candles
   upColor: "#00e600",
   downColor: "#7e22ce",
   showBorders: false,
@@ -26,6 +29,7 @@ export const DEFAULT_CHART_THEME: ChartThemeSettings = {
   wickDownColor: "#71717a",
 
   // Scales & Lines
+  noOverlappingLabels: true,
   showLastPriceLine: true,
   priceLineColor: "#9333ea",
   priceLineLength: "full",
@@ -49,21 +53,51 @@ export const DEFAULT_CHART_THEME: ChartThemeSettings = {
   uiAccent: "#2962ff",
 };
 
-function loadSavedTheme(): ChartThemeSettings {
+export const DEFAULT_FOOTPRINT_SETTINGS: FootprintSettings = {
+  position: "overlay",
+  displayMode: "bid_ask",
+  barStyle: "histogram",
+  showNumbers: true,
+  showPoc: true,
+  pocColor: "#facc15",
+  showImbalance: true,
+  imbalanceRatio: 3,
+  buyImbalanceColor: "#4ade80",
+  sellImbalanceColor: "#e879f9",
+  buyColor: "#00e600",
+  sellColor: "#7e22ce",
+  textColor: "#f4f4f5",
+  showSummary: true,
+};
+
+const DEFAULT_SAVED_COLORS = [
+  "#00e600",
+  "#7e22ce",
+  "#2962ff",
+  "#089981",
+  "#f23645",
+  "#facc15",
+];
+
+function loadJson<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(THEME_STORAGE_KEY);
-    if (!raw) return DEFAULT_CHART_THEME;
-    return { ...DEFAULT_CHART_THEME, ...JSON.parse(raw) };
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      return (Array.isArray(parsed) ? parsed : fallback) as T;
+    }
+    return { ...fallback, ...parsed };
   } catch {
-    return DEFAULT_CHART_THEME;
+    return fallback;
   }
 }
 
-function persistTheme(theme: ChartThemeSettings): void {
+function saveJson(key: string, value: unknown): void {
   try {
-    localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(theme));
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Abaikan jika storage penuh / diblokir
+    // Abaikan jika storage penuh
   }
 }
 
@@ -80,6 +114,8 @@ interface TerminalState {
   sidebarWidth: number;
   domHeightPct: number;
   theme: ChartThemeSettings;
+  footprint: FootprintSettings;
+  savedColors: string[];
 
   setSymbol: (symbol: PairSymbol) => void;
   setTimeframe: (timeframe: Timeframe) => void;
@@ -94,7 +130,10 @@ interface TerminalState {
   setDomHeightPct: (pct: number) => void;
   updateTheme: (partial: Partial<ChartThemeSettings>) => void;
   replaceTheme: (next: ChartThemeSettings) => void;
-  resetTheme: () => void;
+  updateFootprint: (partial: Partial<FootprintSettings>) => void;
+  replaceFootprint: (next: FootprintSettings) => void;
+  addSavedColor: (color: string) => void;
+  resetAllSettings: () => void;
 }
 
 export const useTerminalStore = create<TerminalState>((set) => ({
@@ -109,7 +148,9 @@ export const useTerminalStore = create<TerminalState>((set) => ({
   isSettingsOpen: false,
   sidebarWidth: 320,
   domHeightPct: 54,
-  theme: loadSavedTheme(),
+  theme: loadJson(THEME_STORAGE_KEY, DEFAULT_CHART_THEME),
+  footprint: loadJson(FOOTPRINT_STORAGE_KEY, DEFAULT_FOOTPRINT_SETTINGS),
+  savedColors: loadJson(SAVED_COLORS_KEY, DEFAULT_SAVED_COLORS),
 
   setSymbol: (symbol) =>
     set({
@@ -129,18 +170,44 @@ export const useTerminalStore = create<TerminalState>((set) => ({
     set({ sidebarWidth: Math.max(240, Math.min(540, width)) }),
   setDomHeightPct: (pct) =>
     set({ domHeightPct: Math.max(25, Math.min(78, pct)) }),
+
   updateTheme: (partial) =>
     set((s) => {
       const next = { ...s.theme, ...partial };
-      persistTheme(next);
+      saveJson(THEME_STORAGE_KEY, next);
       return { theme: next };
     }),
   replaceTheme: (next) => {
-    persistTheme(next);
+    saveJson(THEME_STORAGE_KEY, next);
     set({ theme: next });
   },
-  resetTheme: () => {
-    persistTheme(DEFAULT_CHART_THEME);
-    set({ theme: DEFAULT_CHART_THEME });
+
+  updateFootprint: (partial) =>
+    set((s) => {
+      const next = { ...s.footprint, ...partial };
+      saveJson(FOOTPRINT_STORAGE_KEY, next);
+      return { footprint: next };
+    }),
+  replaceFootprint: (next) => {
+    saveJson(FOOTPRINT_STORAGE_KEY, next);
+    set({ footprint: next });
+  },
+
+  addSavedColor: (color) =>
+    set((s) => {
+      const normalized = color.toLowerCase();
+      if (s.savedColors.includes(normalized)) return s;
+      const next = [...s.savedColors, normalized].slice(-16);
+      saveJson(SAVED_COLORS_KEY, next);
+      return { savedColors: next };
+    }),
+
+  resetAllSettings: () => {
+    saveJson(THEME_STORAGE_KEY, DEFAULT_CHART_THEME);
+    saveJson(FOOTPRINT_STORAGE_KEY, DEFAULT_FOOTPRINT_SETTINGS);
+    set({
+      theme: DEFAULT_CHART_THEME,
+      footprint: DEFAULT_FOOTPRINT_SETTINGS,
+    });
   },
 }));

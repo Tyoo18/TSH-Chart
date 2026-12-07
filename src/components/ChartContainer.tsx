@@ -7,7 +7,6 @@ import {
   type HistogramData,
   HistogramSeries,
   type IChartApi,
-  type IPriceLine,
   type ISeriesApi,
   LineStyle,
   type Time,
@@ -21,6 +20,7 @@ import type {
   FootprintCandle,
   LineStyleType,
   OrderBookSnapshot,
+  PairSymbol,
 } from "../types/market";
 
 interface ChartContainerProps {
@@ -40,6 +40,23 @@ interface HudStats {
   cvd: number;
 }
 
+interface AxisBadge {
+  id: "last" | "ask" | "bid";
+  tag?: string;
+  priceText: string;
+  subText?: string;
+  top: number;
+  height: number;
+  bgColor: string;
+  textColor: string;
+}
+
+const PRICE_DECIMALS: Record<PairSymbol, number> = {
+  BTCUSDT: 2,
+  ETHUSDT: 2,
+  SOLUSDT: 2,
+};
+
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace("#", "");
   if (clean.length !== 6) return `rgba(16, 185, 129, ${alpha})`;
@@ -47,6 +64,16 @@ function hexToRgba(hex: string, alpha: number): string {
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function getContrastText(hex: string): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return "#ffffff";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.6 ? "#09090b" : "#ffffff";
 }
 
 function mapLineStyle(style: LineStyleType): LineStyle {
@@ -74,8 +101,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const deltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const primitiveRef = useRef<FootprintPrimitive | null>(null);
-  const bidPriceLineRef = useRef<IPriceLine | null>(null);
-  const askPriceLineRef = useRef<IPriceLine | null>(null);
   const internalDepthRef = useRef<OrderBookSnapshot | null>(null);
   const hoveredTimeRef = useRef<number | null>(null);
 
@@ -87,19 +112,23 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
   const connectionStatus = useTerminalStore((s) => s.connectionStatus);
   const setConnectionStatus = useTerminalStore((s) => s.setConnectionStatus);
   const theme = useTerminalStore((s) => s.theme);
+  const footprint = useTerminalStore((s) => s.footprint);
 
   const themeRef = useRef(theme);
   themeRef.current = theme;
 
-  const optionsRef = useRef({ showFootprint, tickSize, theme });
-  optionsRef.current = { showFootprint, tickSize, theme };
+  const symbolRef = useRef(symbol);
+  symbolRef.current = symbol;
+
+  const timeframeRef = useRef(timeframe);
+  timeframeRef.current = timeframe;
+
+  const optionsRef = useRef({ showFootprint, tickSize, theme, footprint });
+  optionsRef.current = { showFootprint, tickSize, theme, footprint };
 
   const [hud, setHud] = useState<HudStats | null>(null);
   const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
-  const [countdownBadge, setCountdownBadge] = useState<{
-    text: string;
-    top: number;
-  } | null>(null);
+  const [axisBadges, setAxisBadges] = useState<AxisBadge[]>([]);
 
   const syncHud = useRef(() => {
     const candles = aggregatorRef.current.getCandles();
@@ -128,6 +157,112 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       delta: targetCandle.delta,
       cvd,
     });
+  });
+
+  // Hitung koordinat & anti-overlap label sumbu kanan (Last Price + Countdown, Ask, Bid)
+  const syncAxisBadges = useRef(() => {
+    const series = candleSeriesRef.current;
+    const container = containerRef.current;
+    const latest = aggregatorRef.current.getLatestCandle();
+    if (!series || !container || !latest) {
+      setAxisBadges([]);
+      return;
+    }
+
+    const t = themeRef.current;
+    const decimals = PRICE_DECIMALS[symbolRef.current];
+    const maxBottom = Math.max(40, container.clientHeight - 28);
+    const items: AxisBadge[] = [];
+
+    // 1. Last Price + Countdown (1 kotak menyatu)
+    const yLast = series.priceToCoordinate(latest.close);
+    if (yLast !== null) {
+      const tfSec = TIMEFRAME_SECONDS[timeframeRef.current];
+      const nowSec = Math.floor(Date.now() / 1000);
+      const remaining = latest.time + tfSec - nowSec;
+      const hasTimer = t.showCountdown;
+      const height = hasTimer ? 31 : 19;
+
+      items.push({
+        id: "last",
+        priceText: latest.close.toFixed(decimals),
+        subText: hasTimer ? formatCountdown(remaining) : undefined,
+        top: yLast - height / 2,
+        height,
+        bgColor: t.priceLineColor,
+        textColor: getContrastText(t.priceLineColor),
+      });
+    }
+
+    // 2. Ask & Bid (1 baris tanpa timer)
+    if (t.showBidAskLines && internalDepthRef.current) {
+      const bestAsk = internalDepthRef.current.asks?.[0]?.price;
+      const bestBid = internalDepthRef.current.bids?.[0]?.price;
+
+      if (bestAsk !== undefined) {
+        const yAsk = series.priceToCoordinate(bestAsk);
+        if (yAsk !== null) {
+          const height = 18;
+          items.push({
+            id: "ask",
+            tag: "Ask",
+            priceText: bestAsk.toFixed(decimals),
+            top: yAsk - height / 2,
+            height,
+            bgColor: t.askLineColor,
+            textColor: getContrastText(t.askLineColor),
+          });
+        }
+      }
+
+      if (bestBid !== undefined) {
+        const yBid = series.priceToCoordinate(bestBid);
+        if (yBid !== null) {
+          const height = 18;
+          items.push({
+            id: "bid",
+            tag: "Bid",
+            priceText: bestBid.toFixed(decimals),
+            top: yBid - height / 2,
+            height,
+            bgColor: t.bidLineColor,
+            textColor: getContrastText(t.bidLineColor),
+          });
+        }
+      }
+    }
+
+    // Urutkan dari atas ke bawah & cegah tumpang tindih jika "No overlapping labels" aktif
+    items.sort((a, b) => a.top - b.top);
+
+    if (t.noOverlappingLabels && items.length > 1) {
+      const gap = 2;
+      for (let i = 1; i < items.length; i++) {
+        const prev = items[i - 1];
+        const curr = items[i];
+        if (curr.top < prev.top + prev.height + gap) {
+          curr.top = prev.top + prev.height + gap;
+        }
+      }
+
+      // Jika terdorong melewati batas bawah chart, dorong balik ke atas
+      const overflow =
+        items[items.length - 1].top +
+        items[items.length - 1].height -
+        maxBottom;
+      if (overflow > 0) {
+        items[items.length - 1].top -= overflow;
+        for (let i = items.length - 2; i >= 0; i--) {
+          const next = items[i + 1];
+          const curr = items[i];
+          if (curr.top + curr.height + gap > next.top) {
+            curr.top = Math.max(4, next.top - curr.height - gap);
+          }
+        }
+      }
+    }
+
+    setAxisBadges(items);
   });
 
   // 1. Setup Chart Instance + Navigasi 2D bebas ala TradingView
@@ -174,6 +309,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       rightPriceScale: {
         borderColor: initialTheme.uiBorder,
         autoScale: true,
+        minimumWidth: 78,
         scaleMargins: { top: 0.08, bottom: 0.22 },
       },
       timeScale: {
@@ -181,7 +317,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 8,
-        barSpacing: 12,
+        barSpacing: 14,
       },
     });
 
@@ -194,7 +330,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       wickVisible: initialTheme.showWicks,
       wickUpColor: initialTheme.wickUpColor,
       wickDownColor: initialTheme.wickDownColor,
-      lastValueVisible: true,
+      lastValueVisible: false, // Digantikan oleh badge gabungan Price + Countdown
       priceLineVisible:
         initialTheme.showLastPriceLine &&
         initialTheme.priceLineLength === "full",
@@ -227,7 +363,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       syncHud.current();
     });
 
-    // Buka kunci autoScale saat user drag vertikal di kanvas (biar bisa pan atas-bawah bebas)
+    // Buka kunci autoScale saat user drag vertikal di kanvas (pan atas-bawah bebas)
     let isDragging = false;
     let dragStartY = 0;
 
@@ -284,7 +420,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     };
   }, [aggregatorRef]);
 
-  // 2. Live sync saat user mengubah Chart Appearance Settings
+  // 2. Live sync saat user mengubah Chart Appearance atau Footprint Settings
   useEffect(() => {
     const chart = chartRef.current;
     const candleSeries = candleSeriesRef.current;
@@ -322,20 +458,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       priceLineStyle: mapLineStyle(theme.priceLineStyle),
     });
 
-    // Update label Bid / Ask pada sumbu harga kanan
-    if (bidPriceLineRef.current) {
-      bidPriceLineRef.current.applyOptions({
-        axisLabelVisible: theme.showBidAskLines,
-        color: theme.bidLineColor,
-      });
-    }
-    if (askPriceLineRef.current) {
-      askPriceLineRef.current.applyOptions({
-        axisLabelVisible: theme.showBidAskLines,
-        color: theme.askLineColor,
-      });
-    }
-
     const candles = aggregatorRef.current.getCandles();
     if (candles.length > 0) {
       deltaSeries.setData(
@@ -351,7 +473,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     }
 
     primitiveRef.current?.triggerUpdate();
-  }, [theme, aggregatorRef]);
+    syncAxisBadges.current();
+  }, [theme, footprint, aggregatorRef]);
 
   // 3. Toggle visibilitas Footprint & Delta tanpa reconnect WS
   useEffect(() => {
@@ -368,44 +491,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     });
   }, [showDeltaHistogram]);
 
-  // 4. Countdown Timer Penutupan Candle (di posisi sumbu harga kanan)
-  useEffect(() => {
-    if (!theme.showCountdown) {
-      setCountdownBadge(null);
-      return;
-    }
-
-    const updateTimer = () => {
-      const latest = aggregatorRef.current.getLatestCandle();
-      const series = candleSeriesRef.current;
-      if (!latest || !series) {
-        setCountdownBadge(null);
-        return;
-      }
-
-      const tfSec = TIMEFRAME_SECONDS[timeframe];
-      const nowSec = Math.floor(Date.now() / 1000);
-      const closeAt = latest.time + tfSec;
-      const remaining = closeAt - nowSec;
-      const yCoord = series.priceToCoordinate(latest.close);
-
-      if (yCoord === null) {
-        setCountdownBadge(null);
-        return;
-      }
-
-      setCountdownBadge({
-        text: formatCountdown(remaining),
-        top: yCoord + 11,
-      });
-    };
-
-    updateTimer();
-    const id = window.setInterval(updateTimer, 500);
-    return () => clearInterval(id);
-  }, [timeframe, theme.showCountdown, aggregatorRef]);
-
-  // 5. Connect BinanceStream setiap kali symbol / timeframe / tickSize berubah
+  // 4. Connect BinanceStream + 60fps badge position & countdown sync
   useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const deltaSeries = deltaSeriesRef.current;
@@ -416,27 +502,25 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     deltaSeries.setData([]);
     internalDepthRef.current = null;
     setHud(null);
-
-    if (bidPriceLineRef.current) {
-      candleSeries.removePriceLine(bidPriceLineRef.current);
-      bidPriceLineRef.current = null;
-    }
-    if (askPriceLineRef.current) {
-      candleSeries.removePriceLine(askPriceLineRef.current);
-      askPriceLineRef.current = null;
-    }
+    setAxisBadges([]);
 
     let hudDirty = false;
+    let lastTimerRender = 0;
     let rafId = 0;
 
-    const hudLoop = () => {
+    const frameLoop = (now: number) => {
       if (hudDirty) {
         hudDirty = false;
         syncHud.current();
       }
-      rafId = requestAnimationFrame(hudLoop);
+      // Update koordinat label & countdown tiap ~100ms agar tetap nempel saat chart di-scroll/zoom
+      if (now - lastTimerRender >= 100) {
+        lastTimerRender = now;
+        syncAxisBadges.current();
+      }
+      rafId = requestAnimationFrame(frameLoop);
     };
-    rafId = requestAnimationFrame(hudLoop);
+    rafId = requestAnimationFrame(frameLoop);
 
     const stream = new BinanceStream({
       onHistoricalKlines: (klines) => {
@@ -473,22 +557,26 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         const updatedCandle = aggregatorRef.current.processTrade(trade);
         const t = themeRef.current;
 
-        candleSeries.update({
-          time: updatedCandle.time as Time,
-          open: updatedCandle.open,
-          high: updatedCandle.high,
-          low: updatedCandle.low,
-          close: updatedCandle.close,
-        });
+        try {
+          candleSeries.update({
+            time: updatedCandle.time as Time,
+            open: updatedCandle.open,
+            high: updatedCandle.high,
+            low: updatedCandle.low,
+            close: updatedCandle.close,
+          });
 
-        deltaSeries.update({
-          time: updatedCandle.time as Time,
-          value: updatedCandle.delta,
-          color:
-            updatedCandle.delta >= 0
-              ? hexToRgba(t.upColor, 0.65)
-              : hexToRgba(t.downColor, 0.75),
-        });
+          deltaSeries.update({
+            time: updatedCandle.time as Time,
+            value: updatedCandle.delta,
+            color:
+              updatedCandle.delta >= 0
+                ? hexToRgba(t.upColor, 0.65)
+                : hexToRgba(t.downColor, 0.75),
+          });
+        } catch (err) {
+          console.warn("[ChartContainer] Skip out-of-order candle tick:", err);
+        }
 
         primitiveRef.current?.triggerUpdate();
         hudDirty = true;
@@ -496,43 +584,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       onDepth: (depth) => {
         internalDepthRef.current = depth;
         onDepthUpdate(depth);
-
-        const bestBid = depth.bids?.[0]?.price;
-        const bestAsk = depth.asks?.[0]?.price;
-        const t = themeRef.current;
-
-        if (bestBid !== undefined) {
-          if (!bidPriceLineRef.current) {
-            bidPriceLineRef.current = candleSeries.createPriceLine({
-              price: bestBid,
-              color: t.bidLineColor,
-              lineWidth: 1,
-              lineStyle: LineStyle.Dotted,
-              lineVisible: false, // Garis digambar dari current candle di FootprintPrimitive
-              axisLabelVisible: t.showBidAskLines,
-              title: "Bid",
-            });
-          } else {
-            bidPriceLineRef.current.applyOptions({ price: bestBid });
-          }
-        }
-
-        if (bestAsk !== undefined) {
-          if (!askPriceLineRef.current) {
-            askPriceLineRef.current = candleSeries.createPriceLine({
-              price: bestAsk,
-              color: t.askLineColor,
-              lineWidth: 1,
-              lineStyle: LineStyle.Dotted,
-              lineVisible: false,
-              axisLabelVisible: t.showBidAskLines,
-              title: "Ask",
-            });
-          } else {
-            askPriceLineRef.current.applyOptions({ price: bestAsk });
-          }
-        }
-
         primitiveRef.current?.triggerUpdate();
       },
       onStatusChange: (status) => {
@@ -562,7 +613,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
 
   return (
     <div
-      className="relative h-full w-full select-none"
+      className="relative h-full w-full overflow-hidden select-none"
       style={{ backgroundColor: theme.background }}
     >
       {/* Floating Legend bergaya TradingView */}
@@ -676,25 +727,54 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         </div>
       )}
 
-      {/* Countdown Timer di Sumbu Harga Kanan */}
-      {countdownBadge && (
-        <div
-          className="pointer-events-none absolute right-1 z-20 rounded-xs px-1.5 py-px font-mono text-[10px] font-semibold text-white shadow"
-          style={{
-            top: `${countdownBadge.top}px`,
-            backgroundColor: theme.priceLineColor,
-          }}
-        >
-          {countdownBadge.text}
-        </div>
-      )}
+      {/* Label Sumbu Harga Kanan ala TV (Last Price + Countdown menyatu, Ask & Bid 1 baris) */}
+      <div className="pointer-events-none absolute inset-y-0 right-0 z-20 flex flex-col items-end">
+        {axisBadges.map((badge) => (
+          <div
+            key={badge.id}
+            style={{
+              top: `${badge.top}px`,
+              height: `${badge.height}px`,
+            }}
+            className="absolute right-0 flex items-stretch font-mono text-[11px] leading-none tabular-nums shadow-sm"
+          >
+            {badge.tag && (
+              <span
+                style={{
+                  backgroundColor: badge.bgColor,
+                  color: badge.textColor,
+                }}
+                className="mr-px flex items-center rounded-l-xs px-1.5 text-[10px] font-semibold"
+              >
+                {badge.tag}
+              </span>
+            )}
+            <div
+              style={{
+                backgroundColor: badge.bgColor,
+                color: badge.textColor,
+              }}
+              className={`flex min-w-19 flex-col justify-center px-2 ${
+                badge.tag ? "rounded-r-xs" : "rounded-l-xs"
+              }`}
+            >
+              <span className="font-semibold">{badge.priceText}</span>
+              {badge.subText && (
+                <span className="mt-0.5 text-[10px] opacity-90">
+                  {badge.subText}
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
 
       {/* Tombol Auto-Scale (A) di pojok kanan bawah skala harga ala TV */}
       {!isAutoScale && (
         <button
           onClick={handleResetAutoScale}
           title="Auto (fits data to screen)"
-          className="absolute right-2 bottom-7 z-20 flex h-5 w-5 items-center justify-center rounded border text-[10px] font-bold text-zinc-200 shadow transition-colors hover:text-white"
+          className="absolute right-2 bottom-7 z-30 flex h-5 w-5 items-center justify-center rounded border text-[10px] font-bold text-zinc-200 shadow transition-colors hover:text-white"
           style={{
             backgroundColor: theme.uiElevated,
             borderColor: theme.uiBorder,
