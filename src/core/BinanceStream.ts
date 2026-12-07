@@ -19,12 +19,36 @@ interface StreamCallbacks {
 const FAPI_BASE = "https://fapi.binance.com/fapi/v1";
 const FSTREAM_WS_BASE = "wss://fstream.binance.com/ws";
 
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  parentSignal: AbortSignal,
+  timeoutMs = 4500,
+): Promise<T | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  const onParentAbort = () => controller.abort();
+  parentSignal.addEventListener("abort", onParentAbort, { once: true });
+
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    parentSignal.removeEventListener("abort", onParentAbort);
+  }
+}
+
 export class BinanceStream {
   private tradeWs: WebSocket | null = null;
   private depthWs: WebSocket | null = null;
   private tradeReconnectTimer: number | null = null;
   private depthReconnectTimer: number | null = null;
   private tradeWatchdogTimer: number | null = null;
+  private restAbortController: AbortController | null = null;
 
   private lastTradeAt = 0;
   private tradeReconnectAttempts = 0;
@@ -44,71 +68,66 @@ export class BinanceStream {
     this.disconnect();
     this.isDestroyed = false;
     const currentSession = ++this.sessionId;
+    const abortController = new AbortController();
+    this.restAbortController = abortController;
 
     this.callbacks.onStatusChange("connecting");
 
-    // 1. Tarik historical klines & recent trades paralel via REST
-    try {
-      const [klinesRes, tradesRes] = await Promise.all([
-        fetch(
-          `${FAPI_BASE}/klines?symbol=${symbol}&interval=${timeframe}&limit=250`,
-        ),
-        fetch(`${FAPI_BASE}/aggTrades?symbol=${symbol}&limit=80`),
-      ]);
+    // 1. Buka 2 WebSocket live SEGERA tanpa menunggu REST agar chart langsung responsif
+    this.openTradeSocket(symbol, currentSession);
+    this.openDepthSocket(symbol, currentSession);
 
-      if (currentSession !== this.sessionId || this.isDestroyed) return;
-
-      if (klinesRes.ok) {
-        const rawKlines: unknown[][] = await klinesRes.json();
-        const klines: HistoricalKline[] = rawKlines.map((k) => {
-          const volume = parseFloat(String(k[5]));
-          const buyVol = parseFloat(String(k[9]));
-          return {
-            time: Math.floor(Number(k[0]) / 1000),
-            open: parseFloat(String(k[1])),
-            high: parseFloat(String(k[2])),
-            low: parseFloat(String(k[3])),
-            close: parseFloat(String(k[4])),
-            volume,
-            buyVol,
-            sellVol: Math.max(0, volume - buyVol),
-          };
-        });
-        this.callbacks.onHistoricalKlines(klines);
-      }
-
-      if (tradesRes.ok) {
-        const rawTrades: Array<{
-          a: number;
-          p: string;
-          q: string;
-          T: number;
-          m: boolean;
-        }> = await tradesRes.json();
-
-        const trades: AggTrade[] = rawTrades.map((t) => {
-          const price = parseFloat(t.p);
-          const qty = parseFloat(t.q);
-          return {
-            id: t.a,
-            price,
-            qty,
-            quoteQty: price * qty,
-            time: t.T,
-            isBuyerMaker: t.m,
-          };
-        });
-        this.callbacks.onHistoricalTrades(trades);
-      }
-    } catch (err) {
-      console.warn("[BinanceStream] REST fetch gagal, lanjut ke live WS:", err);
-    }
+    // 2. Tarik data historis paralel dengan timeout ketat (anti-hang jika kena rate limit)
+    const [rawKlines, rawTrades] = await Promise.all([
+      fetchJsonWithTimeout<unknown[][]>(
+        `${FAPI_BASE}/klines?symbol=${symbol}&interval=${timeframe}&limit=250`,
+        abortController.signal,
+        4500,
+      ),
+      fetchJsonWithTimeout<
+        Array<{ a: number; p: string; q: string; T: number; m: boolean }>
+      >(
+        `${FAPI_BASE}/aggTrades?symbol=${symbol}&limit=100`,
+        abortController.signal,
+        4500,
+      ),
+    ]);
 
     if (currentSession !== this.sessionId || this.isDestroyed) return;
 
-    // 2. Buka 2 WebSocket terpisah agar stream aggTrade & depth tidak saling menutupi watchdog
-    this.openTradeSocket(symbol, currentSession);
-    this.openDepthSocket(symbol, currentSession);
+    if (Array.isArray(rawKlines) && rawKlines.length > 0) {
+      const klines: HistoricalKline[] = rawKlines.map((k) => {
+        const volume = parseFloat(String(k[5]));
+        const buyVol = parseFloat(String(k[9]));
+        return {
+          time: Math.floor(Number(k[0]) / 1000),
+          open: parseFloat(String(k[1])),
+          high: parseFloat(String(k[2])),
+          low: parseFloat(String(k[3])),
+          close: parseFloat(String(k[4])),
+          volume,
+          buyVol,
+          sellVol: Math.max(0, volume - buyVol),
+        };
+      });
+      this.callbacks.onHistoricalKlines(klines);
+    }
+
+    if (Array.isArray(rawTrades) && rawTrades.length > 0) {
+      const trades: AggTrade[] = rawTrades.map((t) => {
+        const price = parseFloat(t.p);
+        const qty = parseFloat(t.q);
+        return {
+          id: t.a,
+          price,
+          qty,
+          quoteQty: price * qty,
+          time: t.T,
+          isBuyerMaker: t.m,
+        };
+      });
+      this.callbacks.onHistoricalTrades(trades);
+    }
   }
 
   private openTradeSocket(symbol: PairSymbol, session: number): void {
@@ -117,7 +136,6 @@ export class BinanceStream {
     this.tradeWs = ws;
     this.lastTradeAt = Date.now();
 
-    // Watchdog khusus aggTrade: paksa reconnect jika tidak ada transaksi masuk > 4 detik
     this.clearTradeWatchdog();
     this.tradeWatchdogTimer = window.setInterval(() => {
       if (session !== this.sessionId || this.isDestroyed) {
@@ -128,9 +146,6 @@ export class BinanceStream {
         ws.readyState === WebSocket.OPEN &&
         Date.now() - this.lastTradeAt > 4000
       ) {
-        console.warn(
-          "[BinanceStream] aggTrade macet > 4s, memaksa reconnect...",
-        );
         ws.close();
       }
     }, 1500);
@@ -169,8 +184,8 @@ export class BinanceStream {
           time: Number(d.T),
           isBuyerMaker: Boolean(d.m),
         });
-      } catch (err) {
-        console.error("[BinanceStream] Error memproses aggTrade:", err);
+      } catch {
+        // Abaikan frame JSON tidak valid
       }
     };
 
@@ -261,6 +276,10 @@ export class BinanceStream {
     this.sessionId++;
     this.clearTradeWatchdog();
 
+    if (this.restAbortController) {
+      this.restAbortController.abort();
+      this.restAbortController = null;
+    }
     if (this.tradeReconnectTimer !== null) {
       clearTimeout(this.tradeReconnectTimer);
       this.tradeReconnectTimer = null;

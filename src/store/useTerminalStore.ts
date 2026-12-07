@@ -1,24 +1,64 @@
 import { create } from "zustand";
 import type {
+  BigTradesSettings,
   ChartThemeSettings,
   ConnectionStatus,
   FootprintSettings,
+  IndicatorId,
+  IndicatorInstance,
   PairSymbol,
   Timeframe,
 } from "../types/market";
 
-const DEFAULT_TICK_SIZE: Record<PairSymbol, number> = {
+export const DEFAULT_TICK_SIZE: Record<PairSymbol, number> = {
   BTCUSDT: 25,
   ETHUSDT: 2,
   SOLUSDT: 0.2,
 };
 
-const THEME_STORAGE_KEY = "tsh-chart-settings-v3";
-const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v1";
+export const DEFAULT_BIG_TRADE_MIN: Record<PairSymbol, number> = {
+  BTCUSDT: 1.5,
+  ETHUSDT: 20,
+  SOLUSDT: 250,
+};
+
+const THEME_STORAGE_KEY = "tsh-chart-settings-v4";
+const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v4";
+const BIG_TRADES_STORAGE_KEY = "tsh-chart-bigtrades-v4";
+const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v4";
 const SAVED_COLORS_KEY = "tsh-chart-saved-colors-v1";
 
+export const ALL_INDICATOR_CATALOG: Array<{
+  id: IndicatorId;
+  name: string;
+  description: string;
+}> = [
+  {
+    id: "footprint",
+    name: "Footprint Cluster",
+    description:
+      "Bid × Ask volume profile, POC & diagonal imbalance inside candles",
+  },
+  {
+    id: "big_trades",
+    name: "Big Trades",
+    description:
+      "Large aggressive order bubbles & liquidity zones (DeepCharts style)",
+  },
+  {
+    id: "delta",
+    name: "Volume Delta",
+    description: "Net buying vs selling pressure histogram at bottom pane",
+  },
+];
+
+const DEFAULT_ACTIVE_INDICATORS: IndicatorInstance[] = [
+  { id: "footprint", name: "Footprint Cluster", visible: true },
+  { id: "big_trades", name: "Big Trades", visible: true },
+  { id: "delta", name: "Volume Delta", visible: true },
+];
+
 export const DEFAULT_CHART_THEME: ChartThemeSettings = {
-  // Symbol / Candles
   upColor: "#00e600",
   downColor: "#7e22ce",
   showBorders: false,
@@ -28,7 +68,6 @@ export const DEFAULT_CHART_THEME: ChartThemeSettings = {
   wickUpColor: "#71717a",
   wickDownColor: "#71717a",
 
-  // Scales & Lines
   noOverlappingLabels: true,
   showLastPriceLine: true,
   priceLineColor: "#9333ea",
@@ -39,14 +78,12 @@ export const DEFAULT_CHART_THEME: ChartThemeSettings = {
   askLineColor: "#7e22ce",
   showCountdown: true,
 
-  // Canvas
   background: "#000000",
   showVertGrid: false,
   showHorzGrid: false,
   gridColor: "#12151c",
   crosshairColor: "#4b5563",
 
-  // Overall UI Theme
   uiSurface: "#131722",
   uiElevated: "#1e222d",
   uiBorder: "#2a2e39",
@@ -54,6 +91,7 @@ export const DEFAULT_CHART_THEME: ChartThemeSettings = {
 };
 
 export const DEFAULT_FOOTPRINT_SETTINGS: FootprintSettings = {
+  tickSize: DEFAULT_TICK_SIZE.BTCUSDT,
   position: "overlay",
   displayMode: "bid_ask",
   barStyle: "histogram",
@@ -68,6 +106,32 @@ export const DEFAULT_FOOTPRINT_SETTINGS: FootprintSettings = {
   sellColor: "#7e22ce",
   textColor: "#f4f4f5",
   showSummary: true,
+};
+
+export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
+  inputMode: "base",
+  filterMin: DEFAULT_BIG_TRADE_MIN.BTCUSDT,
+  filterMax: 0,
+
+  marker: "circle",
+  hollowFill: false,
+  showText: true,
+  stdDev: 2.5,
+  minSize: 7,
+  maxSize: 34,
+  minOpacity: 18,
+  maxOpacity: 48,
+  askColor: "#00e600",
+  bidColor: "#7e22ce",
+  plotTextOnlyInside: true,
+  textColor: "#ffffff",
+
+  enableZones: true,
+  biggestOnly: false,
+  zoneAskColor: "#00e600",
+  zoneBidColor: "#7e22ce",
+  zoneOpacity: 24,
+  zoneBars: 10,
 };
 
 const DEFAULT_SAVED_COLORS = [
@@ -104,34 +168,38 @@ function saveJson(key: string, value: unknown): void {
 interface TerminalState {
   symbol: PairSymbol;
   timeframe: Timeframe;
-  tickSize: number;
-  bigTradeThreshold: number;
-  showFootprint: boolean;
-  showDeltaHistogram: boolean;
   connectionStatus: ConnectionStatus;
   isSidebarOpen: boolean;
   isSettingsOpen: boolean;
+  activeIndicatorModal: IndicatorId | null;
   sidebarWidth: number;
   domHeightPct: number;
+
+  indicators: IndicatorInstance[];
   theme: ChartThemeSettings;
   footprint: FootprintSettings;
+  bigTrades: BigTradesSettings;
   savedColors: string[];
 
   setSymbol: (symbol: PairSymbol) => void;
   setTimeframe: (timeframe: Timeframe) => void;
-  setTickSize: (tickSize: number) => void;
-  setBigTradeThreshold: (amount: number) => void;
-  toggleFootprint: () => void;
-  toggleDeltaHistogram: () => void;
   setConnectionStatus: (status: ConnectionStatus) => void;
   toggleSidebar: () => void;
   toggleSettings: () => void;
+  openIndicatorSettings: (id: IndicatorId | null) => void;
   setSidebarWidth: (width: number) => void;
   setDomHeightPct: (pct: number) => void;
+
+  addIndicator: (id: IndicatorId) => void;
+  removeIndicator: (id: IndicatorId) => void;
+  toggleIndicatorVisibility: (id: IndicatorId) => void;
+
   updateTheme: (partial: Partial<ChartThemeSettings>) => void;
   replaceTheme: (next: ChartThemeSettings) => void;
   updateFootprint: (partial: Partial<FootprintSettings>) => void;
   replaceFootprint: (next: FootprintSettings) => void;
+  updateBigTrades: (partial: Partial<BigTradesSettings>) => void;
+  replaceBigTrades: (next: BigTradesSettings) => void;
   addSavedColor: (color: string) => void;
   resetAllSettings: () => void;
 }
@@ -139,37 +207,70 @@ interface TerminalState {
 export const useTerminalStore = create<TerminalState>((set) => ({
   symbol: "BTCUSDT",
   timeframe: "5m",
-  tickSize: DEFAULT_TICK_SIZE.BTCUSDT,
-  bigTradeThreshold: 50000,
-  showFootprint: true,
-  showDeltaHistogram: true,
   connectionStatus: "connecting",
   isSidebarOpen: true,
   isSettingsOpen: false,
+  activeIndicatorModal: null,
   sidebarWidth: 320,
   domHeightPct: 54,
+
+  indicators: loadJson(INDICATORS_STORAGE_KEY, DEFAULT_ACTIVE_INDICATORS),
   theme: loadJson(THEME_STORAGE_KEY, DEFAULT_CHART_THEME),
   footprint: loadJson(FOOTPRINT_STORAGE_KEY, DEFAULT_FOOTPRINT_SETTINGS),
+  bigTrades: loadJson(BIG_TRADES_STORAGE_KEY, DEFAULT_BIG_TRADES_SETTINGS),
   savedColors: loadJson(SAVED_COLORS_KEY, DEFAULT_SAVED_COLORS),
 
   setSymbol: (symbol) =>
-    set({
-      symbol,
-      tickSize: DEFAULT_TICK_SIZE[symbol],
+    set((s) => {
+      const nextFp = { ...s.footprint, tickSize: DEFAULT_TICK_SIZE[symbol] };
+      const nextBt =
+        s.bigTrades.inputMode === "base"
+          ? { ...s.bigTrades, filterMin: DEFAULT_BIG_TRADE_MIN[symbol] }
+          : s.bigTrades;
+      saveJson(FOOTPRINT_STORAGE_KEY, nextFp);
+      saveJson(BIG_TRADES_STORAGE_KEY, nextBt);
+      return { symbol, footprint: nextFp, bigTrades: nextBt };
     }),
   setTimeframe: (timeframe) => set({ timeframe }),
-  setTickSize: (tickSize) => set({ tickSize }),
-  setBigTradeThreshold: (bigTradeThreshold) => set({ bigTradeThreshold }),
-  toggleFootprint: () => set((s) => ({ showFootprint: !s.showFootprint })),
-  toggleDeltaHistogram: () =>
-    set((s) => ({ showDeltaHistogram: !s.showDeltaHistogram })),
   setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
   toggleSidebar: () => set((s) => ({ isSidebarOpen: !s.isSidebarOpen })),
   toggleSettings: () => set((s) => ({ isSettingsOpen: !s.isSettingsOpen })),
+  openIndicatorSettings: (activeIndicatorModal) =>
+    set({ activeIndicatorModal }),
   setSidebarWidth: (width) =>
     set({ sidebarWidth: Math.max(240, Math.min(540, width)) }),
   setDomHeightPct: (pct) =>
     set({ domHeightPct: Math.max(25, Math.min(78, pct)) }),
+
+  addIndicator: (id) =>
+    set((s) => {
+      if (s.indicators.some((ind) => ind.id === id)) return s;
+      const meta = ALL_INDICATOR_CATALOG.find((c) => c.id === id);
+      if (!meta) return s;
+      const next = [...s.indicators, { id, name: meta.name, visible: true }];
+      saveJson(INDICATORS_STORAGE_KEY, next);
+      return { indicators: next };
+    }),
+
+  removeIndicator: (id) =>
+    set((s) => {
+      const next = s.indicators.filter((ind) => ind.id !== id);
+      saveJson(INDICATORS_STORAGE_KEY, next);
+      return {
+        indicators: next,
+        activeIndicatorModal:
+          s.activeIndicatorModal === id ? null : s.activeIndicatorModal,
+      };
+    }),
+
+  toggleIndicatorVisibility: (id) =>
+    set((s) => {
+      const next = s.indicators.map((ind) =>
+        ind.id === id ? { ...ind, visible: !ind.visible } : ind,
+      );
+      saveJson(INDICATORS_STORAGE_KEY, next);
+      return { indicators: next };
+    }),
 
   updateTheme: (partial) =>
     set((s) => {
@@ -193,6 +294,17 @@ export const useTerminalStore = create<TerminalState>((set) => ({
     set({ footprint: next });
   },
 
+  updateBigTrades: (partial) =>
+    set((s) => {
+      const next = { ...s.bigTrades, ...partial };
+      saveJson(BIG_TRADES_STORAGE_KEY, next);
+      return { bigTrades: next };
+    }),
+  replaceBigTrades: (next) => {
+    saveJson(BIG_TRADES_STORAGE_KEY, next);
+    set({ bigTrades: next });
+  },
+
   addSavedColor: (color) =>
     set((s) => {
       const normalized = color.toLowerCase();
@@ -205,9 +317,13 @@ export const useTerminalStore = create<TerminalState>((set) => ({
   resetAllSettings: () => {
     saveJson(THEME_STORAGE_KEY, DEFAULT_CHART_THEME);
     saveJson(FOOTPRINT_STORAGE_KEY, DEFAULT_FOOTPRINT_SETTINGS);
+    saveJson(BIG_TRADES_STORAGE_KEY, DEFAULT_BIG_TRADES_SETTINGS);
+    saveJson(INDICATORS_STORAGE_KEY, DEFAULT_ACTIVE_INDICATORS);
     set({
       theme: DEFAULT_CHART_THEME,
       footprint: DEFAULT_FOOTPRINT_SETTINGS,
+      bigTrades: DEFAULT_BIG_TRADES_SETTINGS,
+      indicators: DEFAULT_ACTIVE_INDICATORS,
     });
   },
 }));

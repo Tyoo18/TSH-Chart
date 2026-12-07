@@ -14,6 +14,18 @@ export type FootprintDisplayMode = "bid_ask" | "volume" | "delta" | "delta_pct";
 
 export type FootprintBarStyle = "histogram" | "box";
 
+export type IndicatorId = "footprint" | "big_trades" | "delta";
+
+export type BigTradesInputMode = "base" | "quote_usd";
+
+export type BigTradesMarkerShape = "circle" | "square";
+
+export interface IndicatorInstance {
+  id: IndicatorId;
+  name: string;
+  visible: boolean;
+}
+
 export interface AggTrade {
   id: number;
   price: number;
@@ -54,10 +66,12 @@ export interface FootprintCandle {
   sellVol: number;
   delta: number;
   isHistoricalSeed?: boolean;
+  rawTrades: AggTrade[];
   levels: Map<number, FootprintCell>;
 }
 
 export interface FootprintSettings {
+  tickSize: number;
   position: FootprintPosition;
   displayMode: FootprintDisplayMode;
   barStyle: FootprintBarStyle;
@@ -72,6 +86,35 @@ export interface FootprintSettings {
   sellColor: string;
   textColor: string;
   showSummary: boolean;
+}
+
+export interface BigTradesSettings {
+  // Data Settings
+  inputMode: BigTradesInputMode;
+  filterMin: number;
+  filterMax: number; // 0 = none
+
+  // Plot Settings
+  marker: BigTradesMarkerShape;
+  hollowFill: boolean;
+  showText: boolean;
+  stdDev: number;
+  minSize: number;
+  maxSize: number;
+  minOpacity: number;
+  maxOpacity: number;
+  askColor: string;
+  bidColor: string;
+  plotTextOnlyInside: boolean;
+  textColor: string;
+
+  // Zones Settings
+  enableZones: boolean;
+  biggestOnly: boolean;
+  zoneAskColor: string;
+  zoneBidColor: string;
+  zoneOpacity: number;
+  zoneBars: number;
 }
 
 export interface ChartThemeSettings {

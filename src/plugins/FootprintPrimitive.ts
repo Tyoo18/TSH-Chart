@@ -10,6 +10,8 @@ import type {
 } from "lightweight-charts";
 import { CandleAggregator } from "../core/CandleAggregator";
 import type {
+  AggTrade,
+  BigTradesSettings,
   ChartThemeSettings,
   FootprintCandle,
   FootprintCell,
@@ -21,15 +23,17 @@ type CanvasTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
 export interface FootprintOverlayOptions {
   showFootprint: boolean;
-  tickSize: number;
+  showBigTrades: boolean;
   theme: ChartThemeSettings;
   footprint: FootprintSettings;
+  bigTrades: BigTradesSettings;
 }
 
 function formatCompactVol(vol: number): string {
   const abs = Math.abs(vol);
   if (abs === 0) return "0";
-  if (abs >= 1000) return `${(vol / 1000).toFixed(1)}k`;
+  if (abs >= 1_000_000) return `${(vol / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${(vol / 1_000).toFixed(1)}k`;
   if (abs >= 10) return vol.toFixed(1);
   if (abs >= 1) return vol.toFixed(2);
   return vol.toFixed(2);
@@ -46,7 +50,7 @@ function hexToRgba(hex: string, alpha: number): string {
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
 function buildMergedCells(
@@ -83,7 +87,6 @@ function buildMergedCells(
 
   const sorted = Array.from(grouped.values()).sort((a, b) => a.price - b.price);
 
-  // Hitung Diagonal Imbalance pada bin yang sudah disesuaikan skala vertikalnya
   for (let i = 1; i < sorted.length; i++) {
     const curr = sorted[i];
     const below = sorted[i - 1];
@@ -123,7 +126,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
   public draw(target: CanvasTarget): void {
     const opts = this.getOptions();
-    const { theme, footprint } = opts;
+    const { theme, footprint, bigTrades } = opts;
     const aggregator = this.getAggregator();
     const candles = aggregator.getCandles();
     if (candles.length === 0) return;
@@ -134,11 +137,11 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
     const barSpacing = timeScale.options().barSpacing;
     const latestCandle = candles[candles.length - 1];
+    const activeTick = Math.max(0.0001, footprint.tickSize);
 
-    // Hitung skala vertikal 1 tick agar baris otomatis di-merge saat zoom out vertikal
     const refPrice = latestCandle.close;
     const yRef1 = this.series.priceToCoordinate(refPrice);
-    const yRef2 = this.series.priceToCoordinate(refPrice + opts.tickSize);
+    const yRef2 = this.series.priceToCoordinate(refPrice + activeTick);
     const cssPxPerTick =
       yRef1 !== null && yRef2 !== null ? Math.abs(yRef1 - yRef2) : 14;
     const minReadableRowCssPx = 14;
@@ -146,7 +149,10 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
       cssPxPerTick > 0.1
         ? Math.max(1, Math.ceil(minReadableRowCssPx / cssPxPerTick))
         : 1;
-    const effectiveStep = opts.tickSize * mergeFactor;
+    const effectiveStep = activeTick * mergeFactor;
+
+    const startIdx = Math.max(0, Math.floor(visibleRange.from) - 1);
+    const endIdx = Math.min(candles.length - 1, Math.ceil(visibleRange.to) + 1);
 
     target.useBitmapCoordinateSpace(
       ({
@@ -160,11 +166,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
         // 1. RENDER FOOTPRINT CLUSTERS (muncul saat barSpacing >= 32px)
         if (opts.showFootprint && barSpacing >= 32) {
           ctx.textBaseline = "middle";
-          const startIdx = Math.max(0, Math.floor(visibleRange.from) - 1);
-          const endIdx = Math.min(
-            candles.length - 1,
-            Math.ceil(visibleRange.to) + 1,
-          );
 
           const isSidePosition =
             footprint.position === "right" || footprint.position === "left";
@@ -185,7 +186,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
             if (xCoord === null) continue;
             const xCenter = xCoord * hRatio;
 
-            // Tentukan posisi horizontal cluster relatif terhadap candle
             let xLeft = xCenter - halfWidth;
             if (footprint.position === "right") {
               xLeft = xCenter + Math.max(4, barSpacing * 0.14) * hRatio;
@@ -197,7 +197,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
             const cells = buildMergedCells(
               candle.levels,
-              opts.tickSize,
+              activeTick,
               effectiveStep,
               footprint.imbalanceRatio,
             );
@@ -232,11 +232,10 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 footprint.showPoc && cell.price === pocPrice && maxLevelVol > 0;
               const volRatio = maxLevelVol > 0 ? totalVol / maxLevelVol : 0;
 
-              // Gambar background bar sesuai Display Mode & Bar Style
               if (footprint.displayMode === "bid_ask") {
                 const sellRatio =
                   maxSideVol > 0 ? cell.sellVol / maxSideVol : 0;
-                const buyRatio = maxSideVol > 0 ? cell.sellVol / maxSideVol : 0;
+                const buyRatio = maxSideVol > 0 ? cell.buyVol / maxSideVol : 0;
 
                 const sellBarW =
                   footprint.barStyle === "histogram"
@@ -248,14 +247,12 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     ? Math.max(2 * hRatio, (halfWidth - 1 * hRatio) * buyRatio)
                     : halfWidth - 0.5 * hRatio;
 
-                // Sisi Kiri (Sell) rata ke garis tengah
                 ctx.fillStyle = hexToRgba(
                   footprint.sellColor,
                   cell.sellImbalance && footprint.showImbalance ? 0.62 : 0.34,
                 );
                 ctx.fillRect(xMidBox - sellBarW, yTop, sellBarW, rowHeight);
 
-                // Sisi Kanan (Buy) rata dari garis tengah ke kanan
                 ctx.fillStyle = hexToRgba(
                   footprint.buyColor,
                   cell.buyImbalance && footprint.showImbalance ? 0.62 : 0.34,
@@ -278,14 +275,12 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 ctx.fillRect(xLeft, yTop, barW, rowHeight);
               }
 
-              // Border POC
               if (isPoc && rowHeight >= 5 * vRatio) {
                 ctx.strokeStyle = footprint.pocColor;
                 ctx.lineWidth = 1.2 * hRatio;
                 ctx.strokeRect(xLeft, yTop, boxWidth, rowHeight);
               }
 
-              // Teks Angka Footprint
               if (footprint.showNumbers && rowHeight >= 10 * vRatio) {
                 const pad = 3 * hRatio;
                 if (footprint.displayMode === "bid_ask") {
@@ -326,7 +321,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               }
             }
 
-            // Summary Bar bawah candle (ala TradingView Footprint Summary)
             if (footprint.showSummary && barSpacing >= 46) {
               const yLowCoord = this.series.priceToCoordinate(candle.low);
               if (yLowCoord !== null) {
@@ -345,14 +339,162 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           }
         }
 
-        // Koordinat X candle terakhir untuk garis harga parsial & Bid/Ask
+        // 2. RENDER BIG TRADES BUBBLES & LIQUIDITY ZONES (DeepCharts Style)
+        if (opts.showBigTrades) {
+          const minFilter = Math.max(0.0001, bigTrades.filterMin);
+          const maxFilter =
+            bigTrades.filterMax > 0 ? bigTrades.filterMax : Infinity;
+          const stdScale = Math.max(0.5, bigTrades.stdDev);
+
+          // Mulai scan sedikit ke belakang agar zoneBars yang memanjang ke kanan tetap tergambar
+          const zoneLookback = bigTrades.enableZones
+            ? bigTrades.zoneBars === 0
+              ? 60
+              : bigTrades.zoneBars
+            : 0;
+          const btStartIdx = Math.max(0, startIdx - zoneLookback);
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const btFontSize = Math.round(9.5 * vRatio);
+          ctx.font = `700 ${btFontSize}px "JetBrains Mono", ui-monospace, monospace`;
+
+          for (let i = btStartIdx; i <= endIdx; i++) {
+            const candle = candles[i];
+            if (!candle.rawTrades || candle.rawTrades.length === 0) continue;
+
+            const xCoord = timeScale.timeToCoordinate(candle.time as Time);
+            if (xCoord === null) continue;
+            const xCenter = xCoord * hRatio;
+
+            const qualifying: Array<{ trade: AggTrade; metric: number }> = [];
+            for (const t of candle.rawTrades) {
+              const metric =
+                bigTrades.inputMode === "quote_usd" ? t.quoteQty : t.qty;
+              if (metric >= minFilter && metric <= maxFilter) {
+                qualifying.push({ trade: t, metric });
+              }
+            }
+
+            if (qualifying.length === 0) continue;
+
+            // Temukan transaksi terbesar di candle ini untuk opsi "Biggest Only" pada Zone
+            let biggestItem = qualifying[0];
+            for (const item of qualifying) {
+              if (item.metric > biggestItem.metric) {
+                biggestItem = item;
+              }
+            }
+
+            for (const { trade, metric } of qualifying) {
+              const yPriceCoord = this.series.priceToCoordinate(trade.price);
+              if (yPriceCoord === null) continue;
+              const yCenter = yPriceCoord * vRatio;
+
+              const isAggressiveBuy = !trade.isBuyerMaker;
+              const markerColor = isAggressiveBuy
+                ? bigTrades.askColor
+                : bigTrades.bidColor;
+
+              // Normalisasi ukuran & opasitas berdasarkan kelipatan terhadap Filter Min & StdDev
+              const ratio = Math.min(
+                1,
+                Math.max(0, (metric - minFilter) / (minFilter * stdScale * 2)),
+              );
+              const radiusCss =
+                bigTrades.minSize +
+                ratio * (bigTrades.maxSize - bigTrades.minSize);
+              const radius = Math.max(4, radiusCss) * hRatio;
+
+              const opacityPct =
+                bigTrades.minOpacity +
+                ratio * (bigTrades.maxOpacity - bigTrades.minOpacity);
+              const fillAlpha = opacityPct / 100;
+
+              // Gambar Liquidity Zone ke kanan jika aktif
+              if (
+                bigTrades.enableZones &&
+                (!bigTrades.biggestOnly || trade.id === biggestItem.trade.id)
+              ) {
+                const zoneColor = isAggressiveBuy
+                  ? bigTrades.zoneAskColor
+                  : bigTrades.zoneBidColor;
+                const zoneHalfH = Math.max(2 * vRatio, radius * 0.45);
+                const zoneEndX =
+                  bigTrades.zoneBars === 0
+                    ? bitmapSize.width
+                    : Math.min(
+                        bitmapSize.width,
+                        xCenter + bigTrades.zoneBars * barSpacing * hRatio,
+                      );
+
+                if (zoneEndX > xCenter) {
+                  ctx.fillStyle = hexToRgba(
+                    zoneColor,
+                    bigTrades.zoneOpacity / 100,
+                  );
+                  ctx.fillRect(
+                    xCenter,
+                    yCenter - zoneHalfH,
+                    zoneEndX - xCenter,
+                    zoneHalfH * 2,
+                  );
+
+                  ctx.strokeStyle = hexToRgba(zoneColor, 0.55);
+                  ctx.lineWidth = 1 * vRatio;
+                  ctx.beginPath();
+                  ctx.moveTo(xCenter, yCenter);
+                  ctx.lineTo(zoneEndX, yCenter);
+                  ctx.stroke();
+                }
+              }
+
+              // Gambar Marker (Circle / Square) hanya jika berada dalam viewport horizontal
+              if (i >= startIdx) {
+                ctx.beginPath();
+                if (bigTrades.marker === "square") {
+                  ctx.rect(
+                    xCenter - radius,
+                    yCenter - radius,
+                    radius * 2,
+                    radius * 2,
+                  );
+                } else {
+                  ctx.arc(xCenter, yCenter, radius, 0, Math.PI * 2);
+                }
+
+                if (!bigTrades.hollowFill) {
+                  ctx.fillStyle = hexToRgba(markerColor, fillAlpha);
+                  ctx.fill();
+                }
+
+                ctx.strokeStyle = hexToRgba(markerColor, 0.92);
+                ctx.lineWidth = 1.4 * hRatio;
+                ctx.stroke();
+
+                // Teks volume di dalam marker
+                if (bigTrades.showText) {
+                  const label = formatCompactVol(metric);
+                  const textW = ctx.measureText(label).width;
+                  const fitsInside = textW + 4 * hRatio <= radius * 2;
+
+                  if (!bigTrades.plotTextOnlyInside || fitsInside) {
+                    ctx.fillStyle = bigTrades.textColor;
+                    ctx.fillText(label, xCenter, yCenter);
+                  }
+                }
+              }
+            }
+          }
+        }
+
         const lastXCoord = timeScale.timeToCoordinate(
           latestCandle.time as Time,
         );
         const startX =
           lastXCoord !== null ? Math.max(0, lastXCoord * hRatio) : 0;
 
-        // 2. LAST PRICE LINE (Mode: Current Candle Only)
+        // 3. LAST PRICE LINE (Mode: Current Candle Only)
         if (theme.showLastPriceLine && theme.priceLineLength === "current") {
           const yPrice = this.series.priceToCoordinate(latestCandle.close);
           if (yPrice !== null && lastXCoord !== null) {
@@ -373,7 +515,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           }
         }
 
-        // 3. BID & ASK LINES
+        // 4. BID & ASK LINES
         if (theme.showBidAskLines) {
           const depth = this.getDepth();
           const bestBid = depth?.bids?.[0]?.price;

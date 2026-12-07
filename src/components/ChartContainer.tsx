@@ -106,13 +106,21 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
 
   const symbol = useTerminalStore((s) => s.symbol);
   const timeframe = useTerminalStore((s) => s.timeframe);
-  const tickSize = useTerminalStore((s) => s.tickSize);
-  const showFootprint = useTerminalStore((s) => s.showFootprint);
-  const showDeltaHistogram = useTerminalStore((s) => s.showDeltaHistogram);
   const connectionStatus = useTerminalStore((s) => s.connectionStatus);
-  const setConnectionStatus = useTerminalStore((s) => s.setConnectionStatus);
+  const indicators = useTerminalStore((s) => s.indicators);
   const theme = useTerminalStore((s) => s.theme);
   const footprint = useTerminalStore((s) => s.footprint);
+  const bigTrades = useTerminalStore((s) => s.bigTrades);
+
+  const showFootprint = Boolean(
+    indicators.find((i) => i.id === "footprint")?.visible,
+  );
+  const showBigTrades = Boolean(
+    indicators.find((i) => i.id === "big_trades")?.visible,
+  );
+  const showDeltaHistogram = Boolean(
+    indicators.find((i) => i.id === "delta")?.visible,
+  );
 
   const themeRef = useRef(theme);
   themeRef.current = theme;
@@ -123,8 +131,20 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
   const timeframeRef = useRef(timeframe);
   timeframeRef.current = timeframe;
 
-  const optionsRef = useRef({ showFootprint, tickSize, theme, footprint });
-  optionsRef.current = { showFootprint, tickSize, theme, footprint };
+  const optionsRef = useRef({
+    showFootprint,
+    showBigTrades,
+    theme,
+    footprint,
+    bigTrades,
+  });
+  optionsRef.current = {
+    showFootprint,
+    showBigTrades,
+    theme,
+    footprint,
+    bigTrades,
+  };
 
   const [hud, setHud] = useState<HudStats | null>(null);
   const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
@@ -159,7 +179,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     });
   });
 
-  // Hitung koordinat & anti-overlap label sumbu kanan (Last Price + Countdown, Ask, Bid)
+  // Hitung koordinat & anti-overlap label sumbu kanan
   const syncAxisBadges = useRef(() => {
     const series = candleSeriesRef.current;
     const container = containerRef.current;
@@ -232,7 +252,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       }
     }
 
-    // Urutkan dari atas ke bawah & cegah tumpang tindih jika "No overlapping labels" aktif
     items.sort((a, b) => a.top - b.top);
 
     if (t.noOverlappingLabels && items.length > 1) {
@@ -245,7 +264,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         }
       }
 
-      // Jika terdorong melewati batas bawah chart, dorong balik ke atas
       const overflow =
         items[items.length - 1].top +
         items[items.length - 1].height -
@@ -330,7 +348,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       wickVisible: initialTheme.showWicks,
       wickUpColor: initialTheme.wickUpColor,
       wickDownColor: initialTheme.wickDownColor,
-      lastValueVisible: false, // Digantikan oleh badge gabungan Price + Countdown
+      lastValueVisible: false,
       priceLineVisible:
         initialTheme.showLastPriceLine &&
         initialTheme.priceLineLength === "full",
@@ -420,7 +438,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     };
   }, [aggregatorRef]);
 
-  // 2. Live sync saat user mengubah Chart Appearance atau Footprint Settings
+  // 2. Re-bucket Tick Size secara instan di memori TANPA memutus WebSocket
+  useEffect(() => {
+    aggregatorRef.current.recalculateTickSize(footprint.tickSize);
+    primitiveRef.current?.triggerUpdate();
+    syncHud.current();
+  }, [footprint.tickSize, aggregatorRef]);
+
+  // 3. Live sync saat user mengubah Chart Appearance, Footprint, atau Big Trades
   useEffect(() => {
     const chart = chartRef.current;
     const candleSeries = candleSeriesRef.current;
@@ -474,13 +499,16 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
 
     primitiveRef.current?.triggerUpdate();
     syncAxisBadges.current();
-  }, [theme, footprint, aggregatorRef]);
+  }, [
+    theme,
+    footprint,
+    bigTrades,
+    showFootprint,
+    showBigTrades,
+    aggregatorRef,
+  ]);
 
-  // 3. Toggle visibilitas Footprint & Delta tanpa reconnect WS
-  useEffect(() => {
-    primitiveRef.current?.triggerUpdate();
-  }, [showFootprint]);
-
+  // 4. Toggle visibilitas Volume Delta Histogram dari menu Indicators
   useEffect(() => {
     deltaSeriesRef.current?.applyOptions({ visible: showDeltaHistogram });
     chartRef.current?.priceScale("right").applyOptions({
@@ -491,13 +519,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     });
   }, [showDeltaHistogram]);
 
-  // 4. Connect BinanceStream + 60fps badge position & countdown sync
+  // 5. Connect BinanceStream HANYA saat symbol atau timeframe berubah
   useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const deltaSeries = deltaSeriesRef.current;
     if (!candleSeries || !deltaSeries) return;
 
-    aggregatorRef.current.reset(timeframe, tickSize);
+    const currentTick = useTerminalStore.getState().footprint.tickSize;
+    aggregatorRef.current.reset(timeframe, currentTick);
     candleSeries.setData([]);
     deltaSeries.setData([]);
     internalDepthRef.current = null;
@@ -513,7 +542,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         hudDirty = false;
         syncHud.current();
       }
-      // Update koordinat label & countdown tiap ~100ms agar tetap nempel saat chart di-scroll/zoom
       if (now - lastTimerRender >= 100) {
         lastTimerRender = now;
         syncAxisBadges.current();
@@ -552,6 +580,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       },
       onHistoricalTrades: (trades) => {
         aggregatorRef.current.seedRecentTrades(trades);
+        primitiveRef.current?.triggerUpdate();
+        hudDirty = true;
       },
       onTrade: (trade) => {
         const updatedCandle = aggregatorRef.current.processTrade(trade);
@@ -574,8 +604,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
                 ? hexToRgba(t.upColor, 0.65)
                 : hexToRgba(t.downColor, 0.75),
           });
-        } catch (err) {
-          console.warn("[ChartContainer] Skip out-of-order candle tick:", err);
+        } catch {
+          // Abaikan tick out-of-order sesaat ketika REST historical sedang sinkron
         }
 
         primitiveRef.current?.triggerUpdate();
@@ -587,7 +617,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         primitiveRef.current?.triggerUpdate();
       },
       onStatusChange: (status) => {
-        setConnectionStatus(status);
+        useTerminalStore.setState({ connectionStatus: status });
       },
     });
 
@@ -597,14 +627,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       cancelAnimationFrame(rafId);
       stream.disconnect();
     };
-  }, [
-    symbol,
-    timeframe,
-    tickSize,
-    aggregatorRef,
-    onDepthUpdate,
-    setConnectionStatus,
-  ]);
+  }, [symbol, timeframe, aggregatorRef, onDepthUpdate, connectionStatus]);
 
   const handleResetAutoScale = () => {
     chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
@@ -616,7 +639,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       className="relative h-full w-full overflow-hidden select-none"
       style={{ backgroundColor: theme.background }}
     >
-      {/* Floating Legend bergaya TradingView */}
+      {/* Floating Legend */}
       {hud && (
         <div className="pointer-events-none absolute top-2.5 left-3 z-10 flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
@@ -727,7 +750,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         </div>
       )}
 
-      {/* Label Sumbu Harga Kanan ala TV (Last Price + Countdown menyatu, Ask & Bid 1 baris) */}
+      {/* Label Sumbu Harga Kanan ala TV */}
       <div className="pointer-events-none absolute inset-y-0 right-0 z-20 flex flex-col items-end">
         {axisBadges.map((badge) => (
           <div
@@ -769,7 +792,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         ))}
       </div>
 
-      {/* Tombol Auto-Scale (A) di pojok kanan bawah skala harga ala TV */}
+      {/* Tombol Auto-Scale (A) di pojok kanan bawah skala harga */}
       {!isAutoScale && (
         <button
           onClick={handleResetAutoScale}
