@@ -7,10 +7,35 @@ import type {
 
 export const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
   "1m": 60,
+  "3m": 180,
   "5m": 300,
   "15m": 900,
+  "30m": 1800,
   "1h": 3600,
+  "2h": 7200,
+  "4h": 14400,
+  "6h": 21600,
+  "8h": 28800,
+  "12h": 43200,
+  "1d": 86400,
+  "3d": 259200,
+  "1w": 604800,
+  "1M": 2592000,
 };
+
+function getBucketTimestampSec(timeMs: number, timeframe: Timeframe): number {
+  const sec = Math.floor(timeMs / 1000);
+  if (timeframe === "1M") {
+    const d = new Date(timeMs);
+    return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000);
+  }
+  if (timeframe === "1w") {
+    const offset = 345600;
+    return Math.floor((sec - offset) / 604800) * 604800 + offset;
+  }
+  const tfSec = TIMEFRAME_SECONDS[timeframe];
+  return Math.floor(sec / tfSec) * tfSec;
+}
 
 export interface HistoricalKline {
   time: number;
@@ -23,7 +48,7 @@ export interface HistoricalKline {
   sellVol: number;
 }
 
-const MAX_RECENT_TRADES = 150;
+const MAX_RECENT_TRADES = 1500;
 const MAX_RAW_TRADES_PER_CANDLE = 4000;
 const MAX_SEEN_IDS = 6000;
 
@@ -49,9 +74,6 @@ export class CandleAggregator {
     this.seenTradeIds.clear();
   }
 
-  /**
-   * Ubah tickSize secara instan di memori tanpa memutus WebSocket atau menghapus data live.
-   */
   public recalculateTickSize(newTickSize: number): void {
     const safeTick = Math.max(0.0001, newTickSize);
     if (safeTick === this.tickSize) return;
@@ -151,7 +173,6 @@ export class CandleAggregator {
     for (const k of klines) {
       const existing = this.candleMap.get(k.time);
       if (existing) {
-        // Pertahankan trade live yang sudah masuk duluan saat REST sedang loading
         if (!existing.isHistoricalSeed && existing.rawTrades.length > 0) {
           existing.open = k.open;
           existing.high = Math.max(existing.high, k.high);
@@ -191,8 +212,7 @@ export class CandleAggregator {
   }
 
   public processTrade(trade: AggTrade): FootprintCandle {
-    const tfSec = TIMEFRAME_SECONDS[this.timeframe];
-    const bucketTime = Math.floor(trade.time / 1000 / tfSec) * tfSec;
+    const bucketTime = getBucketTimestampSec(trade.time, this.timeframe);
 
     if (this.seenTradeIds.has(trade.id)) {
       const existing = this.candleMap.get(bucketTime);
@@ -231,7 +251,6 @@ export class CandleAggregator {
         this.candles.sort((a, b) => a.time - b.time);
       }
     } else if (candle.isHistoricalSeed) {
-      // Ganti seed sintetis dengan akumulasi tick real-time
       candle.isHistoricalSeed = false;
       candle.levels.clear();
       candle.rawTrades = [];
@@ -277,5 +296,26 @@ export class CandleAggregator {
 
   public getRecentTrades(): AggTrade[] {
     return this.recentTrades;
+  }
+
+  public getBigTrades(
+    filterMin: number,
+    filterMax: number,
+    inputMode: "base" | "quote_usd",
+    limit = 60,
+  ): AggTrade[] {
+    const result: AggTrade[] = [];
+    for (let i = this.candles.length - 1; i >= 0; i--) {
+      const raw = this.candles[i].rawTrades;
+      for (let j = raw.length - 1; j >= 0; j--) {
+        const t = raw[j];
+        const metric = inputMode === "quote_usd" ? t.quoteQty : t.qty;
+        if (metric < filterMin) continue;
+        if (filterMax > 0 && metric > filterMax) continue;
+        result.push(t);
+        if (result.length >= limit) return result;
+      }
+    }
+    return result;
   }
 }

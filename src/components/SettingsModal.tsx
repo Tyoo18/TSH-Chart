@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   CandlestickChart,
   TrendingUp,
-  Layers,
   Palette,
   Layout,
   X,
@@ -14,16 +13,12 @@ import {
 } from "../store/useTerminalStore";
 import type {
   ChartThemeSettings,
-  FootprintBarStyle,
-  FootprintDisplayMode,
-  FootprintPosition,
-  FootprintSettings,
   LineStyleType,
   PriceLineLength,
 } from "../types/market";
 import { TvColorPicker } from "./TvColorPicker";
 
-type SettingsTab = "symbol" | "scales" | "footprint" | "canvas" | "ui";
+type SettingsTab = "symbol" | "scales" | "canvas" | "ui";
 
 interface ThemePreset {
   name: string;
@@ -90,22 +85,17 @@ const PRESETS: ThemePreset[] = [
 export const SettingsModal: React.FC = () => {
   const isOpen = useTerminalStore((s) => s.isSettingsOpen);
   const theme = useTerminalStore((s) => s.theme);
-  const footprint = useTerminalStore((s) => s.footprint);
   const toggleSettings = useTerminalStore((s) => s.toggleSettings);
   const updateTheme = useTerminalStore((s) => s.updateTheme);
   const replaceTheme = useTerminalStore((s) => s.replaceTheme);
-  const updateFootprint = useTerminalStore((s) => s.updateFootprint);
-  const replaceFootprint = useTerminalStore((s) => s.replaceFootprint);
   const resetAllSettings = useTerminalStore((s) => s.resetAllSettings);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>("symbol");
   const themeSnapshotRef = useRef<ChartThemeSettings>(theme);
-  const fpSnapshotRef = useRef<FootprintSettings>(footprint);
 
   useEffect(() => {
     if (isOpen) {
       themeSnapshotRef.current = { ...theme };
-      fpSnapshotRef.current = { ...footprint };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -114,7 +104,6 @@ export const SettingsModal: React.FC = () => {
 
   const handleCancel = () => {
     replaceTheme(themeSnapshotRef.current);
-    replaceFootprint(fpSnapshotRef.current);
     toggleSettings();
   };
 
@@ -129,11 +118,6 @@ export const SettingsModal: React.FC = () => {
         id: "scales",
         label: "Scales and lines",
         icon: <TrendingUp className="h-4 w-4" />,
-      },
-      {
-        id: "footprint",
-        label: "Footprint",
-        icon: <Layers className="h-4 w-4" />,
       },
       { id: "canvas", label: "Canvas", icon: <Palette className="h-4 w-4" /> },
       { id: "ui", label: "UI Theme", icon: <Layout className="h-4 w-4" /> },
@@ -154,13 +138,12 @@ export const SettingsModal: React.FC = () => {
       }}
     >
       <div
-        className="flex h-132.5 w-full max-w-162.5 flex-col overflow-hidden rounded-lg border text-zinc-100 shadow-2xl"
+        className="flex h-125 w-full max-w-155 flex-col overflow-hidden rounded-lg border text-zinc-100 shadow-2xl"
         style={{
           backgroundColor: theme.uiSurface,
           borderColor: theme.uiBorder,
         }}
       >
-        {/* Header Modal */}
         <div
           className="flex items-center justify-between border-b px-5 py-3.5"
           style={{ borderColor: theme.uiBorder }}
@@ -169,6 +152,7 @@ export const SettingsModal: React.FC = () => {
             Settings
           </h2>
           <button
+            type="button"
             onClick={handleCancel}
             className="rounded p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
           >
@@ -176,9 +160,7 @@ export const SettingsModal: React.FC = () => {
           </button>
         </div>
 
-        {/* Body */}
         <div className="flex min-h-0 flex-1">
-          {/* Tab Kiri */}
           <nav
             className="w-48 shrink-0 space-y-1 border-r p-2.5"
             style={{ borderColor: theme.uiBorder }}
@@ -188,6 +170,7 @@ export const SettingsModal: React.FC = () => {
               return (
                 <button
                   key={tab.id}
+                  type="button"
                   onClick={() => setActiveTab(tab.id)}
                   className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs font-medium transition-colors ${
                     active
@@ -207,7 +190,6 @@ export const SettingsModal: React.FC = () => {
             })}
           </nav>
 
-          {/* Konten Tab Kanan */}
           <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
             {/* TAB 1: SYMBOL (CANDLES) */}
             {activeTab === "symbol" && (
@@ -325,7 +307,6 @@ export const SettingsModal: React.FC = () => {
                   </label>
                 </div>
 
-                {/* Last Price Line */}
                 <div
                   className="space-y-2.5 border-t pt-3"
                   style={{ borderColor: theme.uiBorder }}
@@ -389,7 +370,6 @@ export const SettingsModal: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Bid & Ask Lines */}
                 <div
                   className="flex items-center justify-between border-t pt-3"
                   style={{ borderColor: theme.uiBorder }}
@@ -421,190 +401,7 @@ export const SettingsModal: React.FC = () => {
               </div>
             )}
 
-            {/* TAB 3: FOOTPRINT (TV & DEEPCHARTS STYLE) */}
-            {activeTab === "footprint" && (
-              <div className="space-y-3.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Layout & Cluster Mode
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-200">Position</span>
-                  <select
-                    value={footprint.position}
-                    onChange={(e) =>
-                      updateFootprint({
-                        position: e.target.value as FootprintPosition,
-                      })
-                    }
-                    className="rounded border px-2.5 py-1 text-xs text-zinc-200 outline-none"
-                    style={selectStyle}
-                  >
-                    <option value="overlay">Overlay on candle</option>
-                    <option value="right">Right of candle</option>
-                    <option value="left">Left of candle</option>
-                  </select>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-200">Display mode</span>
-                  <select
-                    value={footprint.displayMode}
-                    onChange={(e) =>
-                      updateFootprint({
-                        displayMode: e.target.value as FootprintDisplayMode,
-                      })
-                    }
-                    className="rounded border px-2.5 py-1 text-xs text-zinc-200 outline-none"
-                    style={selectStyle}
-                  >
-                    <option value="bid_ask">Bid × Ask (Sell × Buy)</option>
-                    <option value="volume">Total Volume</option>
-                    <option value="delta">Net Delta</option>
-                    <option value="delta_pct">Delta %</option>
-                  </select>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-200">Bar shape</span>
-                  <select
-                    value={footprint.barStyle}
-                    onChange={(e) =>
-                      updateFootprint({
-                        barStyle: e.target.value as FootprintBarStyle,
-                      })
-                    }
-                    className="rounded border px-2.5 py-1 text-xs text-zinc-200 outline-none"
-                    style={selectStyle}
-                  >
-                    <option value="histogram">Volume Histogram</option>
-                    <option value="box">Full Cell Box</option>
-                  </select>
-                </div>
-
-                {/* Colors & Numbers */}
-                <div
-                  className="space-y-3 border-t pt-3"
-                  style={{ borderColor: theme.uiBorder }}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-zinc-200">
-                      Buy / Sell cluster colors
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <TvColorPicker
-                        value={footprint.buyColor}
-                        onChange={(buyColor) => updateFootprint({ buyColor })}
-                      />
-                      <TvColorPicker
-                        value={footprint.sellColor}
-                        onChange={(sellColor) => updateFootprint({ sellColor })}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
-                      <input
-                        type="checkbox"
-                        checked={footprint.showNumbers}
-                        onChange={(e) =>
-                          updateFootprint({ showNumbers: e.target.checked })
-                        }
-                        className="h-4 w-4 rounded accent-[#2962ff]"
-                      />
-                      <span>Volume numbers</span>
-                    </label>
-                    <TvColorPicker
-                      disabled={!footprint.showNumbers}
-                      value={footprint.textColor}
-                      onChange={(textColor) => updateFootprint({ textColor })}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
-                      <input
-                        type="checkbox"
-                        checked={footprint.showPoc}
-                        onChange={(e) =>
-                          updateFootprint({ showPoc: e.target.checked })
-                        }
-                        className="h-4 w-4 rounded accent-[#2962ff]"
-                      />
-                      <span>Point of Control (POC)</span>
-                    </label>
-                    <TvColorPicker
-                      disabled={!footprint.showPoc}
-                      value={footprint.pocColor}
-                      onChange={(pocColor) => updateFootprint({ pocColor })}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
-                      <input
-                        type="checkbox"
-                        checked={footprint.showImbalance}
-                        onChange={(e) =>
-                          updateFootprint({ showImbalance: e.target.checked })
-                        }
-                        className="h-4 w-4 rounded accent-[#2962ff]"
-                      />
-                      <span>Imbalance highlight</span>
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <select
-                        disabled={!footprint.showImbalance}
-                        value={footprint.imbalanceRatio}
-                        onChange={(e) =>
-                          updateFootprint({
-                            imbalanceRatio: Number(e.target.value),
-                          })
-                        }
-                        className="rounded border px-1.5 py-1 font-mono text-[11px] text-zinc-200 outline-none disabled:opacity-40"
-                        style={selectStyle}
-                      >
-                        <option value={2}>200%</option>
-                        <option value={3}>300%</option>
-                        <option value={4}>400%</option>
-                        <option value={5}>500%</option>
-                      </select>
-                      <TvColorPicker
-                        disabled={!footprint.showImbalance}
-                        value={footprint.buyImbalanceColor}
-                        onChange={(buyImbalanceColor) =>
-                          updateFootprint({ buyImbalanceColor })
-                        }
-                      />
-                      <TvColorPicker
-                        disabled={!footprint.showImbalance}
-                        value={footprint.sellImbalanceColor}
-                        onChange={(sellImbalanceColor) =>
-                          updateFootprint({ sellImbalanceColor })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
-                      <input
-                        type="checkbox"
-                        checked={footprint.showSummary}
-                        onChange={(e) =>
-                          updateFootprint({ showSummary: e.target.checked })
-                        }
-                        className="h-4 w-4 rounded accent-[#2962ff]"
-                      />
-                      <span>Candle bottom Delta summary</span>
-                    </label>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 4: CANVAS */}
+            {/* TAB 3: CANVAS */}
             {activeTab === "canvas" && (
               <div className="space-y-4">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -669,7 +466,7 @@ export const SettingsModal: React.FC = () => {
               </div>
             )}
 
-            {/* TAB 5: OVERALL UI THEME */}
+            {/* TAB 4: OVERALL UI THEME */}
             {activeTab === "ui" && (
               <div className="space-y-4">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -719,6 +516,7 @@ export const SettingsModal: React.FC = () => {
                     {PRESETS.map((p) => (
                       <button
                         key={p.name}
+                        type="button"
                         onClick={() => updateTheme(p.patch)}
                         className="flex flex-col items-start gap-1.5 rounded border p-2 text-left transition-colors hover:border-white/40"
                         style={{
@@ -752,12 +550,12 @@ export const SettingsModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Footer Modal */}
         <div
           className="flex items-center justify-between border-t px-5 py-3"
           style={{ borderColor: theme.uiBorder }}
         >
           <button
+            type="button"
             onClick={resetAllSettings}
             className="flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs text-zinc-300 transition-colors hover:bg-white/10"
             style={{ borderColor: theme.uiBorder }}
@@ -768,6 +566,7 @@ export const SettingsModal: React.FC = () => {
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={handleCancel}
               className="rounded border px-4 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/10"
               style={{ borderColor: theme.uiBorder }}
@@ -775,6 +574,7 @@ export const SettingsModal: React.FC = () => {
               Cancel
             </button>
             <button
+              type="button"
               onClick={toggleSettings}
               className="rounded bg-zinc-100 px-5 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white"
             >

@@ -1,10 +1,11 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { X, RotateCcw } from "lucide-react";
 import {
   DEFAULT_BIG_TRADES_SETTINGS,
-  DEFAULT_BIG_TRADE_MIN,
   DEFAULT_FOOTPRINT_SETTINGS,
-  DEFAULT_TICK_SIZE,
+  getDefaultBigTradeMin,
+  getDefaultTickSize,
+  getQuickTicks,
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type {
@@ -15,15 +16,8 @@ import type {
   FootprintDisplayMode,
   FootprintPosition,
   FootprintSettings,
-  PairSymbol,
 } from "../types/market";
 import { TvColorPicker } from "./TvColorPicker";
-
-const QUICK_TICKS: Record<PairSymbol, number[]> = {
-  BTCUSDT: [5, 10, 25, 50, 100],
-  ETHUSDT: [0.5, 1, 2, 5, 10],
-  SOLUSDT: [0.05, 0.1, 0.2, 0.5, 1],
-};
 
 const ToggleSwitch: React.FC<{
   checked: boolean;
@@ -47,6 +41,103 @@ const ToggleSwitch: React.FC<{
     />
   </button>
 );
+
+interface NumericFieldProps {
+  value: number;
+  min?: number;
+  max?: number;
+  integer?: boolean;
+  disabled?: boolean;
+  className?: string;
+  style?: React.CSSProperties;
+  onCommit: (next: number) => void;
+}
+
+const NumericField: React.FC<NumericFieldProps> = ({
+  value,
+  min = 0,
+  max,
+  integer = false,
+  disabled = false,
+  className = "w-28 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none disabled:opacity-40",
+  style,
+  onCommit,
+}) => {
+  const [draft, setDraft] = useState<string>(() => String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(String(value));
+    }
+  }, [value, focused]);
+
+  const clampAndNormalize = (rawStr: string): number => {
+    const cleaned = rawStr.trim().replace(",", ".");
+    const parsed = Number(cleaned);
+    if (cleaned === "" || !Number.isFinite(parsed)) {
+      return value;
+    }
+    let next = integer ? Math.round(parsed) : parsed;
+    if (next < min) next = min;
+    if (max !== undefined && next > max) next = max;
+    return next;
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    // Izinkan kosong sementara saat user menghapus semua digit
+    if (raw === "") {
+      setDraft("");
+      return;
+    }
+
+    const pattern = integer ? /^[0-9]*$/ : /^[0-9]*[.,]?[0-9]*$/;
+    if (!pattern.test(raw)) return;
+
+    setDraft(raw);
+
+    const normalized = raw.replace(",", ".");
+    if (normalized.endsWith(".") || normalized === ".") return;
+
+    const parsed = Number(normalized);
+    if (!Number.isFinite(parsed)) return;
+
+    let next = integer ? Math.round(parsed) : parsed;
+    if (next < min) return;
+    if (max !== undefined && next > max) next = max;
+    onCommit(next);
+  };
+
+  const handleBlur = () => {
+    setFocused(false);
+    const finalized = clampAndNormalize(draft);
+    onCommit(finalized);
+    setDraft(String(finalized));
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode={integer ? "numeric" : "decimal"}
+      disabled={disabled}
+      value={draft}
+      onFocus={(e) => {
+        setFocused(true);
+        e.currentTarget.select();
+      }}
+      onChange={handleChange}
+      onBlur={handleBlur}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
+        }
+      }}
+      className={className}
+      style={style}
+    />
+  );
+};
 
 export const IndicatorSettingsModal: React.FC = () => {
   const activeModal = useTerminalStore((s) => s.activeIndicatorModal);
@@ -94,12 +185,13 @@ export const IndicatorSettingsModal: React.FC = () => {
     if (activeModal === "footprint") {
       replaceFootprint({
         ...DEFAULT_FOOTPRINT_SETTINGS,
-        tickSize: DEFAULT_TICK_SIZE[symbol],
+        tickSize: getDefaultTickSize(symbol),
       });
     } else if (activeModal === "big_trades") {
       replaceBigTrades({
         ...DEFAULT_BIG_TRADES_SETTINGS,
-        filterMin: DEFAULT_BIG_TRADE_MIN[symbol],
+        filterMin: getDefaultBigTradeMin(symbol),
+        showTooltip: true,
       });
     }
   };
@@ -182,7 +274,7 @@ export const IndicatorSettingsModal: React.FC = () => {
                           filterMin:
                             mode === "quote_usd"
                               ? 50000
-                              : DEFAULT_BIG_TRADE_MIN[symbol],
+                              : getDefaultBigTradeMin(symbol),
                         });
                       }}
                       className="w-32 rounded border px-2 py-1 text-xs text-zinc-100 outline-none"
@@ -197,17 +289,10 @@ export const IndicatorSettingsModal: React.FC = () => {
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-300">Filter Min.</span>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
+                    <NumericField
                       value={bigTrades.filterMin}
-                      onChange={(e) =>
-                        updateBigTrades({
-                          filterMin: Math.max(0, Number(e.target.value)),
-                        })
-                      }
-                      className="w-28 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      min={0}
+                      onCommit={(filterMin) => updateBigTrades({ filterMin })}
                       style={inputStyle}
                     />
                   </div>
@@ -216,17 +301,10 @@ export const IndicatorSettingsModal: React.FC = () => {
                     <span className="text-zinc-300">
                       Filter Max. (0 = none)
                     </span>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
+                    <NumericField
                       value={bigTrades.filterMax}
-                      onChange={(e) =>
-                        updateBigTrades({
-                          filterMax: Math.max(0, Number(e.target.value)),
-                        })
-                      }
-                      className="w-28 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      min={0}
+                      onCommit={(filterMax) => updateBigTrades({ filterMax })}
                       style={inputStyle}
                     />
                   </div>
@@ -286,93 +364,56 @@ export const IndicatorSettingsModal: React.FC = () => {
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-300">Standard Dev.</span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.5"
+                    <NumericField
                       value={bigTrades.stdDev}
-                      onChange={(e) =>
-                        updateBigTrades({
-                          stdDev: Math.max(0.5, Number(e.target.value)),
-                        })
-                      }
-                      className="w-28 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      min={0.5}
+                      onCommit={(stdDev) => updateBigTrades({ stdDev })}
                       style={inputStyle}
                     />
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-300">Minimum Size</span>
-                    <input
-                      type="number"
-                      step="1"
-                      min="3"
+                    <NumericField
                       value={bigTrades.minSize}
-                      onChange={(e) =>
-                        updateBigTrades({
-                          minSize: Math.max(3, Number(e.target.value)),
-                        })
-                      }
-                      className="w-28 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      min={3}
+                      integer
+                      onCommit={(minSize) => updateBigTrades({ minSize })}
                       style={inputStyle}
                     />
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-300">Maximum Size</span>
-                    <input
-                      type="number"
-                      step="1"
-                      min="6"
+                    <NumericField
                       value={bigTrades.maxSize}
-                      onChange={(e) =>
-                        updateBigTrades({
-                          maxSize: Math.max(6, Number(e.target.value)),
-                        })
-                      }
-                      className="w-28 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      min={6}
+                      integer
+                      onCommit={(maxSize) => updateBigTrades({ maxSize })}
                       style={inputStyle}
                     />
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-300">Minimum Opacity</span>
-                    <input
-                      type="number"
-                      step="5"
-                      min="0"
-                      max="100"
+                    <NumericField
                       value={bigTrades.minOpacity}
-                      onChange={(e) =>
-                        updateBigTrades({
-                          minOpacity: Math.min(
-                            100,
-                            Math.max(0, Number(e.target.value)),
-                          ),
-                        })
-                      }
-                      className="w-28 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      min={0}
+                      max={100}
+                      integer
+                      onCommit={(minOpacity) => updateBigTrades({ minOpacity })}
                       style={inputStyle}
                     />
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-300">Maximum Opacity</span>
-                    <input
-                      type="number"
-                      step="5"
-                      min="0"
-                      max="100"
+                    <NumericField
                       value={bigTrades.maxOpacity}
-                      onChange={(e) =>
-                        updateBigTrades({
-                          maxOpacity: Math.min(
-                            100,
-                            Math.max(0, Number(e.target.value)),
-                          ),
-                        })
-                      }
-                      className="w-28 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      min={0}
+                      max={100}
+                      integer
+                      onCommit={(maxOpacity) => updateBigTrades({ maxOpacity })}
                       style={inputStyle}
                     />
                   </div>
@@ -409,6 +450,17 @@ export const IndicatorSettingsModal: React.FC = () => {
                     <TvColorPicker
                       value={bigTrades.textColor}
                       onChange={(textColor) => updateBigTrades({ textColor })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-300">Tooltip</span>
+                    <ToggleSwitch
+                      checked={bigTrades.showTooltip ?? true}
+                      onChange={(showTooltip) =>
+                        updateBigTrades({ showTooltip })
+                      }
+                      accentColor={theme.uiAccent}
                     />
                   </div>
                 </div>
@@ -476,22 +528,15 @@ export const IndicatorSettingsModal: React.FC = () => {
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-300">Opacity</span>
-                    <input
-                      type="number"
-                      step="5"
-                      min="0"
-                      max="100"
-                      disabled={!bigTrades.enableZones}
+                    <NumericField
                       value={bigTrades.zoneOpacity}
-                      onChange={(e) =>
-                        updateBigTrades({
-                          zoneOpacity: Math.min(
-                            100,
-                            Math.max(0, Number(e.target.value)),
-                          ),
-                        })
+                      min={0}
+                      max={100}
+                      integer
+                      disabled={!bigTrades.enableZones}
+                      onCommit={(zoneOpacity) =>
+                        updateBigTrades({ zoneOpacity })
                       }
-                      className="w-28 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none disabled:opacity-40"
                       style={inputStyle}
                     />
                   </div>
@@ -500,18 +545,12 @@ export const IndicatorSettingsModal: React.FC = () => {
                     <span className="text-zinc-300">
                       Number of Bars (0 = ∞)
                     </span>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      disabled={!bigTrades.enableZones}
+                    <NumericField
                       value={bigTrades.zoneBars}
-                      onChange={(e) =>
-                        updateBigTrades({
-                          zoneBars: Math.max(0, Number(e.target.value)),
-                        })
-                      }
-                      className="w-28 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none disabled:opacity-40"
+                      min={0}
+                      integer
+                      disabled={!bigTrades.enableZones}
+                      onCommit={(zoneBars) => updateBigTrades({ zoneBars })}
                       style={inputStyle}
                     />
                   </div>
@@ -531,21 +570,16 @@ export const IndicatorSettingsModal: React.FC = () => {
                   <span className="font-medium text-zinc-200">
                     Tick Size (Row Grouping)
                   </span>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0.01"
+                  <NumericField
                     value={footprint.tickSize}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (val > 0) updateFootprint({ tickSize: val });
-                    }}
+                    min={0.01}
+                    onCommit={(tickSize) => updateFootprint({ tickSize })}
                     className="w-28 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
                     style={inputStyle}
                   />
                 </div>
                 <div className="flex items-center justify-end gap-1.5">
-                  {QUICK_TICKS[symbol].map((t) => (
+                  {getQuickTicks(symbol, footprint.tickSize).map((t) => (
                     <button
                       key={t}
                       type="button"
@@ -764,7 +798,7 @@ export const IndicatorSettingsModal: React.FC = () => {
           )}
         </div>
 
-        {/* Footer (Close & Apply ala DeepCharts) */}
+        {/* Footer */}
         <div
           className="flex items-center justify-between border-t px-5 py-3"
           style={{ borderColor: theme.uiBorder }}

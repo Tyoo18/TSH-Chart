@@ -1,14 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  type CandlestickData,
   CandlestickSeries,
   ColorType,
   CrosshairMode,
-  type HistogramData,
   HistogramSeries,
   type IChartApi,
   type ISeriesApi,
   LineStyle,
+  TickMarkType,
   type Time,
   createChart,
 } from "lightweight-charts";
@@ -20,7 +19,6 @@ import type {
   FootprintCandle,
   LineStyleType,
   OrderBookSnapshot,
-  PairSymbol,
 } from "../types/market";
 
 interface ChartContainerProps {
@@ -40,22 +38,27 @@ interface HudStats {
   cvd: number;
 }
 
-interface AxisBadge {
-  id: "last" | "ask" | "bid";
-  tag?: string;
-  priceText: string;
-  subText?: string;
-  top: number;
-  height: number;
-  bgColor: string;
-  textColor: string;
+function getPriceDecimals(symbol: string, referencePrice?: number): number {
+  const upper = symbol.toUpperCase();
+  if (upper === "XAGUSDT") return 3;
+  if (
+    upper === "BTCUSDT" ||
+    upper === "ETHUSDT" ||
+    upper === "SOLUSDT" ||
+    upper === "XAUUSDT" ||
+    upper === "PAXGUSDT" ||
+    upper === "BNBUSDT"
+  ) {
+    return 2;
+  }
+  if (referencePrice !== undefined && referencePrice > 0) {
+    if (referencePrice >= 100) return 2;
+    if (referencePrice >= 1) return 3;
+    if (referencePrice >= 0.01) return 5;
+    return 7;
+  }
+  return 2;
 }
-
-const PRICE_DECIMALS: Record<PairSymbol, number> = {
-  BTCUSDT: 2,
-  ETHUSDT: 2,
-  SOLUSDT: 2,
-};
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace("#", "");
@@ -92,722 +95,940 @@ function formatCountdown(remainingSec: number): string {
   return h > 0 ? `${String(h).padStart(2, "0")}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-export const ChartContainer: React.FC<ChartContainerProps> = ({
-  aggregatorRef,
-  onDepthUpdate,
-}) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const chartRef = useRef<IChartApi | null>(null);
-  const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
-  const deltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
-  const primitiveRef = useRef<FootprintPrimitive | null>(null);
-  const internalDepthRef = useRef<OrderBookSnapshot | null>(null);
-  const hoveredTimeRef = useRef<number | null>(null);
+export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
+  ({ aggregatorRef, onDepthUpdate }) => {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const chartRef = useRef<IChartApi | null>(null);
+    const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+    const deltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+    const primitiveRef = useRef<FootprintPrimitive | null>(null);
+    const internalDepthRef = useRef<OrderBookSnapshot | null>(null);
+    const hoveredTimeRef = useRef<number | null>(null);
+    const primitiveDirtyRef = useRef<boolean>(false);
+    const lastSeriesTimeRef = useRef<number>(0);
+    const lastHudSigRef = useRef<string>("");
 
-  const symbol = useTerminalStore((s) => s.symbol);
-  const timeframe = useTerminalStore((s) => s.timeframe);
-  const connectionStatus = useTerminalStore((s) => s.connectionStatus);
-  const indicators = useTerminalStore((s) => s.indicators);
-  const theme = useTerminalStore((s) => s.theme);
-  const footprint = useTerminalStore((s) => s.footprint);
-  const bigTrades = useTerminalStore((s) => s.bigTrades);
+    const lastBadgeElRef = useRef<HTMLDivElement | null>(null);
+    const lastPriceTextRef = useRef<HTMLSpanElement | null>(null);
+    const lastTimerTextRef = useRef<HTMLSpanElement | null>(null);
+    const askBadgeElRef = useRef<HTMLDivElement | null>(null);
+    const askPriceTextRef = useRef<HTMLSpanElement | null>(null);
+    const bidBadgeElRef = useRef<HTMLDivElement | null>(null);
+    const bidPriceTextRef = useRef<HTMLSpanElement | null>(null);
 
-  const showFootprint = Boolean(
-    indicators.find((i) => i.id === "footprint")?.visible,
-  );
-  const showBigTrades = Boolean(
-    indicators.find((i) => i.id === "big_trades")?.visible,
-  );
-  const showDeltaHistogram = Boolean(
-    indicators.find((i) => i.id === "delta")?.visible,
-  );
+    const symbol = useTerminalStore((s) => s.symbol);
+    const timeframe = useTerminalStore((s) => s.timeframe);
+    const connectionStatus = useTerminalStore((s) => s.connectionStatus);
+    const setConnectionStatus = useTerminalStore((s) => s.setConnectionStatus);
+    const indicators = useTerminalStore((s) => s.indicators);
+    const theme = useTerminalStore((s) => s.theme);
+    const footprint = useTerminalStore((s) => s.footprint);
+    const bigTrades = useTerminalStore((s) => s.bigTrades);
 
-  const themeRef = useRef(theme);
-  themeRef.current = theme;
+    const showFootprint = Boolean(
+      indicators.find((i) => i.id === "footprint")?.visible,
+    );
+    const showBigTrades = Boolean(
+      indicators.find((i) => i.id === "big_trades")?.visible,
+    );
+    const showDeltaHistogram = Boolean(
+      indicators.find((i) => i.id === "delta")?.visible,
+    );
 
-  const symbolRef = useRef(symbol);
-  symbolRef.current = symbol;
+    const themeRef = useRef(theme);
+    themeRef.current = theme;
 
-  const timeframeRef = useRef(timeframe);
-  timeframeRef.current = timeframe;
+    const symbolRef = useRef(symbol);
+    symbolRef.current = symbol;
 
-  const optionsRef = useRef({
-    showFootprint,
-    showBigTrades,
-    theme,
-    footprint,
-    bigTrades,
-  });
-  optionsRef.current = {
-    showFootprint,
-    showBigTrades,
-    theme,
-    footprint,
-    bigTrades,
-  };
+    const timeframeRef = useRef(timeframe);
+    timeframeRef.current = timeframe;
 
-  const [hud, setHud] = useState<HudStats | null>(null);
-  const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
-  const [axisBadges, setAxisBadges] = useState<AxisBadge[]>([]);
-
-  const syncHud = useRef(() => {
-    const candles = aggregatorRef.current.getCandles();
-    if (candles.length === 0) return;
-
-    const latestCandle = candles[candles.length - 1];
-    const targetTime = hoveredTimeRef.current;
-    let targetCandle: FootprintCandle = latestCandle;
-    let cvd = 0;
-
-    for (const c of candles) {
-      cvd += c.delta;
-      if (targetTime !== null && c.time === targetTime) {
-        targetCandle = c;
-      }
-    }
-
-    setHud({
-      livePrice: latestCandle.close,
-      open: targetCandle.open,
-      high: targetCandle.high,
-      low: targetCandle.low,
-      close: targetCandle.close,
-      buyVol: targetCandle.buyVol,
-      sellVol: targetCandle.sellVol,
-      delta: targetCandle.delta,
-      cvd,
+    const optionsRef = useRef({
+      showFootprint,
+      showBigTrades,
+      theme,
+      footprint,
+      bigTrades,
     });
-  });
+    optionsRef.current = {
+      showFootprint,
+      showBigTrades,
+      theme,
+      footprint,
+      bigTrades,
+    };
 
-  // Hitung koordinat & anti-overlap label sumbu kanan
-  const syncAxisBadges = useRef(() => {
-    const series = candleSeriesRef.current;
-    const container = containerRef.current;
-    const latest = aggregatorRef.current.getLatestCandle();
-    if (!series || !container || !latest) {
-      setAxisBadges([]);
-      return;
-    }
+    const [hud, setHud] = useState<HudStats | null>(null);
+    const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
 
-    const t = themeRef.current;
-    const decimals = PRICE_DECIMALS[symbolRef.current];
-    const maxBottom = Math.max(40, container.clientHeight - 28);
-    const items: AxisBadge[] = [];
+    const syncHud = useRef(() => {
+      const candles = aggregatorRef.current.getCandles();
+      if (candles.length === 0) return;
 
-    // 1. Last Price + Countdown (1 kotak menyatu)
-    const yLast = series.priceToCoordinate(latest.close);
-    if (yLast !== null) {
-      const tfSec = TIMEFRAME_SECONDS[timeframeRef.current];
-      const nowSec = Math.floor(Date.now() / 1000);
-      const remaining = latest.time + tfSec - nowSec;
-      const hasTimer = t.showCountdown;
-      const height = hasTimer ? 31 : 19;
+      const latestCandle = candles[candles.length - 1];
+      const targetTime = hoveredTimeRef.current;
+      let targetCandle: FootprintCandle = latestCandle;
+      let cvd = 0;
 
-      items.push({
-        id: "last",
-        priceText: latest.close.toFixed(decimals),
-        subText: hasTimer ? formatCountdown(remaining) : undefined,
-        top: yLast - height / 2,
-        height,
-        bgColor: t.priceLineColor,
-        textColor: getContrastText(t.priceLineColor),
+      for (const c of candles) {
+        cvd += c.delta;
+        if (targetTime !== null && c.time === targetTime) {
+          targetCandle = c;
+        }
+      }
+
+      const sig = `${latestCandle.close}|${targetCandle.time}|${targetCandle.close}|${targetCandle.delta.toFixed(2)}|${cvd.toFixed(1)}`;
+      if (sig === lastHudSigRef.current) return;
+      lastHudSigRef.current = sig;
+
+      setHud({
+        livePrice: latestCandle.close,
+        open: targetCandle.open,
+        high: targetCandle.high,
+        low: targetCandle.low,
+        close: targetCandle.close,
+        buyVol: targetCandle.buyVol,
+        sellVol: targetCandle.sellVol,
+        delta: targetCandle.delta,
+        cvd,
       });
-    }
+    });
 
-    // 2. Ask & Bid (1 baris tanpa timer)
-    if (t.showBidAskLines && internalDepthRef.current) {
-      const bestAsk = internalDepthRef.current.asks?.[0]?.price;
-      const bestBid = internalDepthRef.current.bids?.[0]?.price;
+    const syncAxisBadgesDom = useRef(() => {
+      const series = candleSeriesRef.current;
+      const container = containerRef.current;
+      const latest = aggregatorRef.current.getLatestCandle();
+      const lastEl = lastBadgeElRef.current;
+      const askEl = askBadgeElRef.current;
+      const bidEl = bidBadgeElRef.current;
+
+      if (!series || !container || !latest || !lastEl || !askEl || !bidEl) {
+        return;
+      }
+
+      const t = themeRef.current;
+      const decimals = getPriceDecimals(symbolRef.current, latest.close);
+      const maxBottom = Math.max(40, container.clientHeight - 28);
+
+      interface BadgeSlot {
+        el: HTMLDivElement;
+        top: number;
+        height: number;
+      }
+      const visibleSlots: BadgeSlot[] = [];
+
+      const yLast = series.priceToCoordinate(latest.close);
+      if (yLast !== null) {
+        const tfSec = TIMEFRAME_SECONDS[timeframeRef.current];
+        const nowSec = Math.floor(Date.now() / 1000);
+        const remaining = latest.time + tfSec - nowSec;
+        const height = t.showCountdown ? 31 : 19;
+
+        if (lastPriceTextRef.current) {
+          lastPriceTextRef.current.textContent = latest.close.toFixed(decimals);
+        }
+        if (lastTimerTextRef.current) {
+          lastTimerTextRef.current.style.display = t.showCountdown
+            ? "block"
+            : "none";
+          if (t.showCountdown) {
+            lastTimerTextRef.current.textContent = formatCountdown(remaining);
+          }
+        }
+
+        lastEl.style.display = "flex";
+        lastEl.style.height = `${height}px`;
+        visibleSlots.push({
+          el: lastEl,
+          top: yLast - height / 2,
+          height,
+        });
+      } else {
+        lastEl.style.display = "none";
+      }
+
+      const bestAsk = t.showBidAskLines
+        ? internalDepthRef.current?.asks?.[0]?.price
+        : undefined;
+      const bestBid = t.showBidAskLines
+        ? internalDepthRef.current?.bids?.[0]?.price
+        : undefined;
 
       if (bestAsk !== undefined) {
         const yAsk = series.priceToCoordinate(bestAsk);
         if (yAsk !== null) {
           const height = 18;
-          items.push({
-            id: "ask",
-            tag: "Ask",
-            priceText: bestAsk.toFixed(decimals),
+          if (askPriceTextRef.current) {
+            askPriceTextRef.current.textContent = bestAsk.toFixed(decimals);
+          }
+          askEl.style.display = "flex";
+          askEl.style.height = `${height}px`;
+          visibleSlots.push({
+            el: askEl,
             top: yAsk - height / 2,
             height,
-            bgColor: t.askLineColor,
-            textColor: getContrastText(t.askLineColor),
           });
+        } else {
+          askEl.style.display = "none";
         }
+      } else {
+        askEl.style.display = "none";
       }
 
       if (bestBid !== undefined) {
         const yBid = series.priceToCoordinate(bestBid);
         if (yBid !== null) {
           const height = 18;
-          items.push({
-            id: "bid",
-            tag: "Bid",
-            priceText: bestBid.toFixed(decimals),
+          if (bidPriceTextRef.current) {
+            bidPriceTextRef.current.textContent = bestBid.toFixed(decimals);
+          }
+          bidEl.style.display = "flex";
+          bidEl.style.height = `${height}px`;
+          visibleSlots.push({
+            el: bidEl,
             top: yBid - height / 2,
             height,
-            bgColor: t.bidLineColor,
-            textColor: getContrastText(t.bidLineColor),
           });
+        } else {
+          bidEl.style.display = "none";
         }
-      }
-    }
-
-    items.sort((a, b) => a.top - b.top);
-
-    if (t.noOverlappingLabels && items.length > 1) {
-      const gap = 2;
-      for (let i = 1; i < items.length; i++) {
-        const prev = items[i - 1];
-        const curr = items[i];
-        if (curr.top < prev.top + prev.height + gap) {
-          curr.top = prev.top + prev.height + gap;
-        }
+      } else {
+        bidEl.style.display = "none";
       }
 
-      const overflow =
-        items[items.length - 1].top +
-        items[items.length - 1].height -
-        maxBottom;
-      if (overflow > 0) {
-        items[items.length - 1].top -= overflow;
-        for (let i = items.length - 2; i >= 0; i--) {
-          const next = items[i + 1];
-          const curr = items[i];
-          if (curr.top + curr.height + gap > next.top) {
-            curr.top = Math.max(4, next.top - curr.height - gap);
+      visibleSlots.sort((a, b) => a.top - b.top);
+
+      if (t.noOverlappingLabels && visibleSlots.length > 1) {
+        const gap = 2;
+        for (let i = 1; i < visibleSlots.length; i++) {
+          const prev = visibleSlots[i - 1];
+          const curr = visibleSlots[i];
+          if (curr.top < prev.top + prev.height + gap) {
+            curr.top = prev.top + prev.height + gap;
+          }
+        }
+
+        const overflow =
+          visibleSlots[visibleSlots.length - 1].top +
+          visibleSlots[visibleSlots.length - 1].height -
+          maxBottom;
+        if (overflow > 0) {
+          visibleSlots[visibleSlots.length - 1].top -= overflow;
+          for (let i = visibleSlots.length - 2; i >= 0; i--) {
+            const next = visibleSlots[i + 1];
+            const curr = visibleSlots[i];
+            if (curr.top + curr.height + gap > next.top) {
+              curr.top = Math.max(4, next.top - curr.height - gap);
+            }
           }
         }
       }
-    }
 
-    setAxisBadges(items);
-  });
+      for (const slot of visibleSlots) {
+        slot.el.style.transform = `translate3d(0, ${Math.round(slot.top)}px, 0)`;
+      }
+    });
 
-  // 1. Setup Chart Instance + Navigasi 2D bebas ala TradingView
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    // 1. Setup Chart Instance (dengan timezone Asia/Jakarta UTC+7)
+    useEffect(() => {
+      const el = containerRef.current;
+      if (!el) return;
 
-    const initialTheme = themeRef.current;
+      const initialTheme = themeRef.current;
 
-    const chart = createChart(el, {
-      layout: {
-        background: { type: ColorType.Solid, color: initialTheme.background },
-        textColor: "#9ca3af",
-        fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-        fontSize: 11,
-        attributionLogo: false,
-      },
-      grid: {
-        vertLines: {
-          visible: initialTheme.showVertGrid,
-          color: initialTheme.gridColor,
+      const chart = createChart(el, {
+        layout: {
+          background: { type: ColorType.Solid, color: initialTheme.background },
+          textColor: "#9ca3af",
+          fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+          fontSize: 11,
+          attributionLogo: false,
         },
-        horzLines: {
-          visible: initialTheme.showHorzGrid,
-          color: initialTheme.gridColor,
+        localization: {
+          timeFormatter: (time: Time) => {
+            if (typeof time !== "number") return String(time);
+            const d = new Date(time * 1000);
+            return d.toLocaleString("en-GB", {
+              timeZone: "Asia/Jakarta",
+              day: "2-digit",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: false,
+            });
+          },
         },
-      },
-      crosshair: {
-        mode: CrosshairMode.Normal,
-        vertLine: { color: initialTheme.crosshairColor, width: 1, style: 2 },
-        horzLine: { color: initialTheme.crosshairColor, width: 1, style: 2 },
-      },
-      handleScroll: {
-        mouseWheel: true,
-        pressedMouseMove: true,
-        horzTouchDrag: true,
-        vertTouchDrag: true,
-      },
-      handleScale: {
-        axisPressedMouseMove: { time: true, price: true },
-        mouseWheel: true,
-        pinch: true,
-      },
-      rightPriceScale: {
-        borderColor: initialTheme.uiBorder,
-        autoScale: true,
-        minimumWidth: 78,
-        scaleMargins: { top: 0.08, bottom: 0.22 },
-      },
-      timeScale: {
-        borderColor: initialTheme.uiBorder,
-        timeVisible: true,
-        secondsVisible: false,
-        rightOffset: 8,
-        barSpacing: 14,
-      },
-    });
+        grid: {
+          vertLines: {
+            visible: initialTheme.showVertGrid,
+            color: initialTheme.gridColor,
+          },
+          horzLines: {
+            visible: initialTheme.showHorzGrid,
+            color: initialTheme.gridColor,
+          },
+        },
+        crosshair: {
+          mode: CrosshairMode.Normal,
+          vertLine: { color: initialTheme.crosshairColor, width: 1, style: 2 },
+          horzLine: { color: initialTheme.crosshairColor, width: 1, style: 2 },
+        },
+        handleScroll: {
+          mouseWheel: true,
+          pressedMouseMove: true,
+          horzTouchDrag: true,
+          vertTouchDrag: true,
+        },
+        handleScale: {
+          axisPressedMouseMove: { time: true, price: true },
+          mouseWheel: true,
+          pinch: true,
+        },
+        rightPriceScale: {
+          borderColor: initialTheme.uiBorder,
+          autoScale: true,
+          minimumWidth: 78,
+          scaleMargins: { top: 0.08, bottom: 0.22 },
+        },
+        timeScale: {
+          borderColor: initialTheme.uiBorder,
+          timeVisible: true,
+          secondsVisible: false,
+          rightOffset: 8,
+          barSpacing: 14,
+          tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) => {
+            if (typeof time !== "number") return "";
+            const d = new Date(time * 1000);
+            if (
+              tickMarkType === TickMarkType.DayOfMonth ||
+              tickMarkType === TickMarkType.Month ||
+              tickMarkType === TickMarkType.Year
+            ) {
+              return d.toLocaleDateString("en-GB", {
+                timeZone: "Asia/Jakarta",
+                day: "2-digit",
+                month: "short",
+              });
+            }
+            return d.toLocaleTimeString("en-GB", {
+              timeZone: "Asia/Jakarta",
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: false,
+            });
+          },
+        },
+      });
 
-    const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: initialTheme.upColor,
-      downColor: initialTheme.downColor,
-      borderVisible: initialTheme.showBorders,
-      borderUpColor: initialTheme.borderUpColor,
-      borderDownColor: initialTheme.borderDownColor,
-      wickVisible: initialTheme.showWicks,
-      wickUpColor: initialTheme.wickUpColor,
-      wickDownColor: initialTheme.wickDownColor,
-      lastValueVisible: false,
-      priceLineVisible:
-        initialTheme.showLastPriceLine &&
-        initialTheme.priceLineLength === "full",
-      priceLineColor: initialTheme.priceLineColor,
-      priceLineStyle: mapLineStyle(initialTheme.priceLineStyle),
-    });
+      const candleSeries = chart.addSeries(CandlestickSeries, {
+        upColor: initialTheme.upColor,
+        downColor: initialTheme.downColor,
+        borderVisible: initialTheme.showBorders,
+        borderUpColor: initialTheme.borderUpColor,
+        borderDownColor: initialTheme.borderDownColor,
+        wickVisible: initialTheme.showWicks,
+        wickUpColor: initialTheme.wickUpColor,
+        wickDownColor: initialTheme.wickDownColor,
+        lastValueVisible: false,
+        priceLineVisible:
+          initialTheme.showLastPriceLine &&
+          initialTheme.priceLineLength === "full",
+        priceLineColor: initialTheme.priceLineColor,
+        priceLineStyle: mapLineStyle(initialTheme.priceLineStyle),
+      });
 
-    const deltaSeries = chart.addSeries(HistogramSeries, {
-      priceScaleId: "delta",
-      priceFormat: { type: "volume" },
-    });
+      const deltaSeries = chart.addSeries(HistogramSeries, {
+        priceScaleId: "delta",
+        priceFormat: { type: "volume" },
+      });
 
-    chart.priceScale("delta").applyOptions({
-      scaleMargins: { top: 0.83, bottom: 0.01 },
-    });
+      chart.priceScale("delta").applyOptions({
+        scaleMargins: { top: 0.83, bottom: 0.01 },
+      });
 
-    const primitive = new FootprintPrimitive(
-      () => aggregatorRef.current,
-      () => optionsRef.current,
-      () => internalDepthRef.current,
-    );
-    candleSeries.attachPrimitive(primitive);
-
-    chart.subscribeCrosshairMove((param) => {
-      if (param.time && typeof param.time === "number") {
-        hoveredTimeRef.current = param.time;
-      } else {
-        hoveredTimeRef.current = null;
-      }
-      syncHud.current();
-    });
-
-    // Buka kunci autoScale saat user drag vertikal di kanvas (pan atas-bawah bebas)
-    let isDragging = false;
-    let dragStartY = 0;
-
-    const onPointerDown = (e: PointerEvent) => {
-      if (e.button === 0) {
-        isDragging = true;
-        dragStartY = e.clientY;
-      }
-    };
-
-    const onPointerMove = (e: PointerEvent) => {
-      if (!isDragging) return;
-      if (Math.abs(e.clientY - dragStartY) > 5) {
-        const rightScale = chart.priceScale("right");
-        if (rightScale.options().autoScale) {
-          rightScale.applyOptions({ autoScale: false });
-          setIsAutoScale(false);
-        }
-      }
-    };
-
-    const onPointerUp = () => {
-      isDragging = false;
-    };
-
-    el.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-
-    const resizeObserver = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect && rect.width > 0 && rect.height > 0) {
-        chart.applyOptions({ width: rect.width, height: rect.height });
-      }
-    });
-    resizeObserver.observe(el);
-
-    chartRef.current = chart;
-    candleSeriesRef.current = candleSeries;
-    deltaSeriesRef.current = deltaSeries;
-    primitiveRef.current = primitive;
-
-    return () => {
-      el.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      resizeObserver.disconnect();
-      candleSeries.detachPrimitive(primitive);
-      chart.remove();
-      chartRef.current = null;
-      candleSeriesRef.current = null;
-      deltaSeriesRef.current = null;
-      primitiveRef.current = null;
-    };
-  }, [aggregatorRef]);
-
-  // 2. Re-bucket Tick Size secara instan di memori TANPA memutus WebSocket
-  useEffect(() => {
-    aggregatorRef.current.recalculateTickSize(footprint.tickSize);
-    primitiveRef.current?.triggerUpdate();
-    syncHud.current();
-  }, [footprint.tickSize, aggregatorRef]);
-
-  // 3. Live sync saat user mengubah Chart Appearance, Footprint, atau Big Trades
-  useEffect(() => {
-    const chart = chartRef.current;
-    const candleSeries = candleSeriesRef.current;
-    const deltaSeries = deltaSeriesRef.current;
-    if (!chart || !candleSeries || !deltaSeries) return;
-
-    chart.applyOptions({
-      layout: {
-        background: { type: ColorType.Solid, color: theme.background },
-      },
-      grid: {
-        vertLines: { visible: theme.showVertGrid, color: theme.gridColor },
-        horzLines: { visible: theme.showHorzGrid, color: theme.gridColor },
-      },
-      crosshair: {
-        vertLine: { color: theme.crosshairColor },
-        horzLine: { color: theme.crosshairColor },
-      },
-      rightPriceScale: { borderColor: theme.uiBorder },
-      timeScale: { borderColor: theme.uiBorder },
-    });
-
-    candleSeries.applyOptions({
-      upColor: theme.upColor,
-      downColor: theme.downColor,
-      borderVisible: theme.showBorders,
-      borderUpColor: theme.borderUpColor,
-      borderDownColor: theme.borderDownColor,
-      wickVisible: theme.showWicks,
-      wickUpColor: theme.wickUpColor,
-      wickDownColor: theme.wickDownColor,
-      priceLineVisible:
-        theme.showLastPriceLine && theme.priceLineLength === "full",
-      priceLineColor: theme.priceLineColor,
-      priceLineStyle: mapLineStyle(theme.priceLineStyle),
-    });
-
-    const candles = aggregatorRef.current.getCandles();
-    if (candles.length > 0) {
-      deltaSeries.setData(
-        candles.map((c) => ({
-          time: c.time as Time,
-          value: c.delta,
-          color:
-            c.delta >= 0
-              ? hexToRgba(theme.upColor, 0.65)
-              : hexToRgba(theme.downColor, 0.75),
-        })),
+      const primitive = new FootprintPrimitive(
+        () => aggregatorRef.current,
+        () => optionsRef.current,
+        () => internalDepthRef.current,
       );
-    }
+      candleSeries.attachPrimitive(primitive);
 
-    primitiveRef.current?.triggerUpdate();
-    syncAxisBadges.current();
-  }, [
-    theme,
-    footprint,
-    bigTrades,
-    showFootprint,
-    showBigTrades,
-    aggregatorRef,
-  ]);
-
-  // 4. Toggle visibilitas Volume Delta Histogram dari menu Indicators
-  useEffect(() => {
-    deltaSeriesRef.current?.applyOptions({ visible: showDeltaHistogram });
-    chartRef.current?.priceScale("right").applyOptions({
-      scaleMargins: {
-        top: 0.08,
-        bottom: showDeltaHistogram ? 0.22 : 0.06,
-      },
-    });
-  }, [showDeltaHistogram]);
-
-  // 5. Connect BinanceStream HANYA saat symbol atau timeframe berubah
-  useEffect(() => {
-    const candleSeries = candleSeriesRef.current;
-    const deltaSeries = deltaSeriesRef.current;
-    if (!candleSeries || !deltaSeries) return;
-
-    const currentTick = useTerminalStore.getState().footprint.tickSize;
-    aggregatorRef.current.reset(timeframe, currentTick);
-    candleSeries.setData([]);
-    deltaSeries.setData([]);
-    internalDepthRef.current = null;
-    setHud(null);
-    setAxisBadges([]);
-
-    let hudDirty = false;
-    let lastTimerRender = 0;
-    let rafId = 0;
-
-    const frameLoop = (now: number) => {
-      if (hudDirty) {
-        hudDirty = false;
-        syncHud.current();
-      }
-      if (now - lastTimerRender >= 100) {
-        lastTimerRender = now;
-        syncAxisBadges.current();
-      }
-      rafId = requestAnimationFrame(frameLoop);
-    };
-    rafId = requestAnimationFrame(frameLoop);
-
-    const stream = new BinanceStream({
-      onHistoricalKlines: (klines) => {
-        aggregatorRef.current.seedHistoricalCandles(klines);
-        const allCandles = aggregatorRef.current.getCandles();
-        const t = themeRef.current;
-
-        const candleData: CandlestickData<Time>[] = allCandles.map((c) => ({
-          time: c.time as Time,
-          open: c.open,
-          high: c.high,
-          low: c.low,
-          close: c.close,
-        }));
-
-        const deltaData: HistogramData<Time>[] = allCandles.map((c) => ({
-          time: c.time as Time,
-          value: c.delta,
-          color:
-            c.delta >= 0
-              ? hexToRgba(t.upColor, 0.65)
-              : hexToRgba(t.downColor, 0.75),
-        }));
-
-        candleSeries.setData(candleData);
-        deltaSeries.setData(deltaData);
-        primitiveRef.current?.triggerUpdate();
-        hudDirty = true;
-      },
-      onHistoricalTrades: (trades) => {
-        aggregatorRef.current.seedRecentTrades(trades);
-        primitiveRef.current?.triggerUpdate();
-        hudDirty = true;
-      },
-      onTrade: (trade) => {
-        const updatedCandle = aggregatorRef.current.processTrade(trade);
-        const t = themeRef.current;
-
-        try {
-          candleSeries.update({
-            time: updatedCandle.time as Time,
-            open: updatedCandle.open,
-            high: updatedCandle.high,
-            low: updatedCandle.low,
-            close: updatedCandle.close,
-          });
-
-          deltaSeries.update({
-            time: updatedCandle.time as Time,
-            value: updatedCandle.delta,
-            color:
-              updatedCandle.delta >= 0
-                ? hexToRgba(t.upColor, 0.65)
-                : hexToRgba(t.downColor, 0.75),
-          });
-        } catch {
-          // Abaikan tick out-of-order sesaat ketika REST historical sedang sinkron
+      chart.subscribeCrosshairMove((param) => {
+        if (param.time && typeof param.time === "number") {
+          hoveredTimeRef.current = param.time;
+        } else {
+          hoveredTimeRef.current = null;
         }
+        syncHud.current();
+        syncAxisBadgesDom.current();
+      });
 
-        primitiveRef.current?.triggerUpdate();
-        hudDirty = true;
-      },
-      onDepth: (depth) => {
-        internalDepthRef.current = depth;
-        onDepthUpdate(depth);
-        primitiveRef.current?.triggerUpdate();
-      },
-      onStatusChange: (status) => {
-        useTerminalStore.setState({ connectionStatus: status });
-      },
-    });
+      chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+        syncAxisBadgesDom.current();
+      });
 
-    stream.connect(symbol, timeframe);
+      let isDragging = false;
+      let dragStartY = 0;
 
-    return () => {
-      cancelAnimationFrame(rafId);
-      stream.disconnect();
+      const onPointerDown = (e: PointerEvent) => {
+        if (e.button === 0) {
+          isDragging = true;
+          dragStartY = e.clientY;
+        }
+      };
+
+      const onPointerMove = (e: PointerEvent) => {
+        if (!isDragging) return;
+        if (Math.abs(e.clientY - dragStartY) > 4) {
+          const rightScale = chart.priceScale("right");
+          if (rightScale.options().autoScale) {
+            rightScale.applyOptions({ autoScale: false });
+            setIsAutoScale(false);
+          }
+        }
+        syncAxisBadgesDom.current();
+      };
+
+      const onPointerUp = () => {
+        isDragging = false;
+        syncAxisBadgesDom.current();
+      };
+
+      const onWheel = () => {
+        syncAxisBadgesDom.current();
+      };
+
+      el.addEventListener("pointerdown", onPointerDown);
+      el.addEventListener("wheel", onWheel, { passive: true });
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+
+      const resizeObserver = new ResizeObserver((entries) => {
+        const rect = entries[0]?.contentRect;
+        if (rect && rect.width > 0 && rect.height > 0) {
+          chart.applyOptions({ width: rect.width, height: rect.height });
+          primitiveDirtyRef.current = true;
+          syncAxisBadgesDom.current();
+        }
+      });
+      resizeObserver.observe(el);
+
+      chartRef.current = chart;
+      candleSeriesRef.current = candleSeries;
+      deltaSeriesRef.current = deltaSeries;
+      primitiveRef.current = primitive;
+
+      return () => {
+        el.removeEventListener("pointerdown", onPointerDown);
+        el.removeEventListener("wheel", onWheel);
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        resizeObserver.disconnect();
+        candleSeries.detachPrimitive(primitive);
+        chart.remove();
+        chartRef.current = null;
+        candleSeriesRef.current = null;
+        deltaSeriesRef.current = null;
+        primitiveRef.current = null;
+      };
+    }, [aggregatorRef]);
+
+    // 2. Re-bucket Tick Size secara instan di memori
+    useEffect(() => {
+      aggregatorRef.current.recalculateTickSize(footprint.tickSize);
+      primitiveDirtyRef.current = true;
+      syncHud.current();
+    }, [footprint.tickSize, aggregatorRef]);
+
+    // 3. Live sync Appearance, Footprint & Big Trades
+    useEffect(() => {
+      const chart = chartRef.current;
+      const candleSeries = candleSeriesRef.current;
+      const deltaSeries = deltaSeriesRef.current;
+      if (!chart || !candleSeries || !deltaSeries) return;
+
+      chart.applyOptions({
+        layout: {
+          background: { type: ColorType.Solid, color: theme.background },
+        },
+        grid: {
+          vertLines: { visible: theme.showVertGrid, color: theme.gridColor },
+          horzLines: { visible: theme.showHorzGrid, color: theme.gridColor },
+        },
+        crosshair: {
+          vertLine: { color: theme.crosshairColor },
+          horzLine: { color: theme.crosshairColor },
+        },
+        rightPriceScale: { borderColor: theme.uiBorder },
+        timeScale: { borderColor: theme.uiBorder },
+      });
+
+      candleSeries.applyOptions({
+        upColor: theme.upColor,
+        downColor: theme.downColor,
+        borderVisible: theme.showBorders,
+        borderUpColor: theme.borderUpColor,
+        borderDownColor: theme.borderDownColor,
+        wickVisible: theme.showWicks,
+        wickUpColor: theme.wickUpColor,
+        wickDownColor: theme.wickDownColor,
+        priceLineVisible:
+          theme.showLastPriceLine && theme.priceLineLength === "full",
+        priceLineColor: theme.priceLineColor,
+        priceLineStyle: mapLineStyle(theme.priceLineStyle),
+      });
+
+      const candles = aggregatorRef.current.getCandles();
+      if (candles.length > 0) {
+        deltaSeries.setData(
+          candles.map((c) => ({
+            time: c.time as Time,
+            value: c.delta,
+            color:
+              c.delta >= 0
+                ? hexToRgba(theme.upColor, 0.65)
+                : hexToRgba(theme.downColor, 0.75),
+          })),
+        );
+      }
+
+      primitiveDirtyRef.current = true;
+      syncAxisBadgesDom.current();
+    }, [
+      theme,
+      footprint,
+      bigTrades,
+      showFootprint,
+      showBigTrades,
+      aggregatorRef,
+    ]);
+
+    // 4. Toggle visibilitas Volume Delta Histogram
+    useEffect(() => {
+      deltaSeriesRef.current?.applyOptions({ visible: showDeltaHistogram });
+      chartRef.current?.priceScale("right").applyOptions({
+        scaleMargins: {
+          top: 0.08,
+          bottom: showDeltaHistogram ? 0.22 : 0.06,
+        },
+      });
+    }, [showDeltaHistogram]);
+
+    // 5. Connect BinanceStream + Reset Y-Axis AutoScale saat ganti pair/TF
+    useEffect(() => {
+      const candleSeries = candleSeriesRef.current;
+      const deltaSeries = deltaSeriesRef.current;
+      if (!candleSeries || !deltaSeries) return;
+
+      const currentTick = useTerminalStore.getState().footprint.tickSize;
+      aggregatorRef.current.reset(timeframe, currentTick);
+      candleSeries.setData([]);
+      deltaSeries.setData([]);
+      internalDepthRef.current = null;
+      hoveredTimeRef.current = null;
+      lastSeriesTimeRef.current = 0;
+      lastHudSigRef.current = "";
+      setHud(null);
+
+      // Reset autoScale sumbu harga agar tidak stuck di harga pair sebelumnya
+      chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
+      setIsAutoScale(true);
+
+      let hudDirty = false;
+      let rafId = 0;
+
+      const frameLoop = () => {
+        if (primitiveDirtyRef.current) {
+          primitiveDirtyRef.current = false;
+          primitiveRef.current?.triggerUpdate();
+        }
+        if (hudDirty) {
+          hudDirty = false;
+          syncHud.current();
+        }
+        syncAxisBadgesDom.current();
+        rafId = requestAnimationFrame(frameLoop);
+      };
+      rafId = requestAnimationFrame(frameLoop);
+
+      const stream = new BinanceStream({
+        onHistoricalKlines: (klines) => {
+          aggregatorRef.current.seedHistoricalCandles(klines);
+          const allCandles = aggregatorRef.current.getCandles();
+          const t = themeRef.current;
+
+          if (allCandles.length > 0) {
+            const latest = allCandles[allCandles.length - 1];
+            lastSeriesTimeRef.current = latest.time;
+            const decimals = getPriceDecimals(symbol, latest.close);
+            candleSeries.applyOptions({
+              priceFormat: {
+                type: "price",
+                precision: decimals,
+                minMove: Number((1 / Math.pow(10, decimals)).toFixed(decimals)),
+              },
+            });
+          }
+
+          candleSeries.setData(
+            allCandles.map((c) => ({
+              time: c.time as Time,
+              open: c.open,
+              high: c.high,
+              low: c.low,
+              close: c.close,
+            })),
+          );
+
+          deltaSeries.setData(
+            allCandles.map((c) => ({
+              time: c.time as Time,
+              value: c.delta,
+              color:
+                c.delta >= 0
+                  ? hexToRgba(t.upColor, 0.65)
+                  : hexToRgba(t.downColor, 0.75),
+            })),
+          );
+
+          // Fit ulang sumbu harga & scroll ke candle terbaru
+          chartRef.current
+            ?.priceScale("right")
+            .applyOptions({ autoScale: true });
+          chartRef.current?.timeScale().scrollToRealTime();
+          setIsAutoScale(true);
+
+          primitiveDirtyRef.current = true;
+          hudDirty = true;
+        },
+        onHistoricalTrades: (trades) => {
+          aggregatorRef.current.seedRecentTrades(trades);
+          const allCandles = aggregatorRef.current.getCandles();
+          const t = themeRef.current;
+
+          if (allCandles.length > 0) {
+            lastSeriesTimeRef.current = allCandles[allCandles.length - 1].time;
+            candleSeries.setData(
+              allCandles.map((c) => ({
+                time: c.time as Time,
+                open: c.open,
+                high: c.high,
+                low: c.low,
+                close: c.close,
+              })),
+            );
+            deltaSeries.setData(
+              allCandles.map((c) => ({
+                time: c.time as Time,
+                value: c.delta,
+                color:
+                  c.delta >= 0
+                    ? hexToRgba(t.upColor, 0.65)
+                    : hexToRgba(t.downColor, 0.75),
+              })),
+            );
+          }
+
+          primitiveDirtyRef.current = true;
+          hudDirty = true;
+        },
+        onTrade: (trade) => {
+          const updatedCandle = aggregatorRef.current.processTrade(trade);
+          const t = themeRef.current;
+
+          const safeTime = Math.max(
+            updatedCandle.time,
+            lastSeriesTimeRef.current,
+          );
+          lastSeriesTimeRef.current = safeTime;
+
+          const latestCandle =
+            aggregatorRef.current.getLatestCandle() ?? updatedCandle;
+
+          try {
+            candleSeries.update({
+              time: safeTime as Time,
+              open: latestCandle.open,
+              high: latestCandle.high,
+              low: latestCandle.low,
+              close: latestCandle.close,
+            });
+
+            deltaSeries.update({
+              time: safeTime as Time,
+              value: latestCandle.delta,
+              color:
+                latestCandle.delta >= 0
+                  ? hexToRgba(t.upColor, 0.65)
+                  : hexToRgba(t.downColor, 0.75),
+            });
+          } catch {
+            const allCandles = aggregatorRef.current.getCandles();
+            if (allCandles.length > 0) {
+              lastSeriesTimeRef.current =
+                allCandles[allCandles.length - 1].time;
+              candleSeries.setData(
+                allCandles.map((c) => ({
+                  time: c.time as Time,
+                  open: c.open,
+                  high: c.high,
+                  low: c.low,
+                  close: c.close,
+                })),
+              );
+              deltaSeries.setData(
+                allCandles.map((c) => ({
+                  time: c.time as Time,
+                  value: c.delta,
+                  color:
+                    c.delta >= 0
+                      ? hexToRgba(t.upColor, 0.65)
+                      : hexToRgba(t.downColor, 0.75),
+                })),
+              );
+            }
+          }
+
+          primitiveDirtyRef.current = true;
+          hudDirty = true;
+        },
+        onDepth: (depth) => {
+          internalDepthRef.current = depth;
+          onDepthUpdate(depth);
+          primitiveDirtyRef.current = true;
+        },
+        onStatusChange: (status) => {
+          setConnectionStatus(status);
+        },
+      });
+
+      stream.connect(symbol, timeframe);
+
+      return () => {
+        cancelAnimationFrame(rafId);
+        stream.disconnect();
+      };
+    }, [symbol, timeframe, aggregatorRef, onDepthUpdate, setConnectionStatus]);
+
+    const handleResetAutoScale = () => {
+      chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
+      setIsAutoScale(true);
+      syncAxisBadgesDom.current();
     };
-  }, [symbol, timeframe, aggregatorRef, onDepthUpdate, connectionStatus]);
 
-  const handleResetAutoScale = () => {
-    chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
-    setIsAutoScale(true);
-  };
+    const lastTextColor = getContrastText(theme.priceLineColor);
+    const askTextColor = getContrastText(theme.askLineColor);
+    const bidTextColor = getContrastText(theme.bidLineColor);
 
-  return (
-    <div
-      className="relative h-full w-full overflow-hidden select-none"
-      style={{ backgroundColor: theme.background }}
-    >
-      {/* Floating Legend */}
-      {hud && (
-        <div className="pointer-events-none absolute top-2.5 left-3 z-10 flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold tracking-tight text-zinc-100">
-                {symbol.replace("USDT", " / USDT")}
-              </span>
-              <span
-                className="rounded px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300"
-                style={{ backgroundColor: theme.uiElevated }}
-              >
-                {timeframe} · PERP
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-                  connectionStatus === "connected"
-                    ? "bg-emerald-500/10 text-emerald-400"
-                    : "bg-amber-500/10 text-amber-400"
-                }`}
-              >
+    return (
+      <div
+        className="relative h-full w-full overflow-hidden select-none"
+        style={{ backgroundColor: theme.background }}
+      >
+        {/* Floating Legend */}
+        {hud && (
+          <div className="pointer-events-none absolute top-2.5 left-3 z-10 flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold tracking-tight text-zinc-100">
+                  {symbol.replace("USDT", " / USDT")}
+                </span>
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
+                  className="rounded px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300"
+                  style={{ backgroundColor: theme.uiElevated }}
+                >
+                  {timeframe} · PERP
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
                     connectionStatus === "connected"
-                      ? "bg-emerald-400"
-                      : "bg-amber-400 animate-pulse"
+                      ? "bg-emerald-500/10 text-emerald-400"
+                      : "bg-amber-500/10 text-amber-400"
                   }`}
-                />
-                {hud.livePrice}
-              </span>
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      connectionStatus === "connected"
+                        ? "bg-emerald-400"
+                        : "bg-amber-400 animate-pulse"
+                    }`}
+                  />
+                  {hud.livePrice}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2.5 font-mono text-[11px] text-zinc-400 tabular-nums">
+                <span>
+                  O{" "}
+                  <span
+                    style={{
+                      color:
+                        hud.close >= hud.open ? theme.upColor : theme.downColor,
+                    }}
+                  >
+                    {hud.open}
+                  </span>
+                </span>
+                <span>
+                  H{" "}
+                  <span
+                    style={{
+                      color:
+                        hud.close >= hud.open ? theme.upColor : theme.downColor,
+                    }}
+                  >
+                    {hud.high}
+                  </span>
+                </span>
+                <span>
+                  L{" "}
+                  <span
+                    style={{
+                      color:
+                        hud.close >= hud.open ? theme.upColor : theme.downColor,
+                    }}
+                  >
+                    {hud.low}
+                  </span>
+                </span>
+                <span>
+                  C{" "}
+                  <span
+                    style={{
+                      color:
+                        hud.close >= hud.open ? theme.upColor : theme.downColor,
+                    }}
+                  >
+                    {hud.close}
+                  </span>
+                </span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2.5 font-mono text-[11px] text-zinc-400 tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-zinc-400 tabular-nums">
               <span>
-                O{" "}
+                Buy{" "}
+                <span className="text-zinc-200">{hud.buyVol.toFixed(2)}</span>
+              </span>
+              <span>
+                Sell{" "}
+                <span className="text-zinc-200">{hud.sellVol.toFixed(2)}</span>
+              </span>
+              <span>
+                Δ{" "}
                 <span
+                  className="font-medium"
                   style={{
-                    color:
-                      hud.close >= hud.open ? theme.upColor : theme.downColor,
+                    color: hud.delta >= 0 ? theme.upColor : theme.downColor,
                   }}
                 >
-                  {hud.open}
+                  {hud.delta >= 0 ? "+" : ""}
+                  {hud.delta.toFixed(2)}
                 </span>
               </span>
               <span>
-                H{" "}
-                <span
-                  style={{
-                    color:
-                      hud.close >= hud.open ? theme.upColor : theme.downColor,
-                  }}
-                >
-                  {hud.high}
-                </span>
-              </span>
-              <span>
-                L{" "}
-                <span
-                  style={{
-                    color:
-                      hud.close >= hud.open ? theme.upColor : theme.downColor,
-                  }}
-                >
-                  {hud.low}
-                </span>
-              </span>
-              <span>
-                C{" "}
-                <span
-                  style={{
-                    color:
-                      hud.close >= hud.open ? theme.upColor : theme.downColor,
-                  }}
-                >
-                  {hud.close}
+                CVD{" "}
+                <span className="text-zinc-200">
+                  {hud.cvd >= 0 ? "+" : ""}
+                  {hud.cvd.toFixed(1)}
                 </span>
               </span>
             </div>
           </div>
+        )}
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-zinc-400 tabular-nums">
-            <span>
-              Buy <span className="text-zinc-200">{hud.buyVol.toFixed(2)}</span>
-            </span>
-            <span>
-              Sell{" "}
-              <span className="text-zinc-200">{hud.sellVol.toFixed(2)}</span>
-            </span>
-            <span>
-              Δ{" "}
-              <span
-                className="font-medium"
-                style={{
-                  color: hud.delta >= 0 ? theme.upColor : theme.downColor,
-                }}
-              >
-                {hud.delta >= 0 ? "+" : ""}
-                {hud.delta.toFixed(2)}
-              </span>
-            </span>
-            <span>
-              CVD{" "}
-              <span className="text-zinc-200">
-                {hud.cvd >= 0 ? "+" : ""}
-                {hud.cvd.toFixed(1)}
-              </span>
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Label Sumbu Harga Kanan ala TV */}
-      <div className="pointer-events-none absolute inset-y-0 right-0 z-20 flex flex-col items-end">
-        {axisBadges.map((badge) => (
+        {/* Label Sumbu Harga Kanan */}
+        <div className="pointer-events-none absolute inset-y-0 right-0 z-20 flex flex-col items-end">
           <div
-            key={badge.id}
-            style={{
-              top: `${badge.top}px`,
-              height: `${badge.height}px`,
-            }}
-            className="absolute right-0 flex items-stretch font-mono text-[11px] leading-none tabular-nums shadow-sm"
+            ref={lastBadgeElRef}
+            style={{ display: "none", top: 0 }}
+            className="absolute right-0 items-stretch font-mono text-[11px] leading-none tabular-nums shadow-sm will-change-transform"
           >
-            {badge.tag && (
-              <span
-                style={{
-                  backgroundColor: badge.bgColor,
-                  color: badge.textColor,
-                }}
-                className="mr-px flex items-center rounded-l-xs px-1.5 text-[10px] font-semibold"
-              >
-                {badge.tag}
-              </span>
-            )}
             <div
               style={{
-                backgroundColor: badge.bgColor,
-                color: badge.textColor,
+                backgroundColor: theme.priceLineColor,
+                color: lastTextColor,
               }}
-              className={`flex min-w-19 flex-col justify-center px-2 ${
-                badge.tag ? "rounded-r-xs" : "rounded-l-xs"
-              }`}
+              className="flex min-w-19 flex-col justify-center rounded-l-xs px-2"
             >
-              <span className="font-semibold">{badge.priceText}</span>
-              {badge.subText && (
-                <span className="mt-0.5 text-[10px] opacity-90">
-                  {badge.subText}
-                </span>
-              )}
+              <span ref={lastPriceTextRef} className="font-semibold" />
+              <span
+                ref={lastTimerTextRef}
+                className="mt-0.5 text-[10px] opacity-90"
+              />
             </div>
           </div>
-        ))}
+
+          <div
+            ref={askBadgeElRef}
+            style={{ display: "none", top: 0 }}
+            className="absolute right-0 items-stretch font-mono text-[11px] leading-none tabular-nums shadow-sm will-change-transform"
+          >
+            <span
+              style={{
+                backgroundColor: theme.askLineColor,
+                color: askTextColor,
+              }}
+              className="mr-px flex items-center rounded-l-xs px-1.5 text-[10px] font-semibold"
+            >
+              Ask
+            </span>
+            <div
+              style={{
+                backgroundColor: theme.askLineColor,
+                color: askTextColor,
+              }}
+              className="flex min-w-19 flex-col justify-center rounded-r-xs px-2"
+            >
+              <span ref={askPriceTextRef} className="font-semibold" />
+            </div>
+          </div>
+
+          <div
+            ref={bidBadgeElRef}
+            style={{ display: "none", top: 0 }}
+            className="absolute right-0 items-stretch font-mono text-[11px] leading-none tabular-nums shadow-sm will-change-transform"
+          >
+            <span
+              style={{
+                backgroundColor: theme.bidLineColor,
+                color: bidTextColor,
+              }}
+              className="mr-px flex items-center rounded-l-xs px-1.5 text-[10px] font-semibold"
+            >
+              Bid
+            </span>
+            <div
+              style={{
+                backgroundColor: theme.bidLineColor,
+                color: bidTextColor,
+              }}
+              className="flex min-w-19 flex-col justify-center rounded-r-xs px-2"
+            >
+              <span ref={bidPriceTextRef} className="font-semibold" />
+            </div>
+          </div>
+        </div>
+
+        {/* Tombol Auto-Scale (A) */}
+        {!isAutoScale && (
+          <button
+            type="button"
+            onClick={handleResetAutoScale}
+            title="Auto (fits data to screen)"
+            className="absolute right-2 bottom-7 z-30 flex h-5 w-5 items-center justify-center rounded border text-[10px] font-bold text-zinc-200 shadow transition-colors hover:text-white"
+            style={{
+              backgroundColor: theme.uiElevated,
+              borderColor: theme.uiBorder,
+            }}
+          >
+            A
+          </button>
+        )}
+
+        <div ref={containerRef} className="h-full w-full" />
       </div>
-
-      {/* Tombol Auto-Scale (A) di pojok kanan bawah skala harga */}
-      {!isAutoScale && (
-        <button
-          onClick={handleResetAutoScale}
-          title="Auto (fits data to screen)"
-          className="absolute right-2 bottom-7 z-30 flex h-5 w-5 items-center justify-center rounded border text-[10px] font-bold text-zinc-200 shadow transition-colors hover:text-white"
-          style={{
-            backgroundColor: theme.uiElevated,
-            borderColor: theme.uiBorder,
-          }}
-        >
-          A
-        </button>
-      )}
-
-      <div ref={containerRef} className="h-full w-full" />
-    </div>
-  );
-};
+    );
+  },
+);

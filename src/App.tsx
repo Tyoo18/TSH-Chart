@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChartContainer } from "./components/ChartContainer";
 import { Header } from "./components/Header";
+import { IndicatorSettingsModal } from "./components/IndicatorSettingsModal";
 import { OrderflowSidebar } from "./components/OrderflowSidebar";
 import { SettingsModal } from "./components/SettingsModal";
 import { CandleAggregator } from "./core/CandleAggregator";
@@ -14,6 +15,23 @@ function getWibClock(): string {
   });
 }
 
+const WibClock: React.FC = () => {
+  const [clock, setClock] = useState<string>(getWibClock);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setClock(getWibClock());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <span className="font-mono tabular-nums text-zinc-300">
+      {clock} (UTC+7)
+    </span>
+  );
+};
+
 export const App: React.FC = () => {
   const symbol = useTerminalStore((s) => s.symbol);
   const isSidebarOpen = useTerminalStore((s) => s.isSidebarOpen);
@@ -23,28 +41,19 @@ export const App: React.FC = () => {
   const aggregatorRef = useRef<CandleAggregator>(
     new CandleAggregator(
       useTerminalStore.getState().timeframe,
-      useTerminalStore.getState().tickSize,
+      useTerminalStore.getState().footprint.tickSize,
     ),
   );
   const latestDepthRef = useRef<OrderBookSnapshot | null>(null);
-  const [clock, setClock] = useState<string>(getWibClock);
 
   useEffect(() => {
     latestDepthRef.current = null;
   }, [symbol]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setClock(getWibClock());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
   const handleDepthUpdate = useCallback((depth: OrderBookSnapshot) => {
     latestDepthRef.current = depth;
   }, []);
 
-  // Drag handler untuk ubah lebar panel kanan (DOM & Tape)
   const handleSidebarResizeDown = (e: React.PointerEvent) => {
     e.preventDefault();
     document.body.style.cursor = "col-resize";
@@ -82,7 +91,6 @@ export const App: React.FC = () => {
             />
           </div>
 
-          {/* Bottom Status Bar */}
           <footer
             style={{
               backgroundColor: theme.uiSurface,
@@ -96,15 +104,12 @@ export const App: React.FC = () => {
                 · Engine by TradingView Lightweight Charts
               </span>
             </span>
-            <span className="font-mono tabular-nums text-zinc-300">
-              {clock} (UTC+7)
-            </span>
+            <WibClock />
           </footer>
         </div>
 
         {isSidebarOpen && (
           <>
-            {/* Drag Splitter Vertikal (Chart <-> Sidebar Kanan) */}
             <div
               onPointerDown={handleSidebarResizeDown}
               title="Drag to resize sidebar width"
@@ -120,6 +125,7 @@ export const App: React.FC = () => {
       </main>
 
       <SettingsModal />
+      <IndicatorSettingsModal />
     </div>
   );
 };

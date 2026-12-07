@@ -4,6 +4,7 @@ import type {
   IPrimitivePaneView,
   ISeriesApi,
   ISeriesPrimitive,
+  MouseEventParams,
   SeriesAttachedParameter,
   SeriesType,
   Time,
@@ -29,6 +30,15 @@ export interface FootprintOverlayOptions {
   bigTrades: BigTradesSettings;
 }
 
+interface HoveredBubbleInfo {
+  trade: AggTrade;
+  xCenter: number;
+  yCenter: number;
+  radius: number;
+  color: string;
+  isAggressiveBuy: boolean;
+}
+
 function formatCompactVol(vol: number): string {
   const abs = Math.abs(vol);
   if (abs === 0) return "0";
@@ -44,6 +54,13 @@ function formatSignedVol(vol: number): string {
   return `${prefix}${formatCompactVol(vol)}`;
 }
 
+function formatWibTime(tsMs: number): string {
+  return new Date(tsMs).toLocaleTimeString("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour12: false,
+  });
+}
+
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace("#", "");
   if (clean.length !== 6) return `rgba(16, 185, 129, ${alpha})`;
@@ -51,6 +68,38 @@ function hexToRgba(hex: string, alpha: number): string {
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
+}
+
+function getContrastText(hex: string): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return "#ffffff";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62 ? "#09090b" : "#ffffff";
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
 }
 
 function buildMergedCells(
@@ -109,6 +158,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
   private getAggregator: () => CandleAggregator;
   private getOptions: () => FootprintOverlayOptions;
   private getDepth: () => OrderBookSnapshot | null;
+  private getHoverPoint: () => { x: number; y: number } | null;
 
   constructor(
     chart: IChartApi,
@@ -116,12 +166,14 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
     getAggregator: () => CandleAggregator,
     getOptions: () => FootprintOverlayOptions,
     getDepth: () => OrderBookSnapshot | null,
+    getHoverPoint: () => { x: number; y: number } | null,
   ) {
     this.chart = chart;
     this.series = series;
     this.getAggregator = getAggregator;
     this.getOptions = getOptions;
     this.getDepth = getDepth;
+    this.getHoverPoint = getHoverPoint;
   }
 
   public draw(target: CanvasTarget): void {
@@ -153,6 +205,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
     const startIdx = Math.max(0, Math.floor(visibleRange.from) - 1);
     const endIdx = Math.min(candles.length - 1, Math.ceil(visibleRange.to) + 1);
+    const hoverCss = this.getHoverPoint();
 
     target.useBitmapCoordinateSpace(
       ({
@@ -340,13 +393,17 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
         }
 
         // 2. RENDER BIG TRADES BUBBLES & LIQUIDITY ZONES (DeepCharts Style)
+        let hoveredBubble: HoveredBubbleInfo | null = null;
+        let bestHoverDist = Infinity;
+        const hoverX = hoverCss ? hoverCss.x * hRatio : null;
+        const hoverY = hoverCss ? hoverCss.y * vRatio : null;
+
         if (opts.showBigTrades) {
           const minFilter = Math.max(0.0001, bigTrades.filterMin);
           const maxFilter =
             bigTrades.filterMax > 0 ? bigTrades.filterMax : Infinity;
           const stdScale = Math.max(0.5, bigTrades.stdDev);
 
-          // Mulai scan sedikit ke belakang agar zoneBars yang memanjang ke kanan tetap tergambar
           const zoneLookback = bigTrades.enableZones
             ? bigTrades.zoneBars === 0
               ? 60
@@ -378,7 +435,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
             if (qualifying.length === 0) continue;
 
-            // Temukan transaksi terbesar di candle ini untuk opsi "Biggest Only" pada Zone
             let biggestItem = qualifying[0];
             for (const item of qualifying) {
               if (item.metric > biggestItem.metric) {
@@ -396,7 +452,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 ? bigTrades.askColor
                 : bigTrades.bidColor;
 
-              // Normalisasi ukuran & opasitas berdasarkan kelipatan terhadap Filter Min & StdDev
               const ratio = Math.min(
                 1,
                 Math.max(0, (metric - minFilter) / (minFilter * stdScale * 2)),
@@ -411,7 +466,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 ratio * (bigTrades.maxOpacity - bigTrades.minOpacity);
               const fillAlpha = opacityPct / 100;
 
-              // Gambar Liquidity Zone ke kanan jika aktif
+              // Liquidity Zone ke kanan jika aktif
               if (
                 bigTrades.enableZones &&
                 (!bigTrades.biggestOnly || trade.id === biggestItem.trade.id)
@@ -449,7 +504,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 }
               }
 
-              // Gambar Marker (Circle / Square) hanya jika berada dalam viewport horizontal
+              // Marker (Circle / Square)
               if (i >= startIdx) {
                 ctx.beginPath();
                 if (bigTrades.marker === "square") {
@@ -472,7 +527,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 ctx.lineWidth = 1.4 * hRatio;
                 ctx.stroke();
 
-                // Teks volume di dalam marker
                 if (bigTrades.showText) {
                   const label = formatCompactVol(metric);
                   const textW = ctx.measureText(label).width;
@@ -481,6 +535,34 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   if (!bigTrades.plotTextOnlyInside || fitsInside) {
                     ctx.fillStyle = bigTrades.textColor;
                     ctx.fillText(label, xCenter, yCenter);
+                  }
+                }
+
+                // Cek hit-test hover untuk Big Trade Tooltip
+                if (
+                  hoverX !== null &&
+                  hoverY !== null &&
+                  (bigTrades.showTooltip ?? true)
+                ) {
+                  const hitRadius = Math.max(radius, 8 * hRatio);
+                  const dx = Math.abs(hoverX - xCenter);
+                  const dy = Math.abs(hoverY - yCenter);
+                  const dist = Math.hypot(dx, dy);
+                  const isHit =
+                    bigTrades.marker === "square"
+                      ? dx <= hitRadius && dy <= hitRadius
+                      : dist <= hitRadius;
+
+                  if (isHit && dist < bestHoverDist) {
+                    bestHoverDist = dist;
+                    hoveredBubble = {
+                      trade,
+                      xCenter,
+                      yCenter,
+                      radius,
+                      color: markerColor,
+                      isAggressiveBuy,
+                    };
                   }
                 }
               }
@@ -554,6 +636,102 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           }
         }
 
+        // 5. BIG TRADE HOVER TOOLTIP (DeepCharts Style)
+        if (hoveredBubble) {
+          const { trade, xCenter, yCenter, radius, color, isAggressiveBuy } =
+            hoveredBubble;
+
+          // Highlight ring pada bubble yang sedang di-hover
+          ctx.save();
+          ctx.beginPath();
+          if (bigTrades.marker === "square") {
+            ctx.rect(
+              xCenter - radius - 2 * hRatio,
+              yCenter - radius - 2 * vRatio,
+              (radius + 2 * hRatio) * 2,
+              (radius + 2 * vRatio) * 2,
+            );
+          } else {
+            ctx.arc(xCenter, yCenter, radius + 2 * hRatio, 0, Math.PI * 2);
+          }
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.5 * hRatio;
+          ctx.stroke();
+
+          const sideLabel = isAggressiveBuy ? "Buy" : "Sell";
+          const line1 =
+            bigTrades.inputMode === "quote_usd"
+              ? `${sideLabel} $${formatCompactVol(trade.quoteQty)} (${formatCompactVol(trade.qty)})`
+              : `${sideLabel} ${formatCompactVol(trade.qty)} ($${formatCompactVol(trade.quoteQty)})`;
+          const line2 = `${trade.price.toFixed(2)} · ${formatWibTime(trade.time)}`;
+
+          const fontTitle = Math.round(11 * vRatio);
+          const fontSub = Math.round(10 * vRatio);
+          ctx.font = `700 ${fontTitle}px "JetBrains Mono", ui-monospace, monospace`;
+          const w1 = ctx.measureText(line1).width;
+          ctx.font = `600 ${fontSub}px "JetBrains Mono", ui-monospace, monospace`;
+          const w2 = ctx.measureText(line2).width;
+
+          const padX = 9 * hRatio;
+          const padY = 6 * vRatio;
+          const lineGap = 4 * vRatio;
+          const boxW = Math.max(w1, w2) + padX * 2;
+          const boxH = fontTitle + fontSub + lineGap + padY * 2;
+
+          const offsetX = 14 * hRatio;
+          const offsetY = 12 * vRatio;
+
+          // Default di kiri-atas bubble seperti DeepCharts, flip otomatis jika mentok tepi layar
+          let boxX = xCenter - radius - offsetX - boxW;
+          let boxY = yCenter - radius - offsetY - boxH;
+          if (boxX < 8 * hRatio) {
+            boxX = xCenter + radius + offsetX;
+          }
+          if (boxY < 8 * vRatio) {
+            boxY = yCenter + radius + offsetY;
+          }
+          boxX = Math.max(
+            6 * hRatio,
+            Math.min(bitmapSize.width - boxW - 6 * hRatio, boxX),
+          );
+          boxY = Math.max(
+            6 * vRatio,
+            Math.min(bitmapSize.height - boxH - 6 * vRatio, boxY),
+          );
+
+          // Garis penghubung tipis dari bubble ke kotak tooltip
+          const anchorX = boxX < xCenter ? boxX + boxW : boxX;
+          const anchorY = boxY < yCenter ? boxY + boxH : boxY;
+          ctx.strokeStyle = hexToRgba(color, 0.95);
+          ctx.lineWidth = 1.2 * hRatio;
+          ctx.beginPath();
+          ctx.moveTo(xCenter, yCenter);
+          ctx.lineTo(anchorX, anchorY);
+          ctx.stroke();
+
+          // Kotak Tooltip
+          drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 5 * hRatio);
+          ctx.fillStyle = hexToRgba(color, 0.94);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+          ctx.lineWidth = 1 * hRatio;
+          ctx.stroke();
+
+          // Teks Tooltip
+          const textColor = getContrastText(color);
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillStyle = textColor;
+
+          ctx.font = `700 ${fontTitle}px "JetBrains Mono", ui-monospace, monospace`;
+          ctx.fillText(line1, boxX + padX, boxY + padY);
+
+          ctx.font = `600 ${fontSub}px "JetBrains Mono", ui-monospace, monospace`;
+          ctx.fillText(line2, boxX + padX, boxY + padY + fontTitle + lineGap);
+
+          ctx.restore();
+        }
+
         ctx.restore();
       },
     );
@@ -577,10 +755,12 @@ class FootprintPaneView implements IPrimitivePaneView {
 }
 
 export class FootprintPrimitive implements ISeriesPrimitive<Time> {
+  private chart: IChartApi | null = null;
   private getAggregator: () => CandleAggregator;
   private getOptions: () => FootprintOverlayOptions;
   private getDepth: () => OrderBookSnapshot | null;
   private paneView: FootprintPaneView | null = null;
+  private hoverPoint: { x: number; y: number } | null = null;
   private requestUpdateCallback?: () => void;
 
   constructor(
@@ -593,7 +773,25 @@ export class FootprintPrimitive implements ISeriesPrimitive<Time> {
     this.getDepth = getDepth;
   }
 
+  private handleCrosshairMove = (param: MouseEventParams<Time>): void => {
+    const nextPoint = param.point
+      ? { x: param.point.x, y: param.point.y }
+      : null;
+    if (
+      nextPoint?.x === this.hoverPoint?.x &&
+      nextPoint?.y === this.hoverPoint?.y
+    ) {
+      return;
+    }
+    this.hoverPoint = nextPoint;
+    const opts = this.getOptions();
+    if (opts.showBigTrades && (opts.bigTrades.showTooltip ?? true)) {
+      this.requestUpdateCallback?.();
+    }
+  };
+
   public attached(param: SeriesAttachedParameter<Time>): void {
+    this.chart = param.chart;
     this.requestUpdateCallback = param.requestUpdate;
     const renderer = new FootprintPaneRenderer(
       param.chart,
@@ -601,12 +799,19 @@ export class FootprintPrimitive implements ISeriesPrimitive<Time> {
       this.getAggregator,
       this.getOptions,
       this.getDepth,
+      () => this.hoverPoint,
     );
     this.paneView = new FootprintPaneView(renderer);
+    param.chart.subscribeCrosshairMove(this.handleCrosshairMove);
   }
 
   public detached(): void {
+    if (this.chart) {
+      this.chart.unsubscribeCrosshairMove(this.handleCrosshairMove);
+      this.chart = null;
+    }
     this.paneView = null;
+    this.hoverPoint = null;
     this.requestUpdateCallback = undefined;
   }
 

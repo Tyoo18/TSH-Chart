@@ -1,6 +1,21 @@
-export type PairSymbol = "BTCUSDT" | "ETHUSDT" | "SOLUSDT";
+export type PairSymbol = string;
 
-export type Timeframe = "1m" | "5m" | "15m" | "1h";
+export type Timeframe =
+  | "1m"
+  | "3m"
+  | "5m"
+  | "15m"
+  | "30m"
+  | "1h"
+  | "2h"
+  | "4h"
+  | "6h"
+  | "8h"
+  | "12h"
+  | "1d"
+  | "3d"
+  | "1w"
+  | "1M";
 
 export type ConnectionStatus = "connecting" | "connected" | "disconnected";
 
@@ -107,6 +122,7 @@ export interface BigTradesSettings {
   bidColor: string;
   plotTextOnlyInside: boolean;
   textColor: string;
+  showTooltip?: boolean;
 
   // Zones Settings
   enableZones: boolean;

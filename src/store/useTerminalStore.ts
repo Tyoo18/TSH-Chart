@@ -10,23 +10,128 @@ import type {
   Timeframe,
 } from "../types/market";
 
-export const DEFAULT_TICK_SIZE: Record<PairSymbol, number> = {
+export const DEFAULT_TICK_SIZE: Record<string, number> = {
   BTCUSDT: 25,
   ETHUSDT: 2,
   SOLUSDT: 0.2,
+  XAUUSDT: 1,
+  XAGUSDT: 0.05,
+  PAXGUSDT: 1,
+  BNBUSDT: 0.5,
+  XRPUSDT: 0.002,
+  DOGEUSDT: 0.0005,
+  SUIUSDT: 0.005,
+  AVAXUSDT: 0.05,
+  LINKUSDT: 0.02,
+  ADAUSDT: 0.001,
+  NEARUSDT: 0.01,
+  APTUSDT: 0.02,
+  ARBUSDT: 0.002,
+  OPUSDT: 0.005,
+  WIFUSDT: 0.005,
+  "1000PEPEUSDT": 0.00005,
 };
 
-export const DEFAULT_BIG_TRADE_MIN: Record<PairSymbol, number> = {
-  BTCUSDT: 1.5,
-  ETHUSDT: 20,
-  SOLUSDT: 250,
+export const DEFAULT_BIG_TRADE_MIN: Record<string, number> = {
+  BTCUSDT: 0.4,
+  ETHUSDT: 6,
+  SOLUSDT: 100,
+  XAUUSDT: 1.5,
+  XAGUSDT: 150,
+  PAXGUSDT: 1.5,
+  BNBUSDT: 25,
+  XRPUSDT: 10000,
+  DOGEUSDT: 50000,
+  SUIUSDT: 5000,
+  AVAXUSDT: 400,
+  LINKUSDT: 800,
+  ADAUSDT: 20000,
 };
+
+export function getDefaultTickSize(
+  symbol: string,
+  referencePrice?: number,
+): number {
+  const upper = symbol.toUpperCase();
+  if (DEFAULT_TICK_SIZE[upper] !== undefined) {
+    return DEFAULT_TICK_SIZE[upper];
+  }
+  if (referencePrice && referencePrice > 0) {
+    if (referencePrice >= 20000) return 25;
+    if (referencePrice >= 2000) return 1;
+    if (referencePrice >= 500) return 0.5;
+    if (referencePrice >= 100) return 0.1;
+    if (referencePrice >= 10) return 0.01;
+    if (referencePrice >= 1) return 0.002;
+    if (referencePrice >= 0.1) return 0.0005;
+    if (referencePrice >= 0.01) return 0.00005;
+    return 0.00001;
+  }
+  return 0.01;
+}
+
+export function getDefaultBigTradeMin(
+  symbol: string,
+  referencePrice?: number,
+): number {
+  const upper = symbol.toUpperCase();
+  if (DEFAULT_BIG_TRADE_MIN[upper] !== undefined) {
+    return DEFAULT_BIG_TRADE_MIN[upper];
+  }
+  if (referencePrice && referencePrice > 0) {
+    const targetUsd = 15000;
+    const rawQty = targetUsd / referencePrice;
+    if (rawQty >= 1000) return Math.round(rawQty / 100) * 100;
+    if (rawQty >= 10) return Math.round(rawQty);
+    if (rawQty >= 1) return Number(rawQty.toFixed(1));
+    return Number(rawQty.toFixed(2));
+  }
+  return 100;
+}
+
+export function getQuickTicks(
+  symbol: string,
+  currentTickSize?: number,
+): number[] {
+  const base = getDefaultTickSize(symbol);
+  const candidates = [base * 0.25, base * 0.5, base, base * 2, base * 5];
+  if (currentTickSize && currentTickSize > 0) {
+    candidates.push(currentTickSize);
+  }
+  const unique = Array.from(
+    new Set(
+      candidates.map((n) =>
+        n >= 1 ? Number(n.toFixed(2)) : Number(n.toPrecision(2)),
+      ),
+    ),
+  );
+  return unique.sort((a, b) => a - b).slice(0, 5);
+}
 
 const THEME_STORAGE_KEY = "tsh-chart-settings-v4";
 const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v4";
+const TICK_MAP_STORAGE_KEY = "tsh-chart-tick-map-v1";
 const BIG_TRADES_STORAGE_KEY = "tsh-chart-bigtrades-v4";
 const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v4";
 const SAVED_COLORS_KEY = "tsh-chart-saved-colors-v1";
+const FAV_TIMEFRAMES_KEY = "tsh-chart-fav-timeframes-v1";
+const FAV_SYMBOLS_KEY = "tsh-chart-fav-symbols-v1";
+
+const DEFAULT_FAVORITE_TIMEFRAMES: Timeframe[] = [
+  "1m",
+  "5m",
+  "15m",
+  "1h",
+  "4h",
+  "1d",
+];
+
+const DEFAULT_FAVORITE_SYMBOLS: string[] = [
+  "XAUUSDT",
+  "BTCUSDT",
+  "ETHUSDT",
+  "SOLUSDT",
+];
 
 export const ALL_INDICATOR_CATALOG: Array<{
   id: IndicatorId;
@@ -91,7 +196,7 @@ export const DEFAULT_CHART_THEME: ChartThemeSettings = {
 };
 
 export const DEFAULT_FOOTPRINT_SETTINGS: FootprintSettings = {
-  tickSize: DEFAULT_TICK_SIZE.BTCUSDT,
+  tickSize: DEFAULT_TICK_SIZE.XAUUSDT,
   position: "overlay",
   displayMode: "bid_ask",
   barStyle: "histogram",
@@ -110,7 +215,7 @@ export const DEFAULT_FOOTPRINT_SETTINGS: FootprintSettings = {
 
 export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
   inputMode: "base",
-  filterMin: DEFAULT_BIG_TRADE_MIN.BTCUSDT,
+  filterMin: DEFAULT_BIG_TRADE_MIN.XAUUSDT,
   filterMax: 0,
 
   marker: "circle",
@@ -125,6 +230,7 @@ export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
   bidColor: "#7e22ce",
   plotTextOnlyInside: true,
   textColor: "#ffffff",
+  showTooltip: true,
 
   enableZones: true,
   biggestOnly: false,
@@ -165,9 +271,28 @@ function saveJson(key: string, value: unknown): void {
   }
 }
 
+function sanitizeTickForSymbol(
+  symbol: string,
+  candidateTick: number,
+  referencePrice?: number,
+): number {
+  const defaultTick = getDefaultTickSize(symbol, referencePrice);
+  if (
+    !Number.isFinite(candidateTick) ||
+    candidateTick <= 0 ||
+    candidateTick > defaultTick * 10 ||
+    candidateTick < defaultTick * 0.02
+  ) {
+    return defaultTick;
+  }
+  return candidateTick;
+}
+
 interface TerminalState {
   symbol: PairSymbol;
   timeframe: Timeframe;
+  favoriteTimeframes: Timeframe[];
+  favoriteSymbols: string[];
   connectionStatus: ConnectionStatus;
   isSidebarOpen: boolean;
   isSettingsOpen: boolean;
@@ -178,11 +303,14 @@ interface TerminalState {
   indicators: IndicatorInstance[];
   theme: ChartThemeSettings;
   footprint: FootprintSettings;
+  tickSizeBySymbol: Record<string, number>;
   bigTrades: BigTradesSettings;
   savedColors: string[];
 
-  setSymbol: (symbol: PairSymbol) => void;
+  setSymbol: (symbol: PairSymbol, referencePrice?: number) => void;
   setTimeframe: (timeframe: Timeframe) => void;
+  toggleFavoriteTimeframe: (timeframe: Timeframe) => void;
+  toggleFavoriteSymbol: (symbol: string) => void;
   setConnectionStatus: (status: ConnectionStatus) => void;
   toggleSidebar: () => void;
   toggleSettings: () => void;
@@ -204,9 +332,30 @@ interface TerminalState {
   resetAllSettings: () => void;
 }
 
+const INITIAL_SYMBOL = "XAUUSDT";
+const initialTickMap = loadJson<Record<string, number>>(
+  TICK_MAP_STORAGE_KEY,
+  {},
+);
+const rawInitialFootprint = loadJson(
+  FOOTPRINT_STORAGE_KEY,
+  DEFAULT_FOOTPRINT_SETTINGS,
+);
+const safeInitialTick = sanitizeTickForSymbol(
+  INITIAL_SYMBOL,
+  initialTickMap[INITIAL_SYMBOL] ?? rawInitialFootprint.tickSize,
+);
+const initialFootprint: FootprintSettings = {
+  ...rawInitialFootprint,
+  tickSize: safeInitialTick,
+};
+saveJson(FOOTPRINT_STORAGE_KEY, initialFootprint);
+
 export const useTerminalStore = create<TerminalState>((set) => ({
-  symbol: "BTCUSDT",
-  timeframe: "5m",
+  symbol: INITIAL_SYMBOL,
+  timeframe: "1m",
+  favoriteTimeframes: loadJson(FAV_TIMEFRAMES_KEY, DEFAULT_FAVORITE_TIMEFRAMES),
+  favoriteSymbols: loadJson(FAV_SYMBOLS_KEY, DEFAULT_FAVORITE_SYMBOLS),
   connectionStatus: "connecting",
   isSidebarOpen: true,
   isSettingsOpen: false,
@@ -214,24 +363,69 @@ export const useTerminalStore = create<TerminalState>((set) => ({
   sidebarWidth: 320,
   domHeightPct: 54,
 
-  indicators: loadJson(INDICATORS_STORAGE_KEY, DEFAULT_ACTIVE_INDICATORS),
+  indicators: (() => {
+    const loaded = loadJson(INDICATORS_STORAGE_KEY, DEFAULT_ACTIVE_INDICATORS);
+    const validIds = new Set(ALL_INDICATOR_CATALOG.map((c) => c.id));
+    const filtered = loaded.filter((item) => validIds.has(item.id));
+    return filtered.length > 0 ? filtered : DEFAULT_ACTIVE_INDICATORS;
+  })(),
   theme: loadJson(THEME_STORAGE_KEY, DEFAULT_CHART_THEME),
-  footprint: loadJson(FOOTPRINT_STORAGE_KEY, DEFAULT_FOOTPRINT_SETTINGS),
+  footprint: initialFootprint,
+  tickSizeBySymbol: {
+    ...initialTickMap,
+    [INITIAL_SYMBOL]: safeInitialTick,
+  },
   bigTrades: loadJson(BIG_TRADES_STORAGE_KEY, DEFAULT_BIG_TRADES_SETTINGS),
   savedColors: loadJson(SAVED_COLORS_KEY, DEFAULT_SAVED_COLORS),
 
-  setSymbol: (symbol) =>
+  setSymbol: (rawSymbol, referencePrice) =>
     set((s) => {
-      const nextFp = { ...s.footprint, tickSize: DEFAULT_TICK_SIZE[symbol] };
+      const symbol = rawSymbol.toUpperCase();
+      const savedTick = s.tickSizeBySymbol[symbol];
+      const nextTick =
+        savedTick !== undefined
+          ? sanitizeTickForSymbol(symbol, savedTick, referencePrice)
+          : getDefaultTickSize(symbol, referencePrice);
+
+      const nextFp = {
+        ...s.footprint,
+        tickSize: nextTick,
+      };
       const nextBt =
         s.bigTrades.inputMode === "base"
-          ? { ...s.bigTrades, filterMin: DEFAULT_BIG_TRADE_MIN[symbol] }
+          ? {
+              ...s.bigTrades,
+              filterMin: getDefaultBigTradeMin(symbol, referencePrice),
+            }
           : s.bigTrades;
       saveJson(FOOTPRINT_STORAGE_KEY, nextFp);
       saveJson(BIG_TRADES_STORAGE_KEY, nextBt);
       return { symbol, footprint: nextFp, bigTrades: nextBt };
     }),
+
   setTimeframe: (timeframe) => set({ timeframe }),
+
+  toggleFavoriteTimeframe: (tf) =>
+    set((s) => {
+      const exists = s.favoriteTimeframes.includes(tf);
+      const next = exists
+        ? s.favoriteTimeframes.filter((item) => item !== tf)
+        : [...s.favoriteTimeframes, tf];
+      saveJson(FAV_TIMEFRAMES_KEY, next);
+      return { favoriteTimeframes: next };
+    }),
+
+  toggleFavoriteSymbol: (rawSym) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const exists = s.favoriteSymbols.includes(sym);
+      const next = exists
+        ? s.favoriteSymbols.filter((item) => item !== sym)
+        : [...s.favoriteSymbols, sym];
+      saveJson(FAV_SYMBOLS_KEY, next);
+      return { favoriteSymbols: next };
+    }),
+
   setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
   toggleSidebar: () => set((s) => ({ isSidebarOpen: !s.isSidebarOpen })),
   toggleSettings: () => set((s) => ({ isSettingsOpen: !s.isSettingsOpen })),
@@ -286,13 +480,26 @@ export const useTerminalStore = create<TerminalState>((set) => ({
   updateFootprint: (partial) =>
     set((s) => {
       const next = { ...s.footprint, ...partial };
+      const nextTickMap =
+        partial.tickSize !== undefined
+          ? { ...s.tickSizeBySymbol, [s.symbol]: partial.tickSize }
+          : s.tickSizeBySymbol;
       saveJson(FOOTPRINT_STORAGE_KEY, next);
-      return { footprint: next };
+      if (partial.tickSize !== undefined) {
+        saveJson(TICK_MAP_STORAGE_KEY, nextTickMap);
+      }
+      return { footprint: next, tickSizeBySymbol: nextTickMap };
     }),
-  replaceFootprint: (next) => {
-    saveJson(FOOTPRINT_STORAGE_KEY, next);
-    set({ footprint: next });
-  },
+  replaceFootprint: (next) =>
+    set((s) => {
+      const nextTickMap = {
+        ...s.tickSizeBySymbol,
+        [s.symbol]: next.tickSize,
+      };
+      saveJson(FOOTPRINT_STORAGE_KEY, next);
+      saveJson(TICK_MAP_STORAGE_KEY, nextTickMap);
+      return { footprint: next, tickSizeBySymbol: nextTickMap };
+    }),
 
   updateBigTrades: (partial) =>
     set((s) => {

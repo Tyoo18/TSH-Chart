@@ -16,13 +16,21 @@ interface StreamCallbacks {
   onStatusChange: (status: ConnectionStatus) => void;
 }
 
+interface RawAggTrade {
+  a: number;
+  p: string;
+  q: string;
+  T: number;
+  m: boolean;
+}
+
 const FAPI_BASE = "https://fapi.binance.com/fapi/v1";
-const FSTREAM_WS_BASE = "wss://fstream.binance.com/ws";
+const FSTREAM_COMBINED_BASE = "wss://fstream.binance.com/stream";
 
 async function fetchJsonWithTimeout<T>(
   url: string,
   parentSignal: AbortSignal,
-  timeoutMs = 4500,
+  timeoutMs = 6000,
 ): Promise<T | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -42,19 +50,33 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
+function mapRawTrade(t: RawAggTrade): AggTrade {
+  const price = parseFloat(t.p);
+  const qty = parseFloat(t.q);
+  return {
+    id: t.a,
+    price,
+    qty,
+    quoteQty: price * qty,
+    time: t.T,
+    isBuyerMaker: t.m,
+  };
+}
+
 export class BinanceStream {
-  private tradeWs: WebSocket | null = null;
-  private depthWs: WebSocket | null = null;
-  private tradeReconnectTimer: number | null = null;
-  private depthReconnectTimer: number | null = null;
-  private tradeWatchdogTimer: number | null = null;
+  private ws: WebSocket | null = null;
+  private reconnectTimer: number | null = null;
+  private fallbackPollTimer: number | null = null;
   private restAbortController: AbortController | null = null;
+  private visibilityHandler: (() => void) | null = null;
 
   private lastTradeAt = 0;
-  private tradeReconnectAttempts = 0;
-  private depthReconnectAttempts = 0;
+  private lastTradeId = 0;
+  private wsStartedAt = 0;
+  private reconnectAttempts = 0;
   private sessionId = 0;
   private isDestroyed = false;
+  private isPollingFallback = false;
   private callbacks: StreamCallbacks;
 
   constructor(callbacks: StreamCallbacks) {
@@ -73,23 +95,36 @@ export class BinanceStream {
 
     this.callbacks.onStatusChange("connecting");
 
-    // 1. Buka 2 WebSocket live SEGERA tanpa menunggu REST agar chart langsung responsif
-    this.openTradeSocket(symbol, currentSession);
-    this.openDepthSocket(symbol, currentSession);
+    this.visibilityHandler = () => {
+      if (
+        document.visibilityState === "visible" &&
+        !this.isDestroyed &&
+        currentSession === this.sessionId
+      ) {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          this.openCombinedSocket(symbol, currentSession);
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", this.visibilityHandler);
 
-    // 2. Tarik data historis paralel dengan timeout ketat (anti-hang jika kena rate limit)
-    const [rawKlines, rawTrades] = await Promise.all([
+    // 1. Buka 1 Combined WebSocket untuk aggTrade + depth20
+    this.openCombinedSocket(symbol, currentSession);
+
+    // 2. Jalankan fallback poller: hanya aktif jika > 3 detik tidak ada trade dari WS
+    this.startFallbackPoller(symbol, currentSession, abortController.signal);
+
+    // 3. Tarik 250 candle historis + batch pertama 1000 aggTrades
+    const [rawKlines, latestRawTrades] = await Promise.all([
       fetchJsonWithTimeout<unknown[][]>(
         `${FAPI_BASE}/klines?symbol=${symbol}&interval=${timeframe}&limit=250`,
         abortController.signal,
-        4500,
+        6000,
       ),
-      fetchJsonWithTimeout<
-        Array<{ a: number; p: string; q: string; T: number; m: boolean }>
-      >(
-        `${FAPI_BASE}/aggTrades?symbol=${symbol}&limit=100`,
+      fetchJsonWithTimeout<RawAggTrade[]>(
+        `${FAPI_BASE}/aggTrades?symbol=${symbol}&limit=1000`,
         abortController.signal,
-        4500,
+        6000,
       ),
     ]);
 
@@ -113,195 +148,248 @@ export class BinanceStream {
       this.callbacks.onHistoricalKlines(klines);
     }
 
-    if (Array.isArray(rawTrades) && rawTrades.length > 0) {
-      const trades: AggTrade[] = rawTrades.map((t) => {
-        const price = parseFloat(t.p);
-        const qty = parseFloat(t.q);
-        return {
-          id: t.a,
-          price,
-          qty,
-          quoteQty: price * qty,
-          time: t.T,
-          isBuyerMaker: t.m,
-        };
-      });
-      this.callbacks.onHistoricalTrades(trades);
+    if (Array.isArray(latestRawTrades) && latestRawTrades.length > 0) {
+      const oldestId = latestRawTrades[0].a;
+      const newestId = latestRawTrades[latestRawTrades.length - 1].a;
+      if (newestId > this.lastTradeId) {
+        this.lastTradeId = newestId;
+      }
+
+      // Tarik 4 halaman aggTrades mundur secara paralel (total hingga 5.000 transaksi)
+      const olderPages = await Promise.all(
+        [1, 2, 3, 4].map((step) => {
+          const fromId = Math.max(0, oldestId - step * 1000);
+          return fetchJsonWithTimeout<RawAggTrade[]>(
+            `${FAPI_BASE}/aggTrades?symbol=${symbol}&fromId=${fromId}&limit=1000`,
+            abortController.signal,
+            6000,
+          );
+        }),
+      );
+
+      if (currentSession !== this.sessionId || this.isDestroyed) return;
+
+      const dedup = new Map<number, AggTrade>();
+      for (const page of olderPages) {
+        if (!Array.isArray(page)) continue;
+        for (const raw of page) {
+          if (raw.a < oldestId) {
+            dedup.set(raw.a, mapRawTrade(raw));
+          }
+        }
+      }
+      for (const raw of latestRawTrades) {
+        dedup.set(raw.a, mapRawTrade(raw));
+      }
+
+      const mergedTrades = Array.from(dedup.values()).sort(
+        (a, b) => a.id - b.id,
+      );
+      this.callbacks.onHistoricalTrades(mergedTrades);
     }
   }
 
-  private openTradeSocket(symbol: PairSymbol, session: number): void {
-    const lower = symbol.toLowerCase();
-    const ws = new WebSocket(`${FSTREAM_WS_BASE}/${lower}@aggTrade`);
-    this.tradeWs = ws;
-    this.lastTradeAt = Date.now();
+  private openCombinedSocket(symbol: PairSymbol, session: number): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      this.ws.onclose = null;
+      this.ws.onerror = null;
+      this.ws.onmessage = null;
+      this.ws.close();
+      this.ws = null;
+    }
 
-    this.clearTradeWatchdog();
-    this.tradeWatchdogTimer = window.setInterval(() => {
-      if (session !== this.sessionId || this.isDestroyed) {
-        this.clearTradeWatchdog();
-        return;
-      }
-      if (
-        ws.readyState === WebSocket.OPEN &&
-        Date.now() - this.lastTradeAt > 4000
-      ) {
-        ws.close();
-      }
-    }, 1500);
+    const sym = symbol.toLowerCase();
+    const ws = new WebSocket(
+      `${FSTREAM_COMBINED_BASE}?streams=${sym}@aggTrade/${sym}@depth20@100ms`,
+    );
+    this.ws = ws;
+    this.wsStartedAt = Date.now();
 
     ws.onopen = () => {
       if (session !== this.sessionId || this.isDestroyed) {
         ws.close();
         return;
       }
-      this.lastTradeAt = Date.now();
-      this.tradeReconnectAttempts = 0;
+      this.reconnectAttempts = 0;
       this.callbacks.onStatusChange("connected");
     };
 
     ws.onmessage = (event: MessageEvent<string>) => {
       if (session !== this.sessionId || this.isDestroyed) return;
-      this.lastTradeAt = Date.now();
 
       try {
-        const d = JSON.parse(event.data) as {
-          a?: number;
-          p?: string;
-          q?: string;
-          T?: number;
-          m?: boolean;
+        const parsed = JSON.parse(event.data) as {
+          stream?: string;
+          data?: Record<string, unknown>;
+          e?: string;
         };
-        if (d.p === undefined || d.q === undefined || d.T === undefined) return;
 
-        const price = parseFloat(d.p);
-        const qty = parseFloat(d.q);
-        this.callbacks.onTrade({
-          id: Number(d.a ?? Date.now()),
-          price,
-          qty,
-          quoteQty: price * qty,
-          time: Number(d.T),
-          isBuyerMaker: Boolean(d.m),
-        });
-      } catch {
-        // Abaikan frame JSON tidak valid
-      }
-    };
+        const streamName = parsed.stream ?? "";
+        const payload = (parsed.data ?? parsed) as Record<string, unknown>;
 
-    ws.onerror = () => {
-      if (session === this.sessionId && !this.isDestroyed) {
-        this.callbacks.onStatusChange("disconnected");
-      }
-    };
+        // Stream AggTrade
+        if (streamName.endsWith("@aggTrade") || payload.e === "aggTrade") {
+          const p = payload.p as string | undefined;
+          const q = payload.q as string | undefined;
+          if (p === undefined || q === undefined) return;
 
-    ws.onclose = () => {
-      this.clearTradeWatchdog();
-      if (session !== this.sessionId || this.isDestroyed) return;
-      this.callbacks.onStatusChange("disconnected");
+          const price = parseFloat(p);
+          const qty = parseFloat(q);
+          if (!Number.isFinite(price) || !Number.isFinite(qty)) return;
 
-      const delay = Math.min(800 * 2 ** this.tradeReconnectAttempts, 8000);
-      this.tradeReconnectAttempts++;
-      this.tradeReconnectTimer = window.setTimeout(() => {
-        if (session === this.sessionId && !this.isDestroyed) {
-          this.callbacks.onStatusChange("connecting");
-          this.openTradeSocket(symbol, session);
+          const id = Number(payload.a ?? Date.now());
+          if (id <= this.lastTradeId && this.lastTradeId > 0) return;
+
+          this.lastTradeId = id;
+          this.lastTradeAt = Date.now();
+
+          this.callbacks.onTrade({
+            id,
+            price,
+            qty,
+            quoteQty: price * qty,
+            time: Number(payload.T ?? Date.now()),
+            isBuyerMaker: Boolean(payload.m),
+          });
+          return;
         }
-      }, delay);
-    };
-  }
 
-  private openDepthSocket(symbol: PairSymbol, session: number): void {
-    const lower = symbol.toLowerCase();
-    const ws = new WebSocket(`${FSTREAM_WS_BASE}/${lower}@depth20@100ms`);
-    this.depthWs = ws;
+        // Stream Order Book Depth20
+        if (
+          streamName.includes("@depth20") ||
+          (Array.isArray(payload.b) && Array.isArray(payload.a))
+        ) {
+          const rawBids = payload.b as [string, string][] | undefined;
+          const rawAsks = payload.a as [string, string][] | undefined;
+          if (!Array.isArray(rawBids) || !Array.isArray(rawAsks)) return;
 
-    ws.onopen = () => {
-      if (session !== this.sessionId || this.isDestroyed) {
-        ws.close();
-        return;
-      }
-      this.depthReconnectAttempts = 0;
-    };
+          const mapLevels = (levels: [string, string][]): OrderBookLevel[] =>
+            levels.map(([priceStr, qtyStr]) => ({
+              price: parseFloat(priceStr),
+              qty: parseFloat(qtyStr),
+            }));
 
-    ws.onmessage = (event: MessageEvent<string>) => {
-      if (session !== this.sessionId || this.isDestroyed) return;
-
-      try {
-        const d = JSON.parse(event.data) as {
-          u?: number;
-          b?: [string, string][];
-          a?: [string, string][];
-        };
-        if (!d.b || !d.a) return;
-
-        const mapLevels = (levels: [string, string][]): OrderBookLevel[] =>
-          levels.map(([p, q]) => ({
-            price: parseFloat(p),
-            qty: parseFloat(q),
-          }));
-
-        this.callbacks.onDepth({
-          lastUpdateId: d.u ?? 0,
-          bids: mapLevels(d.b),
-          asks: mapLevels(d.a),
-        });
+          this.callbacks.onDepth({
+            lastUpdateId: Number(payload.u ?? 0),
+            bids: mapLevels(rawBids),
+            asks: mapLevels(rawAsks),
+          });
+        }
       } catch {
         // Abaikan frame JSON corrupt
       }
     };
 
+    ws.onerror = () => {
+      // Ditangani onclose
+    };
+
     ws.onclose = () => {
       if (session !== this.sessionId || this.isDestroyed) return;
+      this.callbacks.onStatusChange("disconnected");
 
-      const delay = Math.min(1000 * 2 ** this.depthReconnectAttempts, 8000);
-      this.depthReconnectAttempts++;
-      this.depthReconnectTimer = window.setTimeout(() => {
+      const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 8000);
+      this.reconnectAttempts++;
+      this.reconnectTimer = window.setTimeout(() => {
         if (session === this.sessionId && !this.isDestroyed) {
-          this.openDepthSocket(symbol, session);
+          this.openCombinedSocket(symbol, session);
         }
       }, delay);
     };
   }
 
-  private clearTradeWatchdog(): void {
-    if (this.tradeWatchdogTimer !== null) {
-      clearInterval(this.tradeWatchdogTimer);
-      this.tradeWatchdogTimer = null;
+  private startFallbackPoller(
+    symbol: PairSymbol,
+    session: number,
+    signal: AbortSignal,
+  ): void {
+    if (this.fallbackPollTimer !== null) {
+      clearInterval(this.fallbackPollTimer);
     }
+
+    this.fallbackPollTimer = window.setInterval(async () => {
+      if (session !== this.sessionId || this.isDestroyed) return;
+      if (this.isPollingFallback) return;
+
+      const now = Date.now();
+      // Jika WS nyangkut di CONNECTING > 7 detik, paksa buka ulang
+      if (
+        this.ws &&
+        this.ws.readyState === WebSocket.CONNECTING &&
+        now - this.wsStartedAt > 7000
+      ) {
+        this.openCombinedSocket(symbol, session);
+      }
+
+      // Hanya polling REST jika > 3 detik tidak ada trade masuk lewat WS
+      if (now - this.lastTradeAt < 3000) return;
+
+      this.isPollingFallback = true;
+      try {
+        const url =
+          this.lastTradeId > 0
+            ? `${FAPI_BASE}/aggTrades?symbol=${symbol}&fromId=${this.lastTradeId + 1}&limit=500`
+            : `${FAPI_BASE}/aggTrades?symbol=${symbol}&limit=100`;
+
+        const fresh = await fetchJsonWithTimeout<RawAggTrade[]>(
+          url,
+          signal,
+          4000,
+        );
+        if (
+          session !== this.sessionId ||
+          this.isDestroyed ||
+          !Array.isArray(fresh) ||
+          fresh.length === 0
+        ) {
+          return;
+        }
+
+        this.callbacks.onStatusChange("connected");
+        for (const raw of fresh) {
+          if (raw.a <= this.lastTradeId) continue;
+          this.lastTradeId = raw.a;
+          this.lastTradeAt = Date.now();
+          this.callbacks.onTrade(mapRawTrade(raw));
+        }
+      } finally {
+        this.isPollingFallback = false;
+      }
+    }, 2500);
   }
 
   public disconnect(): void {
     this.isDestroyed = true;
     this.sessionId++;
-    this.clearTradeWatchdog();
+    this.lastTradeAt = 0;
+    this.lastTradeId = 0;
 
+    if (this.visibilityHandler) {
+      document.removeEventListener("visibilitychange", this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
     if (this.restAbortController) {
       this.restAbortController.abort();
       this.restAbortController = null;
     }
-    if (this.tradeReconnectTimer !== null) {
-      clearTimeout(this.tradeReconnectTimer);
-      this.tradeReconnectTimer = null;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
-    if (this.depthReconnectTimer !== null) {
-      clearTimeout(this.depthReconnectTimer);
-      this.depthReconnectTimer = null;
+    if (this.fallbackPollTimer !== null) {
+      clearInterval(this.fallbackPollTimer);
+      this.fallbackPollTimer = null;
     }
-
-    if (this.tradeWs) {
-      this.tradeWs.onclose = null;
-      this.tradeWs.onerror = null;
-      this.tradeWs.onmessage = null;
-      this.tradeWs.close();
-      this.tradeWs = null;
-    }
-    if (this.depthWs) {
-      this.depthWs.onclose = null;
-      this.depthWs.onerror = null;
-      this.depthWs.onmessage = null;
-      this.depthWs.close();
-      this.depthWs = null;
+    if (this.ws) {
+      this.ws.onclose = null;
+      this.ws.onerror = null;
+      this.ws.onmessage = null;
+      this.ws.close();
+      this.ws = null;
     }
   }
 }
