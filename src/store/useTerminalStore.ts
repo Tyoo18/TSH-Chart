@@ -10,6 +10,8 @@ import type {
   IndicatorInstance,
   PairSymbol,
   Timeframe,
+  VolumeProfileSettings,
+  VwapSettings,
 } from "../types/market";
 
 export const DEFAULT_TICK_SIZE: Record<string, number> = {
@@ -114,7 +116,7 @@ const THEME_STORAGE_KEY = "tsh-chart-settings-v4";
 const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v6";
 const TICK_MAP_STORAGE_KEY = "tsh-chart-tick-map-v1";
 const BIG_TRADES_STORAGE_KEY = "tsh-chart-bigtrades-v4";
-const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v6";
+const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v7";
 const SAVED_COLORS_KEY = "tsh-chart-saved-colors-v1";
 const FAV_TIMEFRAMES_KEY = "tsh-chart-fav-timeframes-v1";
 const FAV_SYMBOLS_KEY = "tsh-chart-fav-symbols-v1";
@@ -146,7 +148,7 @@ export const ALL_INDICATOR_CATALOG: Array<{
     name: "Footprint Cluster",
     category: "orderflow",
     description:
-      "DeepCharts-style thin candle with right-side volume/delta cluster & zoom values",
+      "DeepCharts-style thin candle with Bid×Ask / Delta cluster & zoom values",
   },
   {
     id: "big_trades",
@@ -154,6 +156,20 @@ export const ALL_INDICATOR_CATALOG: Array<{
     category: "orderflow",
     description:
       "Large aggressive order bubbles & liquidity zones (multi-threshold supported)",
+  },
+  {
+    id: "volume_profile",
+    name: "Auto Volume Profile",
+    category: "volumes",
+    description:
+      "Daily/Weekly/Monthly session profile with POC, VAH/VAL & Delta side-by-side",
+  },
+  {
+    id: "vwap",
+    name: "Auto VWAP",
+    category: "volumes",
+    description:
+      "Session-anchored VWAP (Daily/Weekly/Monthly) with ±1σ & ±2σ bands",
   },
   {
     id: "delta",
@@ -247,8 +263,45 @@ export const DEFAULT_DELTA_SETTINGS: DeltaSettings = {
   opacity: 70,
 };
 
+export const DEFAULT_VOLUME_PROFILE_SETTINGS: VolumeProfileSettings = {
+  period: "daily",
+  displayMode: "volume_delta_side",
+  align: "left",
+  tickSize: DEFAULT_TICK_SIZE.XAUUSDT * 2,
+  widthPct: 36,
+  valueAreaPct: 70,
+  showPoc: true,
+  pocColor: "#facc15",
+  extendNakedPoc: true,
+  showValueArea: true,
+  vahColor: "#38bdf8",
+  valColor: "#38bdf8",
+  volumeColor: "#3f3f46",
+  vaVolumeColor: "#2962ff",
+  buyColor: "#06b6d4",
+  sellColor: "#f97316",
+  opacity: 52,
+  showLabels: true,
+};
+
+export const DEFAULT_VWAP_SETTINGS: VwapSettings = {
+  period: "daily",
+  source: "hlc3",
+  vwapColor: "#facc15",
+  lineWidth: 2,
+  showStd1: true,
+  std1Color: "#38bdf8",
+  showStd2: false,
+  std2Color: "#a855f7",
+  showBandsFill: true,
+  fillOpacity: 10,
+};
+
 export function formatIndicatorInstanceName(
-  inst: Pick<IndicatorInstance, "id" | "footprint" | "bigTrades" | "delta">,
+  inst: Pick<
+    IndicatorInstance,
+    "id" | "footprint" | "bigTrades" | "delta" | "volumeProfile" | "vwap"
+  >,
 ): string {
   if (inst.id === "footprint") {
     const fp = inst.footprint ?? DEFAULT_FOOTPRINT_SETTINGS;
@@ -266,6 +319,26 @@ export function formatIndicatorInstanceName(
     const bt = inst.bigTrades ?? DEFAULT_BIG_TRADES_SETTINGS;
     const unit = bt.inputMode === "quote_usd" ? "$" : "";
     return `Big Trades (≥ ${unit}${bt.filterMin})`;
+  }
+  if (inst.id === "volume_profile") {
+    const vp = inst.volumeProfile ?? DEFAULT_VOLUME_PROFILE_SETTINGS;
+    const periodLabel =
+      vp.period === "daily" ? "D" : vp.period === "weekly" ? "W" : "M";
+    const modeLabel =
+      vp.displayMode === "volume_delta_side"
+        ? "Vol+Δ"
+        : vp.displayMode === "bid_ask"
+          ? "Bid×Ask"
+          : vp.displayMode === "delta"
+            ? "Delta"
+            : "Vol";
+    return `Auto VP [${periodLabel}] · ${modeLabel}`;
+  }
+  if (inst.id === "vwap") {
+    const vw = inst.vwap ?? DEFAULT_VWAP_SETTINGS;
+    const periodLabel =
+      vw.period === "daily" ? "D" : vw.period === "weekly" ? "W" : "M";
+    return `Auto VWAP [${periodLabel}]`;
   }
   return "Volume Delta";
 }
@@ -303,6 +376,31 @@ function createDefaultInstance(
       name: formatIndicatorInstanceName({ id, bigTrades }),
       visible: true,
       bigTrades,
+    };
+  }
+  if (id === "volume_profile") {
+    const volumeProfile: VolumeProfileSettings = {
+      ...DEFAULT_VOLUME_PROFILE_SETTINGS,
+      tickSize: Number(
+        (getDefaultTickSize(symbol, referencePrice) * 2).toPrecision(4),
+      ),
+    };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, volumeProfile }),
+      visible: true,
+      volumeProfile,
+    };
+  }
+  if (id === "vwap") {
+    const vwap: VwapSettings = { ...DEFAULT_VWAP_SETTINGS };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, vwap }),
+      visible: true,
+      vwap,
     };
   }
   const delta: DeltaSettings = { ...DEFAULT_DELTA_SETTINGS };
@@ -349,8 +447,8 @@ const DEFAULT_SAVED_COLORS = [
   "#00e600",
   "#7e22ce",
   "#2962ff",
-  "#089981",
-  "#f23645",
+  "#06b6d4",
+  "#f97316",
   "#facc15",
 ];
 
@@ -432,6 +530,8 @@ interface TerminalState {
       footprint?: Partial<FootprintSettings>;
       bigTrades?: Partial<BigTradesSettings>;
       delta?: Partial<DeltaSettings>;
+      volumeProfile?: Partial<VolumeProfileSettings>;
+      vwap?: Partial<VwapSettings>;
     },
   ) => void;
   replaceIndicatorInstance: (
@@ -510,6 +610,37 @@ function loadInitialIndicators(): IndicatorInstance[] {
           }),
         };
       }
+      if (item.id === "volume_profile") {
+        const vp: VolumeProfileSettings = {
+          ...DEFAULT_VOLUME_PROFILE_SETTINGS,
+          ...(item.volumeProfile ?? {}),
+          tickSize: sanitizeTickForSymbol(
+            INITIAL_SYMBOL,
+            item.volumeProfile?.tickSize ?? safeInitialTick * 2,
+          ),
+        };
+        return {
+          ...item,
+          instanceId,
+          volumeProfile: vp,
+          name: formatIndicatorInstanceName({
+            id: "volume_profile",
+            volumeProfile: vp,
+          }),
+        };
+      }
+      if (item.id === "vwap") {
+        const vw: VwapSettings = {
+          ...DEFAULT_VWAP_SETTINGS,
+          ...(item.vwap ?? {}),
+        };
+        return {
+          ...item,
+          instanceId,
+          vwap: vw,
+          name: formatIndicatorInstanceName({ id: "vwap", vwap: vw }),
+        };
+      }
       const dl: DeltaSettings = {
         ...DEFAULT_DELTA_SETTINGS,
         ...(item.delta ?? {}),
@@ -564,6 +695,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
           : getDefaultTickSize(symbol, referencePrice);
 
       const defaultBtMin = getDefaultBigTradeMin(symbol, referencePrice);
+      const nextVpTick = Number((nextTick * 2).toPrecision(4));
 
       const nextIndicators = s.indicators.map((ind) => {
         if (ind.id === "footprint" && ind.footprint) {
@@ -589,6 +721,17 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
             name: formatIndicatorInstanceName({
               id: "big_trades",
               bigTrades: updatedBt,
+            }),
+          };
+        }
+        if (ind.id === "volume_profile" && ind.volumeProfile) {
+          const updatedVp = { ...ind.volumeProfile, tickSize: nextVpTick };
+          return {
+            ...ind,
+            volumeProfile: updatedVp,
+            name: formatIndicatorInstanceName({
+              id: "volume_profile",
+              volumeProfile: updatedVp,
             }),
           };
         }
@@ -728,6 +871,36 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
             name: formatIndicatorInstanceName({
               id: "big_trades",
               bigTrades: updatedBt,
+            }),
+          };
+        }
+
+        if (ind.id === "volume_profile" && payload.volumeProfile) {
+          const updatedVp: VolumeProfileSettings = {
+            ...(ind.volumeProfile ?? DEFAULT_VOLUME_PROFILE_SETTINGS),
+            ...payload.volumeProfile,
+          };
+          return {
+            ...ind,
+            volumeProfile: updatedVp,
+            name: formatIndicatorInstanceName({
+              id: "volume_profile",
+              volumeProfile: updatedVp,
+            }),
+          };
+        }
+
+        if (ind.id === "vwap" && payload.vwap) {
+          const updatedVw: VwapSettings = {
+            ...(ind.vwap ?? DEFAULT_VWAP_SETTINGS),
+            ...payload.vwap,
+          };
+          return {
+            ...ind,
+            vwap: updatedVw,
+            name: formatIndicatorInstanceName({
+              id: "vwap",
+              vwap: updatedVw,
             }),
           };
         }

@@ -31,7 +31,26 @@ export type FootprintBarStyle = "histogram" | "box";
 
 export type FootprintSummaryPosition = "bottom" | "top";
 
-export type IndicatorId = "footprint" | "big_trades" | "delta";
+export type VolumeProfilePeriod = "daily" | "weekly" | "monthly";
+
+export type VolumeProfileDisplayMode =
+  | "volume"
+  | "bid_ask"
+  | "delta"
+  | "volume_delta_side";
+
+export type VolumeProfileAlign = "left" | "right";
+
+export type VwapPeriod = "daily" | "weekly" | "monthly";
+
+export type VwapSource = "hlc3" | "close" | "ohlc4";
+
+export type IndicatorId =
+  | "footprint"
+  | "big_trades"
+  | "delta"
+  | "volume_profile"
+  | "vwap";
 
 export type IndicatorCategory = "orderflow" | "volumes";
 
@@ -45,6 +64,40 @@ export interface DeltaSettings {
   opacity: number;
 }
 
+export interface VolumeProfileSettings {
+  period: VolumeProfilePeriod;
+  displayMode: VolumeProfileDisplayMode;
+  align: VolumeProfileAlign;
+  tickSize: number;
+  widthPct: number; // Persentase lebar histogram terhadap rentang sesi (15 - 80%)
+  valueAreaPct: number; // Default 70%
+  showPoc: boolean;
+  pocColor: string;
+  extendNakedPoc: boolean;
+  showValueArea: boolean;
+  vahColor: string;
+  valColor: string;
+  volumeColor: string;
+  vaVolumeColor: string;
+  buyColor: string;
+  sellColor: string;
+  opacity: number;
+  showLabels: boolean;
+}
+
+export interface VwapSettings {
+  period: VwapPeriod;
+  source: VwapSource;
+  vwapColor: string;
+  lineWidth: number;
+  showStd1: boolean;
+  std1Color: string;
+  showStd2: boolean;
+  std2Color: string;
+  showBandsFill: boolean;
+  fillOpacity: number;
+}
+
 export interface IndicatorInstance {
   instanceId: string;
   id: IndicatorId;
@@ -53,6 +106,8 @@ export interface IndicatorInstance {
   footprint?: FootprintSettings;
   bigTrades?: BigTradesSettings;
   delta?: DeltaSettings;
+  volumeProfile?: VolumeProfileSettings;
+  vwap?: VwapSettings;
 }
 
 export interface AggTrade {

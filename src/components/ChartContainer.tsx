@@ -21,6 +21,8 @@ import {
   DEFAULT_BIG_TRADES_SETTINGS,
   DEFAULT_DELTA_SETTINGS,
   DEFAULT_FOOTPRINT_SETTINGS,
+  DEFAULT_VOLUME_PROFILE_SETTINGS,
+  DEFAULT_VWAP_SETTINGS,
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type {
@@ -149,6 +151,22 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       [indicators],
     );
 
+    const visibleVolumeProfiles = useMemo(
+      () =>
+        indicators
+          .filter((i) => i.id === "volume_profile" && i.visible)
+          .map((i) => i.volumeProfile ?? DEFAULT_VOLUME_PROFILE_SETTINGS),
+      [indicators],
+    );
+
+    const visibleVwaps = useMemo(
+      () =>
+        indicators
+          .filter((i) => i.id === "vwap" && i.visible)
+          .map((i) => i.vwap ?? DEFAULT_VWAP_SETTINGS),
+      [indicators],
+    );
+
     const activeDeltaInstance = useMemo(
       () => indicators.find((i) => i.id === "delta" && i.visible),
       [indicators],
@@ -171,11 +189,15 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const optionsRef = useRef({
       footprints: visibleFootprints,
       bigTradesList: visibleBigTrades,
+      volumeProfiles: visibleVolumeProfiles,
+      vwaps: visibleVwaps,
       theme,
     });
     optionsRef.current = {
       footprints: visibleFootprints,
       bigTradesList: visibleBigTrades,
+      volumeProfiles: visibleVolumeProfiles,
+      vwaps: visibleVwaps,
       theme,
     };
 
@@ -199,7 +221,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       useThinCandlesRef.current = thinMode;
 
       if (thinMode) {
-        // Sembunyikan body tebal bawaan; thin candle & histogram kanan digambar oleh FootprintPrimitive
         candleSeries.applyOptions({
           upColor: "rgba(0,0,0,0)",
           downColor: "rgba(0,0,0,0)",
@@ -607,7 +628,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       syncHud.current();
     }, [footprint.tickSize, aggregatorRef]);
 
-    // 3. Live sync Appearance, Footprint & Big Trades
+    // 3. Live sync Appearance, Footprint, Big Trades, Volume Profile & VWAP
     useEffect(() => {
       const chart = chartRef.current;
       const candleSeries = candleSeriesRef.current;
@@ -649,7 +670,15 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
       primitiveDirtyRef.current = true;
       syncAxisBadgesDom.current();
-    }, [theme, visibleFootprints, visibleBigTrades, deltaStyle, aggregatorRef]);
+    }, [
+      theme,
+      visibleFootprints,
+      visibleBigTrades,
+      visibleVolumeProfiles,
+      visibleVwaps,
+      deltaStyle,
+      aggregatorRef,
+    ]);
 
     // 4. Toggle visibilitas Volume Delta Histogram
     useEffect(() => {
