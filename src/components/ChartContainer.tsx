@@ -21,6 +21,7 @@ import {
   DEFAULT_BIG_TRADES_SETTINGS,
   DEFAULT_DELTA_SETTINGS,
   DEFAULT_FOOTPRINT_SETTINGS,
+  DEFAULT_FOOTPRINT_TABLE_SETTINGS,
   DEFAULT_VOLUME_PROFILE_SETTINGS,
   DEFAULT_VWAP_SETTINGS,
   useTerminalStore,
@@ -143,6 +144,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       [indicators],
     );
 
+    const visibleFootprintTables = useMemo(
+      () =>
+        indicators
+          .filter((i) => i.id === "footprint_table" && i.visible)
+          .map((i) => i.footprintTable ?? DEFAULT_FOOTPRINT_TABLE_SETTINGS),
+      [indicators],
+    );
+
     const visibleBigTrades = useMemo(
       () =>
         indicators
@@ -174,6 +183,23 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const showDeltaHistogram = Boolean(activeDeltaInstance);
     const deltaStyle = activeDeltaInstance?.delta ?? DEFAULT_DELTA_SETTINGS;
 
+    const activeTableRows = useMemo(() => {
+      if (visibleFootprintTables.length === 0) return 0;
+      const t = visibleFootprintTables[0];
+      let count = 0;
+      if (t.showVolume) count++;
+      if (t.showBuyVol) count++;
+      if (t.showSellVol) count++;
+      if (t.showDelta) count++;
+      if (t.showDeltaPct) count++;
+      if (t.showCvd) count++;
+      if (t.showTrades) count++;
+      return count;
+    }, [visibleFootprintTables]);
+
+    const activeTableRowsRef = useRef(activeTableRows);
+    activeTableRowsRef.current = activeTableRows;
+
     const themeRef = useRef(theme);
     themeRef.current = theme;
 
@@ -188,6 +214,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
     const optionsRef = useRef({
       footprints: visibleFootprints,
+      footprintTables: visibleFootprintTables,
       bigTradesList: visibleBigTrades,
       volumeProfiles: visibleVolumeProfiles,
       vwaps: visibleVwaps,
@@ -195,6 +222,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     });
     optionsRef.current = {
       footprints: visibleFootprints,
+      footprintTables: visibleFootprintTables,
       bigTradesList: visibleBigTrades,
       volumeProfiles: visibleVolumeProfiles,
       vwaps: visibleVwaps,
@@ -203,6 +231,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
     const [hud, setHud] = useState<HudStats | null>(null);
     const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
+    const [containerHeight, setContainerHeight] = useState<number>(600);
 
     const applyCandleAppearance = useRef(() => {
       const chart = chartRef.current;
@@ -213,7 +242,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       const fps = optionsRef.current.footprints;
       const barSpacing = chart.timeScale().options().barSpacing;
       const hasThinCandleLayout = fps.some(
-        (fp) => fp.position === "right" || fp.displayMode === "bid_ask",
+        (fp) =>
+          fp.displayMode === "split_bid_ask" ||
+          fp.displayMode === "bid_ask" ||
+          fp.displayMode === "delta_profile" ||
+          fp.displayMode === "bid_ask_profile" ||
+          fp.position === "right",
       );
       const thinMode =
         hasThinCandleLayout && barSpacing >= FOOTPRINT_ZOOM_MIN_SPACING;
@@ -294,7 +328,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
       const t = themeRef.current;
       const decimals = getPriceDecimals(symbolRef.current, latest.close);
-      const maxBottom = Math.max(40, container.clientHeight - 28);
+      const tableReservedPx = activeTableRowsRef.current * 17;
+      const maxBottom = Math.max(
+        40,
+        container.clientHeight - 28 - tableReservedPx,
+      );
 
       interface BadgeSlot {
         el: HTMLDivElement;
@@ -421,6 +459,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       if (!el) return;
 
       const initialTheme = themeRef.current;
+      setContainerHeight(el.clientHeight || 600);
 
       const chart = createChart(el, {
         layout: {
@@ -594,6 +633,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       const resizeObserver = new ResizeObserver((entries) => {
         const rect = entries[0]?.contentRect;
         if (rect && rect.width > 0 && rect.height > 0) {
+          setContainerHeight(rect.height);
           chart.applyOptions({ width: rect.width, height: rect.height });
           primitiveDirtyRef.current = true;
           syncAxisBadgesDom.current();
@@ -628,7 +668,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       syncHud.current();
     }, [footprint.tickSize, aggregatorRef]);
 
-    // 3. Live sync Appearance, Footprint, Big Trades, Volume Profile & VWAP
+    // 3. Live sync Appearance, Footprint, Footprint Table, Big Trades, Volume Profile & VWAP
     useEffect(() => {
       const chart = chartRef.current;
       const candleSeries = candleSeriesRef.current;
@@ -673,6 +713,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     }, [
       theme,
       visibleFootprints,
+      visibleFootprintTables,
       visibleBigTrades,
       visibleVolumeProfiles,
       visibleVwaps,
@@ -680,16 +721,42 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       aggregatorRef,
     ]);
 
-    // 4. Toggle visibilitas Volume Delta Histogram
+    // 4. Toggle visibilitas Volume Delta Histogram & margin bawah untuk Footprint Table
     useEffect(() => {
-      deltaSeriesRef.current?.applyOptions({ visible: showDeltaHistogram });
-      chartRef.current?.priceScale("right").applyOptions({
+      const chart = chartRef.current;
+      const deltaSeries = deltaSeriesRef.current;
+      if (!chart || !deltaSeries) return;
+
+      const tableHeightPx = activeTableRows * 17;
+      const safeHeight = Math.max(300, containerHeight);
+      const tableMarginRatio =
+        tableHeightPx > 0 ? Math.min(0.42, tableHeightPx / safeHeight) : 0;
+
+      const deltaBottom = tableMarginRatio > 0 ? tableMarginRatio + 0.01 : 0.01;
+      const deltaTop = Math.max(0.52, 0.83 - tableMarginRatio);
+
+      deltaSeries.applyOptions({ visible: showDeltaHistogram });
+      chart.priceScale("delta").applyOptions({
         scaleMargins: {
-          top: 0.08,
-          bottom: showDeltaHistogram ? 0.22 : 0.06,
+          top: deltaTop,
+          bottom: deltaBottom,
         },
       });
-    }, [showDeltaHistogram]);
+
+      const rightBottom = Math.min(
+        0.65,
+        (showDeltaHistogram ? 0.22 : 0.06) + tableMarginRatio,
+      );
+
+      chart.priceScale("right").applyOptions({
+        scaleMargins: {
+          top: 0.08,
+          bottom: rightBottom,
+        },
+      });
+
+      syncAxisBadgesDom.current();
+    }, [showDeltaHistogram, activeTableRows, containerHeight]);
 
     // 5. Connect BinanceStream + Reset Y-Axis AutoScale saat ganti pair/TF
     useEffect(() => {
@@ -898,6 +965,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const lastTextColor = getContrastText(theme.priceLineColor);
     const askTextColor = getContrastText(theme.askLineColor);
     const bidTextColor = getContrastText(theme.bidLineColor);
+    const autoScaleBottomPx = 28 + activeTableRows * 17;
 
     return (
       <div
@@ -1095,8 +1163,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             type="button"
             onClick={handleResetAutoScale}
             title="Auto (fits data to screen)"
-            className="absolute right-2 bottom-7 z-30 flex h-5 w-5 items-center justify-center rounded border text-[10px] font-bold text-zinc-200 shadow transition-colors hover:text-white"
+            className="absolute right-2 z-30 flex h-5 w-5 items-center justify-center rounded border text-[10px] font-bold text-zinc-200 shadow transition-colors hover:text-white"
             style={{
+              bottom: `${autoScaleBottomPx}px`,
               backgroundColor: theme.uiElevated,
               borderColor: theme.uiBorder,
             }}

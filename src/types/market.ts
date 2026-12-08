@@ -25,11 +25,21 @@ export type LineStyleType = "solid" | "dashed" | "dotted";
 
 export type FootprintPosition = "right" | "overlay" | "left";
 
-export type FootprintDisplayMode = "delta" | "bid_ask" | "volume" | "delta_pct";
+export type FootprintDisplayMode =
+  | "split_bid_ask"
+  | "bid_ask_profile"
+  | "bid_ask_box"
+  | "delta_profile"
+  | "bid_ask"
+  | "delta"
+  | "volume"
+  | "delta_pct";
 
 export type FootprintBarStyle = "histogram" | "box";
 
 export type FootprintSummaryPosition = "bottom" | "top";
+
+export type FootprintSummaryBgMode = "delta" | "solid";
 
 export type VolumeProfilePeriod = "daily" | "weekly" | "monthly";
 
@@ -47,6 +57,7 @@ export type VwapSource = "hlc3" | "close" | "ohlc4";
 
 export type IndicatorId =
   | "footprint"
+  | "footprint_table"
   | "big_trades"
   | "delta"
   | "volume_profile"
@@ -69,13 +80,28 @@ export interface DeltaSettings {
   opacity: number;
 }
 
+export interface FootprintTableSettings {
+  showVolume: boolean;
+  showBuyVol: boolean;
+  showSellVol: boolean;
+  showDelta: boolean;
+  showDeltaPct: boolean;
+  showCvd: boolean;
+  showTrades: boolean;
+  buyColor: string;
+  sellColor: string;
+  extremeBuyColor: string;
+  extremeSellColor: string;
+  opacity: number;
+}
+
 export interface VolumeProfileSettings {
   period: VolumeProfilePeriod;
   displayMode: VolumeProfileDisplayMode;
   align: VolumeProfileAlign;
   tickSize: number;
-  widthPct: number; // Persentase lebar histogram terhadap rentang sesi (15 - 80%)
-  valueAreaPct: number; // Default 70%
+  widthPct: number;
+  valueAreaPct: number;
   showPoc: boolean;
   pocColor: string;
   pocLineStyle: LineStyleType;
@@ -120,6 +146,7 @@ export interface IndicatorInstance {
   name: string;
   visible: boolean;
   footprint?: FootprintSettings;
+  footprintTable?: FootprintTableSettings;
   bigTrades?: BigTradesSettings;
   delta?: DeltaSettings;
   volumeProfile?: VolumeProfileSettings;
@@ -165,6 +192,7 @@ export interface FootprintCandle {
   buyVol: number;
   sellVol: number;
   delta: number;
+  tradeCount?: number;
   isHistoricalSeed?: boolean;
   rawTrades: AggTrade[];
   levels: Map<number, FootprintCell>;
@@ -187,6 +215,18 @@ export interface FootprintSettings {
   textColor: string;
   showSummary: boolean;
   summaryPosition: FootprintSummaryPosition;
+  showSummaryTotal?: boolean;
+  summaryBgMode?: FootprintSummaryBgMode;
+  summaryBgColor?: string;
+  summaryBuyBgColor?: string;
+  summarySellBgColor?: string;
+  summaryBorderColor?: string;
+  summaryTextColor?: string;
+  summaryOpacity?: number;
+  showStackedZones?: boolean;
+  stackedImbalanceCount?: number;
+  stackedZoneBars?: number; // 0 = extend sampai tersentuh harga
+  stackedZoneOpacity?: number;
 }
 
 export interface BigTradesSettings {

@@ -49,8 +49,8 @@ export interface HistoricalKline {
 }
 
 const MAX_RECENT_TRADES = 1500;
-const MAX_RAW_TRADES_PER_CANDLE = 4000;
-const MAX_SEEN_IDS = 250000;
+const MAX_RAW_TRADES_PER_CANDLE = 15000;
+const MAX_SEEN_IDS = 500000;
 
 export class CandleAggregator {
   private timeframe: Timeframe;
@@ -59,10 +59,19 @@ export class CandleAggregator {
   private candleMap = new Map<number, FootprintCandle>();
   private recentTrades: AggTrade[] = [];
   private seenTradeIds = new Set<number>();
+  private dataRevision = 0;
 
   constructor(timeframe: Timeframe, tickSize: number) {
     this.timeframe = timeframe;
     this.tickSize = Math.max(0.0001, tickSize);
+  }
+
+  public getDataRevision(): number {
+    return this.dataRevision;
+  }
+
+  public getTickSize(): number {
+    return this.tickSize;
   }
 
   public reset(timeframe: Timeframe, tickSize: number): void {
@@ -72,6 +81,7 @@ export class CandleAggregator {
     this.candleMap.clear();
     this.recentTrades = [];
     this.seenTradeIds.clear();
+    this.dataRevision++;
   }
 
   public recalculateTickSize(newTickSize: number): void {
@@ -89,6 +99,7 @@ export class CandleAggregator {
         this.buildSyntheticSeedLevels(candle);
       }
     }
+    this.dataRevision++;
   }
 
   private quantizePrice(price: number): number {
@@ -191,6 +202,7 @@ export class CandleAggregator {
         buyVol: k.buyVol,
         sellVol: k.sellVol,
         delta: k.buyVol - k.sellVol,
+        tradeCount: 0,
         isHistoricalSeed: true,
         rawTrades: [],
         levels: new Map<number, FootprintCell>(),
@@ -202,16 +214,41 @@ export class CandleAggregator {
     }
 
     this.candles.sort((a, b) => a.time - b.time);
+    this.dataRevision++;
   }
 
   public seedRecentTrades(trades: AggTrade[]): void {
+    if (trades.length === 0) return;
     const sorted = [...trades].sort((a, b) => a.time - b.time);
+    let inserted = 0;
+
     for (const t of sorted) {
-      this.processTrade(t);
+      if (this.seenTradeIds.has(t.id)) continue;
+      this.ingestTradeInternal(t, false);
+      inserted++;
+    }
+
+    if (inserted > 0) {
+      this.candles.sort((a, b) => a.time - b.time);
+      const newestSlice = sorted.slice(-MAX_RECENT_TRADES).reverse();
+      const merged = [...newestSlice, ...this.recentTrades];
+      const uniqueRecent: AggTrade[] = [];
+      const recentSeen = new Set<number>();
+      for (const item of merged) {
+        if (recentSeen.has(item.id)) continue;
+        recentSeen.add(item.id);
+        uniqueRecent.push(item);
+        if (uniqueRecent.length >= MAX_RECENT_TRADES) break;
+      }
+      this.recentTrades = uniqueRecent;
+      this.dataRevision++;
     }
   }
 
-  public processTrade(trade: AggTrade): FootprintCandle {
+  private ingestTradeInternal(
+    trade: AggTrade,
+    updateRecentList: boolean,
+  ): FootprintCandle {
     const bucketTime = getBucketTimestampSec(trade.time, this.timeframe);
 
     if (this.seenTradeIds.has(trade.id)) {
@@ -238,6 +275,7 @@ export class CandleAggregator {
         buyVol: 0,
         sellVol: 0,
         delta: 0,
+        tradeCount: 0,
         isHistoricalSeed: false,
         rawTrades: [],
         levels: new Map<number, FootprintCell>(),
@@ -245,6 +283,7 @@ export class CandleAggregator {
       this.candleMap.set(bucketTime, candle);
       this.candles.push(candle);
       if (
+        updateRecentList &&
         this.candles.length > 1 &&
         this.candles[this.candles.length - 2].time > bucketTime
       ) {
@@ -258,6 +297,7 @@ export class CandleAggregator {
       candle.buyVol = 0;
       candle.sellVol = 0;
       candle.delta = 0;
+      candle.tradeCount = 0;
     }
 
     candle.high = Math.max(candle.high, trade.price);
@@ -270,20 +310,37 @@ export class CandleAggregator {
       candle.sellVol += trade.qty;
     }
     candle.delta = candle.buyVol - candle.sellVol;
+    candle.tradeCount = (candle.tradeCount ?? 0) + 1;
 
     candle.rawTrades.push(trade);
     if (candle.rawTrades.length > MAX_RAW_TRADES_PER_CANDLE) {
-      candle.rawTrades.shift();
+      let dropIdx = 0;
+      let minQty = candle.rawTrades[0].qty;
+      const scanLimit = Math.min(50, candle.rawTrades.length);
+      for (let i = 1; i < scanLimit; i++) {
+        if (candle.rawTrades[i].qty < minQty) {
+          minQty = candle.rawTrades[i].qty;
+          dropIdx = i;
+        }
+      }
+      candle.rawTrades.splice(dropIdx, 1);
     }
 
     this.accumulateLevel(candle, trade.price, trade.qty, isBuy);
 
-    this.recentTrades.unshift(trade);
-    if (this.recentTrades.length > MAX_RECENT_TRADES) {
-      this.recentTrades.pop();
+    if (updateRecentList) {
+      this.recentTrades.unshift(trade);
+      if (this.recentTrades.length > MAX_RECENT_TRADES) {
+        this.recentTrades.pop();
+      }
+      this.dataRevision++;
     }
 
     return candle;
+  }
+
+  public processTrade(trade: AggTrade): FootprintCandle {
+    return this.ingestTradeInternal(trade, true);
   }
 
   public getCandles(): FootprintCandle[] {

@@ -4,8 +4,10 @@ import {
   DEFAULT_BIG_TRADES_SETTINGS,
   DEFAULT_DELTA_SETTINGS,
   DEFAULT_FOOTPRINT_SETTINGS,
+  DEFAULT_FOOTPRINT_TABLE_SETTINGS,
   DEFAULT_VOLUME_PROFILE_SETTINGS,
   DEFAULT_VWAP_SETTINGS,
+  type ExtendedFootprintSettings,
   getQuickTicks,
   useTerminalStore,
 } from "../store/useTerminalStore";
@@ -228,9 +230,14 @@ export const IndicatorSettingsModal: React.FC = () => {
       activeInstance.volumeProfile?.tickSize,
   );
 
-  const footprint = {
+  const footprint: ExtendedFootprintSettings = {
     ...DEFAULT_FOOTPRINT_SETTINGS,
     ...(activeInstance.footprint ?? {}),
+  };
+
+  const footprintTable = {
+    ...DEFAULT_FOOTPRINT_TABLE_SETTINGS,
+    ...(activeInstance.footprintTable ?? {}),
   };
 
   const bigTrades = {
@@ -252,6 +259,22 @@ export const IndicatorSettingsModal: React.FC = () => {
     ...DEFAULT_DELTA_SETTINGS,
     ...(activeInstance.delta ?? {}),
   };
+
+  const normalizedFpMode: FootprintDisplayMode =
+    footprint.displayMode === "bid_ask"
+      ? "split_bid_ask"
+      : footprint.displayMode;
+
+  const isLockedPositionMode =
+    normalizedFpMode === "split_bid_ask" ||
+    normalizedFpMode === "delta_profile" ||
+    normalizedFpMode === "bid_ask_profile";
+
+  const showBarShapeControl =
+    normalizedFpMode === "split_bid_ask" ||
+    normalizedFpMode === "delta" ||
+    normalizedFpMode === "delta_pct" ||
+    normalizedFpMode === "volume";
 
   return (
     <div
@@ -380,13 +403,45 @@ export const IndicatorSettingsModal: React.FC = () => {
               />
 
               <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Footprint Style</span>
+                <select
+                  value={normalizedFpMode}
+                  onChange={(e) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprint: {
+                        displayMode: e.target.value as FootprintDisplayMode,
+                      },
+                    })
+                  }
+                  className="w-52 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                >
+                  <option value="split_bid_ask">
+                    Split Bid | Ask (TradingView)
+                  </option>
+                  <option value="bid_ask_profile">
+                    Bid × Ask + Side Histogram
+                  </option>
+                  <option value="bid_ask_box">Bid × Ask Heatmap Box</option>
+                  <option value="delta_profile">Net Delta + Candle VP</option>
+                  <option value="delta">Net Delta Only</option>
+                  <option value="delta_pct">Delta % Only</option>
+                  <option value="volume">Total Volume Only</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between">
                 <span className="text-zinc-300">Layout Position</span>
-                {footprint.displayMode === "bid_ask" ? (
+                {isLockedPositionMode ? (
                   <div
-                    className="w-48 rounded border px-2.5 py-1 text-[11px] font-medium text-zinc-300"
+                    className="w-52 rounded border px-2.5 py-1 text-[11px] font-medium text-zinc-300"
                     style={inputStyle}
                   >
-                    Center thin candle (Bid | Candle | Ask)
+                    {normalizedFpMode === "split_bid_ask"
+                      ? "Center candle (Bid | Candle | Ask)"
+                      : normalizedFpMode === "delta_profile"
+                        ? "Center candle (Delta | Candle | VP)"
+                        : "Thin candle + Right Bid×Ask hist"}
                   </div>
                 ) : (
                   <select
@@ -398,57 +453,36 @@ export const IndicatorSettingsModal: React.FC = () => {
                         },
                       })
                     }
-                    className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                    className="w-52 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
                     style={inputStyle}
                   >
-                    <option value="right">
-                      Right of thin candle (DeepCharts)
-                    </option>
+                    <option value="right">Right of thin candle</option>
                     <option value="overlay">Overlay on candle</option>
                     <option value="left">Left of candle</option>
                   </select>
                 )}
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Display mode</span>
-                <select
-                  value={footprint.displayMode}
-                  onChange={(e) =>
-                    updateIndicatorInstance(activeInstanceId, {
-                      footprint: {
-                        displayMode: e.target.value as FootprintDisplayMode,
-                      },
-                    })
-                  }
-                  className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
-                  style={inputStyle}
-                >
-                  <option value="delta">Net Delta (DeepCharts)</option>
-                  <option value="bid_ask">Bid × Ask (Sell × Buy)</option>
-                  <option value="volume">Total Volume</option>
-                  <option value="delta_pct">Delta %</option>
-                </select>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Bar shape</span>
-                <select
-                  value={footprint.barStyle}
-                  onChange={(e) =>
-                    updateIndicatorInstance(activeInstanceId, {
-                      footprint: {
-                        barStyle: e.target.value as FootprintBarStyle,
-                      },
-                    })
-                  }
-                  className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
-                  style={inputStyle}
-                >
-                  <option value="histogram">Volume Histogram</option>
-                  <option value="box">Full Cell Box</option>
-                </select>
-              </div>
+              {showBarShapeControl && (
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">Bar Shape</span>
+                  <select
+                    value={footprint.barStyle}
+                    onChange={(e) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        footprint: {
+                          barStyle: e.target.value as FootprintBarStyle,
+                        },
+                      })
+                    }
+                    className="w-52 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                    style={inputStyle}
+                  >
+                    <option value="histogram">Volume Histogram</option>
+                    <option value="box">Full Cell Box</option>
+                  </select>
+                </div>
+              )}
 
               <div className="flex items-center justify-between">
                 <span className="text-zinc-300">
@@ -525,9 +559,10 @@ export const IndicatorSettingsModal: React.FC = () => {
               </div>
 
               <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Imbalance highlight</span>
+                <span className="text-zinc-300">Diagonal Imbalance</span>
                 <div className="flex items-center gap-2">
                   <select
+                    disabled={!footprint.showImbalance}
                     value={footprint.imbalanceRatio}
                     onChange={(e) =>
                       updateIndicatorInstance(activeInstanceId, {
@@ -536,7 +571,7 @@ export const IndicatorSettingsModal: React.FC = () => {
                         },
                       })
                     }
-                    className="rounded border px-2 py-1 font-mono text-[11px] text-zinc-100 outline-none"
+                    className="rounded border px-2 py-1 font-mono text-[11px] text-zinc-100 outline-none disabled:opacity-40"
                     style={inputStyle}
                   >
                     <option value={2}>200%</option>
@@ -573,8 +608,65 @@ export const IndicatorSettingsModal: React.FC = () => {
                 </div>
               </div>
 
+              {/* Stacked Imbalance Zones */}
               <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Candle Delta summary</span>
+                <span className="text-zinc-300">Stacked Imbalance Zones</span>
+                <ToggleSwitch
+                  checked={footprint.showStackedZones ?? true}
+                  onChange={(showStackedZones) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprint: { showStackedZones },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              {(footprint.showStackedZones ?? true) && (
+                <div className="flex items-center justify-between pl-2">
+                  <span className="text-zinc-400">
+                    Min Stack / Bars (0 = until touched)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <NumericInput
+                      value={footprint.stackedImbalanceCount ?? 3}
+                      min={2}
+                      max={8}
+                      onCommit={(val) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          footprint: {
+                            stackedImbalanceCount: Math.round(val),
+                          },
+                        })
+                      }
+                      className="w-12 rounded border px-2 py-1 font-mono text-[11px] text-zinc-100 outline-none"
+                      style={inputStyle}
+                      title="Minimum consecutive imbalances"
+                    />
+                    <NumericInput
+                      value={footprint.stackedZoneBars ?? 0}
+                      min={0}
+                      max={100}
+                      onCommit={(val) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          footprint: { stackedZoneBars: Math.round(val) },
+                        })
+                      }
+                      className="w-14 rounded border px-2 py-1 font-mono text-[11px] text-zinc-100 outline-none"
+                      style={inputStyle}
+                      title="Zone extension bars (0 = extend until price touch)"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Candle Footer Summary</span>
                 <div className="flex items-center gap-2">
                   <select
                     disabled={!footprint.showSummary}
@@ -603,6 +695,298 @@ export const IndicatorSettingsModal: React.FC = () => {
                     accentColor={theme.uiAccent}
                   />
                 </div>
+              </div>
+
+              {footprint.showSummary && (
+                <>
+                  <div className="flex items-center justify-between pl-2">
+                    <span className="text-zinc-400">
+                      Include Total Volume label (zoom)
+                    </span>
+                    <ToggleSwitch
+                      checked={footprint.showSummaryTotal ?? true}
+                      onChange={(showSummaryTotal) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          footprint: { showSummaryTotal },
+                        })
+                      }
+                      accentColor={theme.uiAccent}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between pl-2">
+                    <span className="text-zinc-400">Summary Box Mode</span>
+                    <select
+                      value={footprint.summaryBgMode ?? "delta"}
+                      onChange={(e) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          footprint: {
+                            summaryBgMode: e.target.value as "delta" | "solid",
+                          },
+                        })
+                      }
+                      className="w-40 rounded border px-2 py-1 text-[11px] text-zinc-100 outline-none"
+                      style={inputStyle}
+                    >
+                      <option value="delta">Delta (+Δ / -Δ Fill)</option>
+                      <option value="solid">Solid Custom Box</option>
+                    </select>
+                  </div>
+
+                  {(footprint.summaryBgMode ?? "delta") === "delta" ? (
+                    <div className="flex items-center justify-between pl-2">
+                      <span className="text-zinc-400">
+                        +Δ / -Δ Box Fill colors
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] text-zinc-400">+Δ</span>
+                        <TvColorPicker
+                          value={
+                            footprint.summaryBuyBgColor ?? footprint.buyColor
+                          }
+                          onChange={(summaryBuyBgColor) =>
+                            updateIndicatorInstance(activeInstanceId, {
+                              footprint: { summaryBuyBgColor },
+                            })
+                          }
+                        />
+                        <span className="text-[10px] text-zinc-400">-Δ</span>
+                        <TvColorPicker
+                          value={
+                            footprint.summarySellBgColor ?? footprint.sellColor
+                          }
+                          onChange={(summarySellBgColor) =>
+                            updateIndicatorInstance(activeInstanceId, {
+                              footprint: { summarySellBgColor },
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between pl-2">
+                      <span className="text-zinc-400">Solid Box Fill</span>
+                      <TvColorPicker
+                        value={footprint.summaryBgColor ?? "#131722"}
+                        onChange={(summaryBgColor) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            footprint: { summaryBgColor },
+                          })
+                        }
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between pl-2">
+                    <span className="text-zinc-400">Border / Text colors</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-zinc-400">Border</span>
+                      <TvColorPicker
+                        value={footprint.summaryBorderColor ?? "#2a2e39"}
+                        onChange={(summaryBorderColor) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            footprint: { summaryBorderColor },
+                          })
+                        }
+                      />
+                      <span className="text-[10px] text-zinc-400">Text</span>
+                      <TvColorPicker
+                        value={footprint.summaryTextColor ?? "#ffffff"}
+                        onChange={(summaryTextColor) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            footprint: { summaryTextColor },
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pl-2">
+                    <span className="text-zinc-400">Box Opacity (%)</span>
+                    <NumericInput
+                      value={footprint.summaryOpacity ?? 82}
+                      min={15}
+                      max={100}
+                      onCommit={(val) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          footprint: { summaryOpacity: Math.round(val) },
+                        })
+                      }
+                      className="w-20 rounded border px-2 py-1 font-mono text-[11px] text-zinc-100 outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          {/* =============================================================== */}
+          {/* 1B. FOOTPRINT STATISTICS TABLE SETTINGS (BOTTOM GRID)           */}
+          {/* =============================================================== */}
+          {activeInstance.id === "footprint_table" && (
+            <>
+              <div className="text-[11px] text-zinc-400">
+                Select rows to display in the bottom order flow table aligned
+                under each candle:
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Total Volume</span>
+                <ToggleSwitch
+                  checked={footprintTable.showVolume}
+                  onChange={(showVolume) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprintTable: { showVolume },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Buy Volume (Ask)</span>
+                <ToggleSwitch
+                  checked={footprintTable.showBuyVol}
+                  onChange={(showBuyVol) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprintTable: { showBuyVol },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Sell Volume (Bid)</span>
+                <ToggleSwitch
+                  checked={footprintTable.showSellVol}
+                  onChange={(showSellVol) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprintTable: { showSellVol },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Net Delta</span>
+                <ToggleSwitch
+                  checked={footprintTable.showDelta}
+                  onChange={(showDelta) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprintTable: { showDelta },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Delta %</span>
+                <ToggleSwitch
+                  checked={footprintTable.showDeltaPct}
+                  onChange={(showDeltaPct) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprintTable: { showDeltaPct },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Cumulative Delta (CVD)</span>
+                <ToggleSwitch
+                  checked={footprintTable.showCvd}
+                  onChange={(showCvd) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprintTable: { showCvd },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Trades Count</span>
+                <ToggleSwitch
+                  checked={footprintTable.showTrades}
+                  onChange={(showTrades) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprintTable: { showTrades },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Positive / Negative colors
+                </span>
+                <div className="flex items-center gap-2">
+                  <TvColorPicker
+                    value={footprintTable.buyColor}
+                    onChange={(buyColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        footprintTable: { buyColor },
+                      })
+                    }
+                  />
+                  <TvColorPicker
+                    value={footprintTable.sellColor}
+                    onChange={(sellColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        footprintTable: { sellColor },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Extreme +Δ / -Δ highlight</span>
+                <div className="flex items-center gap-2">
+                  <TvColorPicker
+                    value={footprintTable.extremeBuyColor}
+                    onChange={(extremeBuyColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        footprintTable: { extremeBuyColor },
+                      })
+                    }
+                  />
+                  <TvColorPicker
+                    value={footprintTable.extremeSellColor}
+                    onChange={(extremeSellColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        footprintTable: { extremeSellColor },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Cell Heatmap Opacity (%)</span>
+                <NumericInput
+                  value={footprintTable.opacity}
+                  min={25}
+                  max={100}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprintTable: { opacity: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
               </div>
             </>
           )}

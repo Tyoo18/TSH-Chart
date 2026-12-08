@@ -5,6 +5,7 @@ import type {
   ConnectionStatus,
   DeltaSettings,
   FootprintSettings,
+  FootprintTableSettings,
   IndicatorCategory,
   IndicatorId,
   IndicatorInstance,
@@ -13,6 +14,19 @@ import type {
   VolumeProfileSettings,
   VwapSettings,
 } from "../types/market";
+
+export interface SummaryBoxColorSettings {
+  summaryBgMode?: "delta" | "solid";
+  summaryBuyBgColor?: string;
+  summarySellBgColor?: string;
+  summaryBgColor?: string;
+  summaryBorderColor?: string;
+  summaryTextColor?: string;
+  summaryOpacity?: number;
+}
+
+export type ExtendedFootprintSettings = FootprintSettings &
+  SummaryBoxColorSettings;
 
 export const DEFAULT_TICK_SIZE: Record<string, number> = {
   BTCUSDT: 25,
@@ -113,10 +127,10 @@ export function getQuickTicks(
 }
 
 const THEME_STORAGE_KEY = "tsh-chart-settings-v4";
-const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v6";
+const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v7";
 const TICK_MAP_STORAGE_KEY = "tsh-chart-tick-map-v1";
 const BIG_TRADES_STORAGE_KEY = "tsh-chart-bigtrades-v4";
-const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v7";
+const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v9";
 const SAVED_COLORS_KEY = "tsh-chart-saved-colors-v1";
 const FAV_TIMEFRAMES_KEY = "tsh-chart-fav-timeframes-v1";
 const FAV_SYMBOLS_KEY = "tsh-chart-fav-symbols-v1";
@@ -148,7 +162,14 @@ export const ALL_INDICATOR_CATALOG: Array<{
     name: "Footprint Cluster",
     category: "orderflow",
     description:
-      "DeepCharts-style thin candle with Bid×Ask / Delta cluster & zoom values",
+      "Split Bid/Ask, Bid×Ask Histogram/Heatmap, Delta+VP & Stacked Imbalance Zones",
+  },
+  {
+    id: "footprint_table",
+    name: "Footprint Statistics Table",
+    category: "orderflow",
+    description:
+      "Bottom-pane order flow data grid (Volume, Buy/Sell, Delta, Delta%, CVD, Trades)",
   },
   {
     id: "big_trades",
@@ -211,10 +232,10 @@ export const DEFAULT_CHART_THEME: ChartThemeSettings = {
   uiAccent: "#2962ff",
 };
 
-export const DEFAULT_FOOTPRINT_SETTINGS: FootprintSettings = {
+export const DEFAULT_FOOTPRINT_SETTINGS: ExtendedFootprintSettings = {
   tickSize: DEFAULT_TICK_SIZE.XAUUSDT,
   position: "right",
-  displayMode: "bid_ask",
+  displayMode: "split_bid_ask",
   barStyle: "histogram",
   showNumbers: true,
   showPoc: true,
@@ -228,6 +249,33 @@ export const DEFAULT_FOOTPRINT_SETTINGS: FootprintSettings = {
   textColor: "#f4f4f5",
   showSummary: true,
   summaryPosition: "bottom",
+  showSummaryTotal: true,
+  summaryBgMode: "delta",
+  summaryBuyBgColor: "#06b6d4",
+  summarySellBgColor: "#f97316",
+  summaryBgColor: "#131722",
+  summaryBorderColor: "#2a2e39",
+  summaryTextColor: "#ffffff",
+  summaryOpacity: 82,
+  showStackedZones: true,
+  stackedImbalanceCount: 3,
+  stackedZoneBars: 0,
+  stackedZoneOpacity: 22,
+};
+
+export const DEFAULT_FOOTPRINT_TABLE_SETTINGS: FootprintTableSettings = {
+  showVolume: true,
+  showBuyVol: true,
+  showSellVol: true,
+  showDelta: true,
+  showDeltaPct: true,
+  showCvd: true,
+  showTrades: false,
+  buyColor: "#06b6d4",
+  sellColor: "#f97316",
+  extremeBuyColor: "#38bdf8",
+  extremeSellColor: "#e879f9",
+  opacity: 78,
 };
 
 export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
@@ -311,20 +359,35 @@ export const DEFAULT_VWAP_SETTINGS: VwapSettings = {
 export function formatIndicatorInstanceName(
   inst: Pick<
     IndicatorInstance,
-    "id" | "footprint" | "bigTrades" | "delta" | "volumeProfile" | "vwap"
+    | "id"
+    | "footprint"
+    | "footprintTable"
+    | "bigTrades"
+    | "delta"
+    | "volumeProfile"
+    | "vwap"
   >,
 ): string {
   if (inst.id === "footprint") {
     const fp = inst.footprint ?? DEFAULT_FOOTPRINT_SETTINGS;
     const modeLabel =
-      fp.displayMode === "bid_ask"
-        ? "Bid×Ask"
-        : fp.displayMode === "delta"
-          ? "Delta"
-          : fp.displayMode === "delta_pct"
-            ? "Delta%"
-            : "Vol";
+      fp.displayMode === "split_bid_ask" || fp.displayMode === "bid_ask"
+        ? "Split Bid|Ask"
+        : fp.displayMode === "bid_ask_profile"
+          ? "Bid×Ask + Hist"
+          : fp.displayMode === "bid_ask_box"
+            ? "Bid×Ask Box"
+            : fp.displayMode === "delta_profile"
+              ? "Delta + VP"
+              : fp.displayMode === "delta"
+                ? "Delta"
+                : fp.displayMode === "delta_pct"
+                  ? "Delta%"
+                  : "Vol";
     return `Footprint: ${modeLabel} (${fp.tickSize})`;
+  }
+  if (inst.id === "footprint_table") {
+    return "Footprint Statistics Table";
   }
   if (inst.id === "big_trades") {
     const bt = inst.bigTrades ?? DEFAULT_BIG_TRADES_SETTINGS;
@@ -364,7 +427,7 @@ function createDefaultInstance(
   referencePrice?: number,
 ): IndicatorInstance {
   if (id === "footprint") {
-    const footprint: FootprintSettings = {
+    const footprint: ExtendedFootprintSettings = {
       ...DEFAULT_FOOTPRINT_SETTINGS,
       tickSize: getDefaultTickSize(symbol, referencePrice),
     };
@@ -374,6 +437,18 @@ function createDefaultInstance(
       name: formatIndicatorInstanceName({ id, footprint }),
       visible: true,
       footprint,
+    };
+  }
+  if (id === "footprint_table") {
+    const footprintTable: FootprintTableSettings = {
+      ...DEFAULT_FOOTPRINT_TABLE_SETTINGS,
+    };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, footprintTable }),
+      visible: true,
+      footprintTable,
     };
   }
   if (id === "big_trades") {
@@ -424,35 +499,8 @@ function createDefaultInstance(
   };
 }
 
-const DEFAULT_ACTIVE_INDICATORS: IndicatorInstance[] = [
-  {
-    instanceId: "footprint-default",
-    id: "footprint",
-    name: formatIndicatorInstanceName({
-      id: "footprint",
-      footprint: DEFAULT_FOOTPRINT_SETTINGS,
-    }),
-    visible: true,
-    footprint: { ...DEFAULT_FOOTPRINT_SETTINGS },
-  },
-  {
-    instanceId: "big_trades-default",
-    id: "big_trades",
-    name: formatIndicatorInstanceName({
-      id: "big_trades",
-      bigTrades: DEFAULT_BIG_TRADES_SETTINGS,
-    }),
-    visible: true,
-    bigTrades: { ...DEFAULT_BIG_TRADES_SETTINGS },
-  },
-  {
-    instanceId: "delta-default",
-    id: "delta",
-    name: "Volume Delta",
-    visible: true,
-    delta: { ...DEFAULT_DELTA_SETTINGS },
-  },
-];
+// Default kosong (Indicators 0) saat pertama kali buka chart bersih
+const DEFAULT_ACTIVE_INDICATORS: IndicatorInstance[] = [];
 
 const DEFAULT_SAVED_COLORS = [
   "#00e600",
@@ -516,7 +564,7 @@ interface TerminalState {
 
   indicators: IndicatorInstance[];
   theme: ChartThemeSettings;
-  footprint: FootprintSettings;
+  footprint: ExtendedFootprintSettings;
   tickSizeBySymbol: Record<string, number>;
   bigTrades: BigTradesSettings;
   savedColors: string[];
@@ -538,7 +586,8 @@ interface TerminalState {
   updateIndicatorInstance: (
     instanceId: string,
     payload: {
-      footprint?: Partial<FootprintSettings>;
+      footprint?: Partial<ExtendedFootprintSettings>;
+      footprintTable?: Partial<FootprintTableSettings>;
       bigTrades?: Partial<BigTradesSettings>;
       delta?: Partial<DeltaSettings>;
       volumeProfile?: Partial<VolumeProfileSettings>;
@@ -553,8 +602,8 @@ interface TerminalState {
 
   updateTheme: (partial: Partial<ChartThemeSettings>) => void;
   replaceTheme: (next: ChartThemeSettings) => void;
-  updateFootprint: (partial: Partial<FootprintSettings>) => void;
-  replaceFootprint: (next: FootprintSettings) => void;
+  updateFootprint: (partial: Partial<ExtendedFootprintSettings>) => void;
+  replaceFootprint: (next: ExtendedFootprintSettings) => void;
   updateBigTrades: (partial: Partial<BigTradesSettings>) => void;
   replaceBigTrades: (next: BigTradesSettings) => void;
   addSavedColor: (color: string) => void;
@@ -566,7 +615,7 @@ const initialTickMap = loadJson<Record<string, number>>(
   TICK_MAP_STORAGE_KEY,
   {},
 );
-const rawInitialFootprint = loadJson(
+const rawInitialFootprint = loadJson<ExtendedFootprintSettings>(
   FOOTPRINT_STORAGE_KEY,
   DEFAULT_FOOTPRINT_SETTINGS,
 );
@@ -574,7 +623,7 @@ const safeInitialTick = sanitizeTickForSymbol(
   INITIAL_SYMBOL,
   initialTickMap[INITIAL_SYMBOL] ?? rawInitialFootprint.tickSize,
 );
-const initialFootprint: FootprintSettings = {
+const initialFootprint: ExtendedFootprintSettings = {
   ...rawInitialFootprint,
   tickSize: safeInitialTick,
 };
@@ -591,7 +640,7 @@ function loadInitialIndicators(): IndicatorInstance[] {
     .map((item, idx) => {
       const instanceId = item.instanceId || `${item.id}-migrated-${idx}`;
       if (item.id === "footprint") {
-        const fp: FootprintSettings = {
+        const fp: ExtendedFootprintSettings = {
           ...DEFAULT_FOOTPRINT_SETTINGS,
           ...(item.footprint ?? initialFootprint),
           tickSize: sanitizeTickForSymbol(
@@ -604,6 +653,18 @@ function loadInitialIndicators(): IndicatorInstance[] {
           instanceId,
           footprint: fp,
           name: formatIndicatorInstanceName({ id: "footprint", footprint: fp }),
+        };
+      }
+      if (item.id === "footprint_table") {
+        const ft: FootprintTableSettings = {
+          ...DEFAULT_FOOTPRINT_TABLE_SETTINGS,
+          ...(item.footprintTable ?? {}),
+        };
+        return {
+          ...item,
+          instanceId,
+          footprintTable: ft,
+          name: "Footprint Statistics Table",
         };
       }
       if (item.id === "big_trades") {
@@ -664,7 +725,7 @@ function loadInitialIndicators(): IndicatorInstance[] {
       };
     });
 
-  return sanitized.length > 0 ? sanitized : DEFAULT_ACTIVE_INDICATORS;
+  return sanitized;
 }
 
 const initialIndicators = loadInitialIndicators();
@@ -685,8 +746,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   indicators: initialIndicators,
   theme: loadJson(THEME_STORAGE_KEY, DEFAULT_CHART_THEME),
   footprint:
-    initialIndicators.find((i) => i.id === "footprint")?.footprint ??
-    initialFootprint,
+    (initialIndicators.find((i) => i.id === "footprint")
+      ?.footprint as ExtendedFootprintSettings) ?? initialFootprint,
   tickSizeBySymbol: {
     ...initialTickMap,
     [INITIAL_SYMBOL]: safeInitialTick,
@@ -812,7 +873,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       saveJson(INDICATORS_STORAGE_KEY, next);
       return {
         indicators: next,
-        footprint: newInst.footprint ?? s.footprint,
+        footprint:
+          (newInst.footprint as ExtendedFootprintSettings) ?? s.footprint,
         bigTrades: newInst.bigTrades ?? s.bigTrades,
       };
     });
@@ -849,7 +911,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         if (ind.instanceId !== instanceId) return ind;
 
         if (ind.id === "footprint" && payload.footprint) {
-          const updatedFp: FootprintSettings = {
+          const updatedFp: ExtendedFootprintSettings = {
             ...(ind.footprint ?? s.footprint),
             ...payload.footprint,
           };
@@ -867,6 +929,17 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
               id: "footprint",
               footprint: updatedFp,
             }),
+          };
+        }
+
+        if (ind.id === "footprint_table" && payload.footprintTable) {
+          const updatedFt: FootprintTableSettings = {
+            ...(ind.footprintTable ?? DEFAULT_FOOTPRINT_TABLE_SETTINGS),
+            ...payload.footprintTable,
+          };
+          return {
+            ...ind,
+            footprintTable: updatedFt,
           };
         }
 
@@ -952,7 +1025,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
 
       const nextIndicators = s.indicators.map((ind) => {
         if (ind.instanceId !== instanceId) return ind;
-        if (snapshot.footprint) nextFp = snapshot.footprint;
+        if (snapshot.footprint)
+          nextFp = snapshot.footprint as ExtendedFootprintSettings;
         if (snapshot.bigTrades) nextBt = snapshot.bigTrades;
         return snapshot;
       });
@@ -976,7 +1050,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       const nextIndicators = s.indicators.map((ind) => {
         if (ind.instanceId !== instanceId) return ind;
         const fresh = createDefaultInstance(ind.id, s.symbol);
-        if (fresh.footprint) nextFp = fresh.footprint;
+        if (fresh.footprint)
+          nextFp = fresh.footprint as ExtendedFootprintSettings;
         if (fresh.bigTrades) nextBt = fresh.bigTrades;
         return {
           ...fresh,
