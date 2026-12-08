@@ -272,10 +272,21 @@ export const DEFAULT_VOLUME_PROFILE_SETTINGS: VolumeProfileSettings = {
   valueAreaPct: 70,
   showPoc: true,
   pocColor: "#facc15",
+  pocLineStyle: "solid",
+  pocLineWidth: 2,
   extendNakedPoc: true,
   showValueArea: true,
   vahColor: "#38bdf8",
+  vahLineStyle: "dashed",
+  vahLineWidth: 1,
   valColor: "#38bdf8",
+  valLineStyle: "dashed",
+  valLineWidth: 1,
+  splitUpDown: true,
+  upVolumeColor: "#26a69a",
+  downVolumeColor: "#ef5350",
+  vaUpColor: "#00e676",
+  vaDownColor: "#ff5252",
   volumeColor: "#3f3f46",
   vaVolumeColor: "#2962ff",
   buyColor: "#06b6d4",
@@ -1026,16 +1037,10 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         tickSizeBySymbol: nextTickMap,
       };
     }),
-  replaceFootprint: (next) =>
-    set((s) => {
-      const nextTickMap = {
-        ...s.tickSizeBySymbol,
-        [s.symbol]: next.tickSize,
-      };
-      saveJson(FOOTPRINT_STORAGE_KEY, next);
-      saveJson(TICK_MAP_STORAGE_KEY, nextTickMap);
-      return { footprint: next, tickSizeBySymbol: nextTickMap };
-    }),
+  replaceFootprint: (next) => {
+    saveJson(FOOTPRINT_STORAGE_KEY, next);
+    set({ footprint: next });
+  },
 
   updateBigTrades: (partial) =>
     set((s) => {

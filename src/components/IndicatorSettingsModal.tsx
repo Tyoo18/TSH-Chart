@@ -10,6 +10,7 @@ import {
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type {
+  BigTradesDisplayRange,
   BigTradesInputMode,
   BigTradesMarkerShape,
   FootprintBarStyle,
@@ -17,6 +18,7 @@ import type {
   FootprintPosition,
   FootprintSummaryPosition,
   IndicatorInstance,
+  LineStyleType,
   VolumeProfileAlign,
   VolumeProfileDisplayMode,
   VolumeProfilePeriod,
@@ -55,6 +57,100 @@ const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
     />
   </button>
 );
+
+interface NumericInputProps {
+  value: number;
+  onCommit: (next: number) => void;
+  min?: number;
+  max?: number;
+  step?: string;
+  disabled?: boolean;
+  title?: string;
+  className?: string;
+  style?: React.CSSProperties;
+}
+
+const NumericInput: React.FC<NumericInputProps> = ({
+  value,
+  onCommit,
+  min,
+  max,
+  step = "any",
+  disabled = false,
+  title,
+  className = "",
+  style,
+}) => {
+  const [text, setText] = useState<string>(String(value));
+  const [isFocused, setIsFocused] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isFocused) {
+      setText(String(value));
+    }
+  }, [value, isFocused]);
+
+  const clampAndCommit = (raw: string) => {
+    const normalized = raw.replace(",", ".").trim();
+    if (normalized === "" || normalized === "-" || normalized === ".") {
+      setText(String(value));
+      return;
+    }
+    const parsed = parseFloat(normalized);
+    if (!Number.isFinite(parsed)) {
+      setText(String(value));
+      return;
+    }
+    let finalVal = parsed;
+    if (min !== undefined && finalVal < min) finalVal = min;
+    if (max !== undefined && finalVal > max) finalVal = max;
+    setText(String(finalVal));
+    onCommit(finalVal);
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      step={step}
+      disabled={disabled}
+      title={title}
+      value={text}
+      onFocus={() => setIsFocused(true)}
+      onChange={(e) => {
+        const nextRaw = e.target.value;
+        setText(nextRaw);
+        const normalized = nextRaw.replace(",", ".").trim();
+        if (
+          normalized !== "" &&
+          !normalized.endsWith(".") &&
+          normalized !== "-"
+        ) {
+          const parsed = parseFloat(normalized);
+          if (Number.isFinite(parsed)) {
+            if (
+              (min === undefined || parsed >= min) &&
+              (max === undefined || parsed <= max)
+            ) {
+              onCommit(parsed);
+            }
+          }
+        }
+      }}
+      onBlur={() => {
+        setIsFocused(false);
+        clampAndCommit(text);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
+        }
+      }}
+      className={className}
+      style={style}
+    />
+  );
+};
 
 export const IndicatorSettingsModal: React.FC = () => {
   const activeInstanceId = useTerminalStore((s) => s.activeIndicatorModal);
@@ -235,19 +331,14 @@ export const IndicatorSettingsModal: React.FC = () => {
                   <span className="font-medium text-zinc-200">
                     Tick Size (Row Grouping)
                   </span>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0.00001"
+                  <NumericInput
                     value={footprint.tickSize}
-                    onChange={(e) => {
-                      const val = parseFloat(e.target.value);
-                      if (Number.isFinite(val) && val > 0) {
-                        updateIndicatorInstance(activeInstanceId, {
-                          footprint: { tickSize: val },
-                        });
-                      }
-                    }}
+                    min={0.00001}
+                    onCommit={(val) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        footprint: { tickSize: val },
+                      })
+                    }
                     className="w-28 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
                     style={inputStyle}
                   />
@@ -524,6 +615,57 @@ export const IndicatorSettingsModal: React.FC = () => {
               {btTab === "data" && (
                 <>
                   <div className="flex items-center justify-between">
+                    <span className="text-zinc-300">Display range</span>
+                    <select
+                      value={bigTrades.displayRange ?? "recent_candles"}
+                      onChange={(e) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          bigTrades: {
+                            displayRange: e.target
+                              .value as BigTradesDisplayRange,
+                          },
+                        })
+                      }
+                      className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                      style={inputStyle}
+                    >
+                      <option value="recent_candles">
+                        Last N candles (Clean)
+                      </option>
+                      <option value="current_session">
+                        Current session (07:00 WIB)
+                      </option>
+                      <option value="all">All loaded history</option>
+                    </select>
+                  </div>
+
+                  {(bigTrades.displayRange ?? "recent_candles") ===
+                    "recent_candles" && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-300">
+                        Visible recent candles
+                      </span>
+                      <NumericInput
+                        value={bigTrades.lookbackCandles ?? 80}
+                        min={5}
+                        max={500}
+                        onCommit={(val) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            bigTrades: { lookbackCandles: Math.round(val) },
+                          })
+                        }
+                        className="w-32 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                        style={inputStyle}
+                      />
+                    </div>
+                  )}
+
+                  <div
+                    className="border-t pt-3"
+                    style={{ borderColor: theme.uiBorder }}
+                  />
+
+                  <div className="flex items-center justify-between">
                     <span className="text-zinc-300">Filter unit mode</span>
                     <select
                       value={bigTrades.inputMode}
@@ -534,7 +676,7 @@ export const IndicatorSettingsModal: React.FC = () => {
                           },
                         })
                       }
-                      className="w-44 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                      className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
                       style={inputStyle}
                     >
                       <option value="base">
@@ -544,43 +686,71 @@ export const IndicatorSettingsModal: React.FC = () => {
                     </select>
                   </div>
 
-                  <div className="flex items-center justify-between">
-                    <span className="text-zinc-300">Minimum trade size</span>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.0001"
-                      value={bigTrades.filterMin}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        if (Number.isFinite(val) && val > 0) {
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-300">Minimum trade size</span>
+                      <NumericInput
+                        value={bigTrades.filterMin}
+                        min={0.0001}
+                        onCommit={(val) =>
                           updateIndicatorInstance(activeInstanceId, {
                             bigTrades: { filterMin: val },
-                          });
+                          })
                         }
-                      }}
-                      className="w-32 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
-                      style={inputStyle}
-                    />
+                        className="w-32 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                        style={inputStyle}
+                      />
+                    </div>
+                    <div className="flex justify-end gap-1.5">
+                      {(bigTrades.inputMode === "quote_usd"
+                        ? [100000, 250000, 500000, 1000000]
+                        : [50, 100, 120, 150, 200]
+                      ).map((preset) => {
+                        const isSelected =
+                          Math.abs(bigTrades.filterMin - preset) < 1e-6;
+                        const label =
+                          bigTrades.inputMode === "quote_usd"
+                            ? `$${preset / 1000}k`
+                            : String(preset);
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              updateIndicatorInstance(activeInstanceId, {
+                                bigTrades: { filterMin: preset },
+                              })
+                            }
+                            className="rounded border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors"
+                            style={{
+                              backgroundColor: isSelected
+                                ? theme.uiAccent
+                                : theme.uiElevated,
+                              borderColor: isSelected
+                                ? theme.uiAccent
+                                : theme.uiBorder,
+                              color: isSelected ? "#ffffff" : "#d4d4d8",
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between">
                     <span className="text-zinc-300">
                       Max filter (0 = unlimited)
                     </span>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
+                    <NumericInput
                       value={bigTrades.filterMax}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        if (Number.isFinite(val) && val >= 0) {
-                          updateIndicatorInstance(activeInstanceId, {
-                            bigTrades: { filterMax: val },
-                          });
-                        }
-                      }}
+                      min={0}
+                      onCommit={(val) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          bigTrades: { filterMax: val },
+                        })
+                      }
                       className="w-32 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
                       style={inputStyle}
                     />
@@ -590,20 +760,15 @@ export const IndicatorSettingsModal: React.FC = () => {
                     <span className="text-zinc-300">
                       Size scaling sensitivity (StdDev)
                     </span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      max="10"
+                    <NumericInput
                       value={bigTrades.stdDev}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        if (Number.isFinite(val) && val >= 0.5) {
-                          updateIndicatorInstance(activeInstanceId, {
-                            bigTrades: { stdDev: val },
-                          });
-                        }
-                      }}
+                      min={0.5}
+                      max={10}
+                      onCommit={(val) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          bigTrades: { stdDev: val },
+                        })
+                      }
                       className="w-32 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
                       style={inputStyle}
                     />
@@ -672,31 +837,25 @@ export const IndicatorSettingsModal: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <span className="text-zinc-300">Min / Max radius (px)</span>
                     <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min="3"
-                        max="40"
+                      <NumericInput
                         value={bigTrades.minSize}
-                        onChange={(e) =>
+                        min={3}
+                        max={40}
+                        onCommit={(val) =>
                           updateIndicatorInstance(activeInstanceId, {
-                            bigTrades: {
-                              minSize: Math.max(3, Number(e.target.value)),
-                            },
+                            bigTrades: { minSize: Math.round(val) },
                           })
                         }
                         className="w-16 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
                         style={inputStyle}
                       />
-                      <input
-                        type="number"
-                        min="6"
-                        max="80"
+                      <NumericInput
                         value={bigTrades.maxSize}
-                        onChange={(e) =>
+                        min={6}
+                        max={80}
+                        onCommit={(val) =>
                           updateIndicatorInstance(activeInstanceId, {
-                            bigTrades: {
-                              maxSize: Math.max(6, Number(e.target.value)),
-                            },
+                            bigTrades: { maxSize: Math.round(val) },
                           })
                         }
                         className="w-16 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
@@ -816,16 +975,13 @@ export const IndicatorSettingsModal: React.FC = () => {
                     <span className="text-zinc-300">
                       Zone length (bars, 0 = full right)
                     </span>
-                    <input
-                      type="number"
-                      min="0"
-                      max="200"
+                    <NumericInput
                       value={bigTrades.zoneBars}
-                      onChange={(e) =>
+                      min={0}
+                      max={200}
+                      onCommit={(val) =>
                         updateIndicatorInstance(activeInstanceId, {
-                          bigTrades: {
-                            zoneBars: Math.max(0, Number(e.target.value)),
-                          },
+                          bigTrades: { zoneBars: Math.round(val) },
                         })
                       }
                       className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
@@ -835,19 +991,13 @@ export const IndicatorSettingsModal: React.FC = () => {
 
                   <div className="flex items-center justify-between">
                     <span className="text-zinc-300">Zone opacity (%)</span>
-                    <input
-                      type="number"
-                      min="5"
-                      max="90"
+                    <NumericInput
                       value={bigTrades.zoneOpacity}
-                      onChange={(e) =>
+                      min={5}
+                      max={90}
+                      onCommit={(val) =>
                         updateIndicatorInstance(activeInstanceId, {
-                          bigTrades: {
-                            zoneOpacity: Math.max(
-                              5,
-                              Math.min(90, Number(e.target.value)),
-                            ),
-                          },
+                          bigTrades: { zoneOpacity: Math.round(val) },
                         })
                       }
                       className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
@@ -878,7 +1028,7 @@ export const IndicatorSettingsModal: React.FC = () => {
                   className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
                   style={inputStyle}
                 >
-                  <option value="daily">Daily (UTC Session)</option>
+                  <option value="daily">Daily (00:00 UTC / 07:00 WIB)</option>
                   <option value="weekly">Weekly (Monday Reset)</option>
                   <option value="monthly">Monthly</option>
                 </select>
@@ -899,10 +1049,10 @@ export const IndicatorSettingsModal: React.FC = () => {
                   style={inputStyle}
                 >
                   <option value="volume_delta_side">
-                    Total Vol + Delta Side-by-Side
+                    Delta ◀ | ▶ Volume (DeepChart)
                   </option>
-                  <option value="volume">Total Volume</option>
-                  <option value="bid_ask">Bid × Ask Split</option>
+                  <option value="volume">Total Volume (Up/Down)</option>
+                  <option value="bid_ask">Bid ◀ | ▶ Ask Split</option>
                   <option value="delta">Net Delta Profile</option>
                 </select>
               </div>
@@ -929,19 +1079,14 @@ export const IndicatorSettingsModal: React.FC = () => {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-zinc-300">Row Tick Size</span>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0.00001"
+                  <NumericInput
                     value={volumeProfile.tickSize}
-                    onChange={(e) => {
-                      const val = parseFloat(e.target.value);
-                      if (Number.isFinite(val) && val > 0) {
-                        updateIndicatorInstance(activeInstanceId, {
-                          volumeProfile: { tickSize: val },
-                        });
-                      }
-                    }}
+                    min={0.00001}
+                    onCommit={(val) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { tickSize: val },
+                      })
+                    }
                     className="w-28 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
                     style={inputStyle}
                   />
@@ -980,38 +1125,26 @@ export const IndicatorSettingsModal: React.FC = () => {
               <div className="flex items-center justify-between">
                 <span className="text-zinc-300">Width % / Value Area %</span>
                 <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min="15"
-                    max="85"
+                  <NumericInput
                     value={volumeProfile.widthPct}
-                    onChange={(e) =>
+                    min={15}
+                    max={85}
+                    onCommit={(val) =>
                       updateIndicatorInstance(activeInstanceId, {
-                        volumeProfile: {
-                          widthPct: Math.max(
-                            15,
-                            Math.min(85, Number(e.target.value)),
-                          ),
-                        },
+                        volumeProfile: { widthPct: Math.round(val) },
                       })
                     }
                     className="w-16 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
                     style={inputStyle}
                     title="Profile width percentage"
                   />
-                  <input
-                    type="number"
-                    min="50"
-                    max="90"
+                  <NumericInput
                     value={volumeProfile.valueAreaPct}
-                    onChange={(e) =>
+                    min={50}
+                    max={90}
+                    onCommit={(val) =>
                       updateIndicatorInstance(activeInstanceId, {
-                        volumeProfile: {
-                          valueAreaPct: Math.max(
-                            50,
-                            Math.min(90, Number(e.target.value)),
-                          ),
-                        },
+                        volumeProfile: { valueAreaPct: Math.round(val) },
                       })
                     }
                     className="w-16 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
@@ -1026,9 +1159,10 @@ export const IndicatorSettingsModal: React.FC = () => {
                 style={{ borderColor: theme.uiBorder }}
               />
 
+              {/* POC Line Settings */}
               <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Point of Control (POC)</span>
-                <div className="flex items-center gap-2">
+                <span className="text-zinc-300">POC Line</span>
+                <div className="flex items-center gap-1.5">
                   <TvColorPicker
                     value={volumeProfile.pocColor}
                     onChange={(pocColor) =>
@@ -1036,6 +1170,37 @@ export const IndicatorSettingsModal: React.FC = () => {
                         volumeProfile: { pocColor },
                       })
                     }
+                  />
+                  <select
+                    disabled={!volumeProfile.showPoc}
+                    value={volumeProfile.pocLineStyle ?? "solid"}
+                    onChange={(e) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: {
+                          pocLineStyle: e.target.value as LineStyleType,
+                        },
+                      })
+                    }
+                    className="rounded border px-1.5 py-1 text-[11px] text-zinc-100 outline-none disabled:opacity-40"
+                    style={inputStyle}
+                  >
+                    <option value="solid">Solid</option>
+                    <option value="dashed">Dashed</option>
+                    <option value="dotted">Dotted</option>
+                  </select>
+                  <NumericInput
+                    disabled={!volumeProfile.showPoc}
+                    value={volumeProfile.pocLineWidth ?? 2}
+                    min={1}
+                    max={5}
+                    onCommit={(val) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { pocLineWidth: Math.round(val) },
+                      })
+                    }
+                    className="w-11 rounded border px-1.5 py-1 font-mono text-[11px] text-zinc-100 outline-none disabled:opacity-40"
+                    style={inputStyle}
+                    title="POC line width"
                   />
                   <ToggleSwitch
                     checked={volumeProfile.showPoc}
@@ -1064,64 +1229,215 @@ export const IndicatorSettingsModal: React.FC = () => {
                 />
               </div>
 
+              {/* VAH & VAL Line Settings */}
               <div className="flex items-center justify-between">
-                <span className="text-zinc-300">
-                  Value Area Lines (VAH / VAL)
-                </span>
-                <div className="flex items-center gap-2">
-                  <TvColorPicker
-                    value={volumeProfile.vahColor}
-                    onChange={(vahColor) =>
-                      updateIndicatorInstance(activeInstanceId, {
-                        volumeProfile: { vahColor },
-                      })
-                    }
-                  />
-                  <TvColorPicker
-                    value={volumeProfile.valColor}
-                    onChange={(valColor) =>
-                      updateIndicatorInstance(activeInstanceId, {
-                        volumeProfile: { valColor },
-                      })
-                    }
-                  />
+                <span className="text-zinc-300">Show Value Area Lines</span>
+                <ToggleSwitch
+                  checked={volumeProfile.showValueArea}
+                  onChange={(showValueArea) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      volumeProfile: { showValueArea },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              {volumeProfile.showValueArea && (
+                <>
+                  <div className="flex items-center justify-between pl-2">
+                    <span className="text-zinc-400">VAH Line</span>
+                    <div className="flex items-center gap-1.5">
+                      <TvColorPicker
+                        value={volumeProfile.vahColor}
+                        onChange={(vahColor) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: { vahColor },
+                          })
+                        }
+                      />
+                      <select
+                        value={volumeProfile.vahLineStyle ?? "dashed"}
+                        onChange={(e) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: {
+                              vahLineStyle: e.target.value as LineStyleType,
+                            },
+                          })
+                        }
+                        className="rounded border px-1.5 py-1 text-[11px] text-zinc-100 outline-none"
+                        style={inputStyle}
+                      >
+                        <option value="solid">Solid</option>
+                        <option value="dashed">Dashed</option>
+                        <option value="dotted">Dotted</option>
+                      </select>
+                      <NumericInput
+                        value={volumeProfile.vahLineWidth ?? 1}
+                        min={1}
+                        max={5}
+                        onCommit={(val) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: { vahLineWidth: Math.round(val) },
+                          })
+                        }
+                        className="w-11 rounded border px-1.5 py-1 font-mono text-[11px] text-zinc-100 outline-none"
+                        style={inputStyle}
+                        title="VAH line width"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pl-2">
+                    <span className="text-zinc-400">VAL Line</span>
+                    <div className="flex items-center gap-1.5">
+                      <TvColorPicker
+                        value={volumeProfile.valColor}
+                        onChange={(valColor) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: { valColor },
+                          })
+                        }
+                      />
+                      <select
+                        value={volumeProfile.valLineStyle ?? "dashed"}
+                        onChange={(e) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: {
+                              valLineStyle: e.target.value as LineStyleType,
+                            },
+                          })
+                        }
+                        className="rounded border px-1.5 py-1 text-[11px] text-zinc-100 outline-none"
+                        style={inputStyle}
+                      >
+                        <option value="solid">Solid</option>
+                        <option value="dashed">Dashed</option>
+                        <option value="dotted">Dotted</option>
+                      </select>
+                      <NumericInput
+                        value={volumeProfile.valLineWidth ?? 1}
+                        min={1}
+                        max={5}
+                        onCommit={(val) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: { valLineWidth: Math.round(val) },
+                          })
+                        }
+                        className="w-11 rounded border px-1.5 py-1 font-mono text-[11px] text-zinc-100 outline-none"
+                        style={inputStyle}
+                        title="VAL line width"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              {/* Volume & Value Area Fill Colors */}
+              {volumeProfile.displayMode === "volume" && (
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Split Up / Down Volume colors
+                  </span>
                   <ToggleSwitch
-                    checked={volumeProfile.showValueArea}
-                    onChange={(showValueArea) =>
+                    checked={volumeProfile.splitUpDown ?? true}
+                    onChange={(splitUpDown) =>
                       updateIndicatorInstance(activeInstanceId, {
-                        volumeProfile: { showValueArea },
+                        volumeProfile: { splitUpDown },
                       })
                     }
                     accentColor={theme.uiAccent}
                   />
                 </div>
-              </div>
+              )}
 
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-300">
-                  Volume / Value Area fill colors
-                </span>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-zinc-400">Vol</span>
-                  <TvColorPicker
-                    value={volumeProfile.volumeColor}
-                    onChange={(volumeColor) =>
-                      updateIndicatorInstance(activeInstanceId, {
-                        volumeProfile: { volumeColor },
-                      })
-                    }
-                  />
-                  <span className="text-[10px] text-zinc-400">VA</span>
-                  <TvColorPicker
-                    value={volumeProfile.vaVolumeColor}
-                    onChange={(vaVolumeColor) =>
-                      updateIndicatorInstance(activeInstanceId, {
-                        volumeProfile: { vaVolumeColor },
-                      })
-                    }
-                  />
+              {volumeProfile.displayMode === "volume" &&
+              (volumeProfile.splitUpDown ?? true) ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-zinc-300">
+                      Up / Down Volume (outside VA)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-zinc-400">Up</span>
+                      <TvColorPicker
+                        value={volumeProfile.upVolumeColor ?? "#26a69a"}
+                        onChange={(upVolumeColor) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: { upVolumeColor },
+                          })
+                        }
+                      />
+                      <span className="text-[10px] text-zinc-400">Down</span>
+                      <TvColorPicker
+                        value={volumeProfile.downVolumeColor ?? "#ef5350"}
+                        onChange={(downVolumeColor) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: { downVolumeColor },
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-zinc-300">
+                      Value Area Up / Value Area Down
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-zinc-400">VA Up</span>
+                      <TvColorPicker
+                        value={volumeProfile.vaUpColor ?? "#00e676"}
+                        onChange={(vaUpColor) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: { vaUpColor },
+                          })
+                        }
+                      />
+                      <span className="text-[10px] text-zinc-400">VA Dn</span>
+                      <TvColorPicker
+                        value={volumeProfile.vaDownColor ?? "#ff5252"}
+                        onChange={(vaDownColor) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: { vaDownColor },
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Volume / Value Area fill colors
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-zinc-400">Vol</span>
+                    <TvColorPicker
+                      value={volumeProfile.volumeColor}
+                      onChange={(volumeColor) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          volumeProfile: { volumeColor },
+                        })
+                      }
+                    />
+                    <span className="text-[10px] text-zinc-400">VA</span>
+                    <TvColorPicker
+                      value={volumeProfile.vaVolumeColor}
+                      onChange={(vaVolumeColor) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          volumeProfile: { vaVolumeColor },
+                        })
+                      }
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="flex items-center justify-between">
                 <span className="text-zinc-300">
@@ -1149,19 +1465,13 @@ export const IndicatorSettingsModal: React.FC = () => {
 
               <div className="flex items-center justify-between">
                 <span className="text-zinc-300">Fill Opacity (%)</span>
-                <input
-                  type="number"
-                  min="10"
-                  max="95"
+                <NumericInput
                   value={volumeProfile.opacity}
-                  onChange={(e) =>
+                  min={10}
+                  max={95}
+                  onCommit={(val) =>
                     updateIndicatorInstance(activeInstanceId, {
-                      volumeProfile: {
-                        opacity: Math.max(
-                          10,
-                          Math.min(95, Number(e.target.value)),
-                        ),
-                      },
+                      volumeProfile: { opacity: Math.round(val) },
                     })
                   }
                   className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
@@ -1200,10 +1510,10 @@ export const IndicatorSettingsModal: React.FC = () => {
                       vwap: { period: e.target.value as VwapPeriod },
                     })
                   }
-                  className="w-44 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                  className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
                   style={inputStyle}
                 >
-                  <option value="daily">Daily (UTC Reset)</option>
+                  <option value="daily">Daily (00:00 UTC / 07:00 WIB)</option>
                   <option value="weekly">Weekly (Monday Reset)</option>
                   <option value="monthly">Monthly</option>
                 </select>
@@ -1218,7 +1528,7 @@ export const IndicatorSettingsModal: React.FC = () => {
                       vwap: { source: e.target.value as VwapSource },
                     })
                   }
-                  className="w-44 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                  className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
                   style={inputStyle}
                 >
                   <option value="hlc3">HLC3 (Typical Price)</option>
@@ -1238,19 +1548,13 @@ export const IndicatorSettingsModal: React.FC = () => {
                       })
                     }
                   />
-                  <input
-                    type="number"
-                    min="1"
-                    max="5"
+                  <NumericInput
                     value={vwap.lineWidth}
-                    onChange={(e) =>
+                    min={1}
+                    max={5}
+                    onCommit={(val) =>
                       updateIndicatorInstance(activeInstanceId, {
-                        vwap: {
-                          lineWidth: Math.max(
-                            1,
-                            Math.min(5, Number(e.target.value)),
-                          ),
-                        },
+                        vwap: { lineWidth: Math.round(val) },
                       })
                     }
                     className="w-16 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
@@ -1315,22 +1619,16 @@ export const IndicatorSettingsModal: React.FC = () => {
               </div>
 
               <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Bands Shading Fill</span>
+                <span className="text-zinc-300">Bands Shading Fill (%)</span>
                 <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min="2"
-                    max="40"
+                  <NumericInput
                     disabled={!vwap.showBandsFill}
                     value={vwap.fillOpacity}
-                    onChange={(e) =>
+                    min={2}
+                    max={40}
+                    onCommit={(val) =>
                       updateIndicatorInstance(activeInstanceId, {
-                        vwap: {
-                          fillOpacity: Math.max(
-                            2,
-                            Math.min(40, Number(e.target.value)),
-                          ),
-                        },
+                        vwap: { fillOpacity: Math.round(val) },
                       })
                     }
                     className="w-16 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none disabled:opacity-40"
@@ -1379,19 +1677,13 @@ export const IndicatorSettingsModal: React.FC = () => {
 
               <div className="flex items-center justify-between">
                 <span className="text-zinc-300">Bar Opacity (%)</span>
-                <input
-                  type="number"
-                  min="15"
-                  max="100"
+                <NumericInput
                   value={delta.opacity}
-                  onChange={(e) =>
+                  min={15}
+                  max={100}
+                  onCommit={(val) =>
                     updateIndicatorInstance(activeInstanceId, {
-                      delta: {
-                        opacity: Math.max(
-                          15,
-                          Math.min(100, Number(e.target.value)),
-                        ),
-                      },
+                      delta: { opacity: Math.round(val) },
                     })
                   }
                   className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"

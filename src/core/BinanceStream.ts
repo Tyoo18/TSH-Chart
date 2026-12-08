@@ -24,8 +24,135 @@ interface RawAggTrade {
   m: boolean;
 }
 
+interface CachedTradeRecord extends AggTrade {
+  symbol: string;
+}
+
 const FAPI_BASE = "https://fapi.binance.com/fapi/v1";
 const FSTREAM_COMBINED_BASE = "wss://fstream.binance.com/stream";
+
+const IDB_NAME = "tsh_chart_trade_cache_v1";
+const IDB_STORE = "trades";
+const IDB_VERSION = 1;
+
+function openTradeCacheDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          const store = db.createObjectStore(IDB_STORE, {
+            keyPath: ["symbol", "id"],
+          });
+          store.createIndex("by_symbol_time", ["symbol", "time"], {
+            unique: false,
+          });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function loadCachedTrades(
+  symbol: string,
+  minTimeMs: number,
+): Promise<AggTrade[]> {
+  const db = await openTradeCacheDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const store = tx.objectStore(IDB_STORE);
+      const index = store.index("by_symbol_time");
+      const range = IDBKeyRange.bound(
+        [symbol, minTimeMs],
+        [symbol, Number.MAX_SAFE_INTEGER],
+      );
+      const req = index.getAll(range);
+      req.onsuccess = () => {
+        const rows = (req.result as CachedTradeRecord[]) ?? [];
+        rows.sort((a, b) => a.id - b.id);
+        resolve(rows);
+      };
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+async function saveTradesToCache(
+  symbol: string,
+  trades: AggTrade[],
+  pruneBeforeMs?: number,
+): Promise<void> {
+  if (trades.length === 0) return;
+  const db = await openTradeCacheDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      const store = tx.objectStore(IDB_STORE);
+
+      for (const t of trades) {
+        store.put({
+          symbol,
+          id: t.id,
+          price: t.price,
+          qty: t.qty,
+          quoteQty: t.quoteQty,
+          time: t.time,
+          isBuyerMaker: t.isBuyerMaker,
+        });
+      }
+
+      if (pruneBeforeMs !== undefined) {
+        const index = store.index("by_symbol_time");
+        const staleRange = IDBKeyRange.bound(
+          [symbol, 0],
+          [symbol, pruneBeforeMs],
+        );
+        const cursorReq = index.openKeyCursor(staleRange);
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (cursor) {
+            store.delete(cursor.primaryKey);
+            cursor.continue();
+          }
+        };
+      }
+
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 async function fetchJsonWithTimeout<T>(
   url: string,
@@ -61,6 +188,30 @@ function mapRawTrade(t: RawAggTrade): AggTrade {
     time: t.T,
     isBuyerMaker: t.m,
   };
+}
+
+function parseRawKlines(rawKlines: unknown[][]): HistoricalKline[] {
+  return rawKlines.map((k) => {
+    const volume = parseFloat(String(k[5]));
+    const buyVol = parseFloat(String(k[9]));
+    return {
+      time: Math.floor(Number(k[0]) / 1000),
+      open: parseFloat(String(k[1])),
+      high: parseFloat(String(k[2])),
+      low: parseFloat(String(k[3])),
+      close: parseFloat(String(k[4])),
+      volume,
+      buyVol,
+      sellVol: Math.max(0, volume - buyVol),
+    };
+  });
+}
+
+function getInitialKlineLimit(timeframe: Timeframe): number {
+  if (timeframe === "1m" || timeframe === "3m") return 1500;
+  if (timeframe === "5m") return 1000;
+  if (timeframe === "15m" || timeframe === "30m") return 800;
+  return 600;
 }
 
 export class BinanceStream {
@@ -114,78 +265,179 @@ export class BinanceStream {
     // 2. Jalankan fallback poller: hanya aktif jika > 3 detik tidak ada trade dari WS
     this.startFallbackPoller(symbol, currentSession, abortController.signal);
 
-    // 3. Tarik 250 candle historis + batch pertama 1000 aggTrades
-    const [rawKlines, latestRawTrades] = await Promise.all([
+    // Target backfill mundur sampai awal sesi harian kemarin (00:00 UTC kemarin)
+    const nowMs = Date.now();
+    const todayUtcStartMs = Math.floor(nowMs / 86400000) * 86400000;
+    const targetBackfillStartMs = todayUtcStartMs - 86400000;
+
+    // 3. Tarik candle historis + batch pertama 1000 aggTrades + cache IndexedDB secara paralel
+    const klineLimit = getInitialKlineLimit(timeframe);
+    const [rawKlines, latestRawTrades, cachedTrades] = await Promise.all([
       fetchJsonWithTimeout<unknown[][]>(
-        `${FAPI_BASE}/klines?symbol=${symbol}&interval=${timeframe}&limit=250`,
+        `${FAPI_BASE}/klines?symbol=${symbol}&interval=${timeframe}&limit=${klineLimit}`,
         abortController.signal,
-        6000,
+        7000,
       ),
       fetchJsonWithTimeout<RawAggTrade[]>(
         `${FAPI_BASE}/aggTrades?symbol=${symbol}&limit=1000`,
         abortController.signal,
         6000,
       ),
+      loadCachedTrades(symbol, targetBackfillStartMs),
     ]);
 
     if (currentSession !== this.sessionId || this.isDestroyed) return;
 
+    let initialKlines: HistoricalKline[] = [];
+    let oldestKlineOpenMs: number | null = null;
+
     if (Array.isArray(rawKlines) && rawKlines.length > 0) {
-      const klines: HistoricalKline[] = rawKlines.map((k) => {
-        const volume = parseFloat(String(k[5]));
-        const buyVol = parseFloat(String(k[9]));
-        return {
-          time: Math.floor(Number(k[0]) / 1000),
-          open: parseFloat(String(k[1])),
-          high: parseFloat(String(k[2])),
-          low: parseFloat(String(k[3])),
-          close: parseFloat(String(k[4])),
-          volume,
-          buyVol,
-          sellVol: Math.max(0, volume - buyVol),
-        };
-      });
-      this.callbacks.onHistoricalKlines(klines);
+      oldestKlineOpenMs = Number(rawKlines[0][0]);
+      initialKlines = parseRawKlines(rawKlines);
+      this.callbacks.onHistoricalKlines(initialKlines);
+    }
+
+    // Jika cache IndexedDB sudah punya tick historis, langsung render seketika
+    if (cachedTrades.length > 0) {
+      this.callbacks.onHistoricalTrades(cachedTrades);
+    }
+
+    // Khusus 1m, tarik tambahan 1500 klines mundur agar 2 sesi harian penuh tercover
+    if (timeframe === "1m" && oldestKlineOpenMs !== null) {
+      const olderRawKlines = await fetchJsonWithTimeout<unknown[][]>(
+        `${FAPI_BASE}/klines?symbol=${symbol}&interval=1m&endTime=${oldestKlineOpenMs - 1}&limit=1500`,
+        abortController.signal,
+        7000,
+      );
+      if (currentSession !== this.sessionId || this.isDestroyed) return;
+
+      if (Array.isArray(olderRawKlines) && olderRawKlines.length > 0) {
+        const mergedKlineMap = new Map<number, HistoricalKline>();
+        for (const k of parseRawKlines(olderRawKlines)) {
+          mergedKlineMap.set(k.time, k);
+        }
+        for (const k of initialKlines) {
+          mergedKlineMap.set(k.time, k);
+        }
+        const fullKlines = Array.from(mergedKlineMap.values()).sort(
+          (a, b) => a.time - b.time,
+        );
+        this.callbacks.onHistoricalKlines(fullKlines);
+      }
     }
 
     if (Array.isArray(latestRawTrades) && latestRawTrades.length > 0) {
-      const oldestId = latestRawTrades[0].a;
-      const newestId = latestRawTrades[latestRawTrades.length - 1].a;
+      const mappedLatest = latestRawTrades.map(mapRawTrade);
+      const newestId = mappedLatest[mappedLatest.length - 1].id;
       if (newestId > this.lastTradeId) {
         this.lastTradeId = newestId;
       }
 
-      // Tarik 4 halaman aggTrades mundur secara paralel (total hingga 5.000 transaksi)
-      const olderPages = await Promise.all(
-        [1, 2, 3, 4].map((step) => {
-          const fromId = Math.max(0, oldestId - step * 1000);
-          return fetchJsonWithTimeout<RawAggTrade[]>(
-            `${FAPI_BASE}/aggTrades?symbol=${symbol}&fromId=${fromId}&limit=1000`,
-            abortController.signal,
-            6000,
-          );
-        }),
+      this.callbacks.onHistoricalTrades(mappedLatest);
+      void saveTradesToCache(
+        symbol,
+        mappedLatest,
+        targetBackfillStartMs - 86400000,
       );
 
-      if (currentSession !== this.sessionId || this.isDestroyed) return;
+      // 4. Jalankan background progressive backfill mundur sampai 00:00 UTC kemarin
+      void this.runProgressiveBackfill(
+        symbol,
+        mappedLatest[0].id,
+        mappedLatest[0].time,
+        targetBackfillStartMs,
+        cachedTrades,
+        currentSession,
+        abortController.signal,
+      );
+    }
+  }
 
-      const dedup = new Map<number, AggTrade>();
-      for (const page of olderPages) {
-        if (!Array.isArray(page)) continue;
-        for (const raw of page) {
-          if (raw.a < oldestId) {
-            dedup.set(raw.a, mapRawTrade(raw));
-          }
+  private async runProgressiveBackfill(
+    symbol: PairSymbol,
+    startOldestId: number,
+    startOldestTimeMs: number,
+    targetStartMs: number,
+    cachedTrades: AggTrade[],
+    session: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    let cursorId = startOldestId;
+    let oldestTimeMs = startOldestTimeMs;
+
+    const cachedOldestId =
+      cachedTrades.length > 0 ? cachedTrades[0].id : Infinity;
+    const cachedNewestId =
+      cachedTrades.length > 0 ? cachedTrades[cachedTrades.length - 1].id : -1;
+    const cacheCoversTarget =
+      cachedTrades.length > 0 && cachedTrades[0].time <= targetStartMs + 60000;
+
+    const maxPages = 140; // Maks 140.000 aggTrades per sesi backfill
+
+    for (let page = 0; page < maxPages; page++) {
+      if (
+        session !== this.sessionId ||
+        this.isDestroyed ||
+        signal.aborted ||
+        cursorId <= 1 ||
+        oldestTimeMs <= targetStartMs
+      ) {
+        break;
+      }
+
+      // Jika gap menuju cache sudah tertutup dan cache sudah mencapai targetStartMs, stop!
+      if (cacheCoversTarget && cursorId <= cachedNewestId + 1) {
+        break;
+      }
+
+      // Jika cursorId masuk ke dalam rentang yang sudah di-cache, lompat langsung ke sebelum cachedOldestId
+      if (
+        cachedTrades.length > 0 &&
+        cursorId <= cachedNewestId + 1 &&
+        cursorId > cachedOldestId
+      ) {
+        cursorId = cachedOldestId;
+        oldestTimeMs = cachedTrades[0].time;
+        continue;
+      }
+
+      await sleepAbortable(260, signal);
+      if (session !== this.sessionId || this.isDestroyed || signal.aborted) {
+        break;
+      }
+
+      const fromId = Math.max(1, cursorId - 1000);
+      const rawBatch = await fetchJsonWithTimeout<RawAggTrade[]>(
+        `${FAPI_BASE}/aggTrades?symbol=${symbol}&fromId=${fromId}&limit=1000`,
+        signal,
+        6500,
+      );
+
+      if (session !== this.sessionId || this.isDestroyed || signal.aborted) {
+        break;
+      }
+
+      if (!Array.isArray(rawBatch) || rawBatch.length === 0) {
+        break;
+      }
+
+      const filtered: AggTrade[] = [];
+      for (const raw of rawBatch) {
+        if (raw.a < cursorId) {
+          filtered.push(mapRawTrade(raw));
         }
       }
-      for (const raw of latestRawTrades) {
-        dedup.set(raw.a, mapRawTrade(raw));
+
+      if (filtered.length === 0) {
+        break;
       }
 
-      const mergedTrades = Array.from(dedup.values()).sort(
-        (a, b) => a.id - b.id,
-      );
-      this.callbacks.onHistoricalTrades(mergedTrades);
+      filtered.sort((a, b) => a.id - b.id);
+      cursorId = filtered[0].id;
+      oldestTimeMs = filtered[0].time;
+
+      this.callbacks.onHistoricalTrades(filtered);
+      void saveTradesToCache(symbol, filtered);
     }
   }
 
@@ -316,7 +568,6 @@ export class BinanceStream {
       if (this.isPollingFallback) return;
 
       const now = Date.now();
-      // Jika WS nyangkut di CONNECTING > 7 detik, paksa buka ulang
       if (
         this.ws &&
         this.ws.readyState === WebSocket.CONNECTING &&
@@ -325,7 +576,6 @@ export class BinanceStream {
         this.openCombinedSocket(symbol, session);
       }
 
-      // Hanya polling REST jika > 3 detik tidak ada trade masuk lewat WS
       if (now - this.lastTradeAt < 3000) return;
 
       this.isPollingFallback = true;

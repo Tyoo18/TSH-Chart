@@ -58,6 +58,11 @@ export type BigTradesInputMode = "base" | "quote_usd";
 
 export type BigTradesMarkerShape = "circle" | "square";
 
+export type BigTradesDisplayRange =
+  | "recent_candles"
+  | "current_session"
+  | "all";
+
 export interface DeltaSettings {
   upColor: string;
   downColor: string;
@@ -73,10 +78,21 @@ export interface VolumeProfileSettings {
   valueAreaPct: number; // Default 70%
   showPoc: boolean;
   pocColor: string;
+  pocLineStyle: LineStyleType;
+  pocLineWidth: number;
   extendNakedPoc: boolean;
   showValueArea: boolean;
   vahColor: string;
+  vahLineStyle: LineStyleType;
+  vahLineWidth: number;
   valColor: string;
+  valLineStyle: LineStyleType;
+  valLineWidth: number;
+  splitUpDown: boolean;
+  upVolumeColor: string;
+  downVolumeColor: string;
+  vaUpColor: string;
+  vaDownColor: string;
   volumeColor: string;
   vaVolumeColor: string;
   buyColor: string;
@@ -178,6 +194,8 @@ export interface BigTradesSettings {
   inputMode: BigTradesInputMode;
   filterMin: number;
   filterMax: number; // 0 = none
+  displayRange?: BigTradesDisplayRange;
+  lookbackCandles?: number;
 
   // Plot Settings
   marker: BigTradesMarkerShape;

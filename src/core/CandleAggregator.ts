@@ -50,7 +50,7 @@ export interface HistoricalKline {
 
 const MAX_RECENT_TRADES = 1500;
 const MAX_RAW_TRADES_PER_CANDLE = 4000;
-const MAX_SEEN_IDS = 6000;
+const MAX_SEEN_IDS = 250000;
 
 export class CandleAggregator {
   private timeframe: Timeframe;
