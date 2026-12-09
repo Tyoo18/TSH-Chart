@@ -1,45 +1,220 @@
 import React from "react";
-import {
-  AlignJustify,
-  AlignLeft,
-  Anchor,
-  ArrowDownRight,
-  ArrowRight,
-  ArrowUpRight,
-  Crosshair,
-  Eye,
-  EyeOff,
-  Lock,
-  Magnet,
-  Minus,
-  PanelLeft,
-  Pin,
-  Square,
-  Trash2,
-  TrendingUp,
-  Unlock,
-} from "lucide-react";
+import { Eye, EyeOff, Lock, Magnet, Pin, Trash2, Unlock } from "lucide-react";
 import { useTerminalStore } from "../store/useTerminalStore";
 import type { DrawingToolId } from "../types/market";
+
+interface ToolIconProps {
+  className?: string;
+}
+
+const CursorToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    strokeLinecap="round"
+    className={className}
+  >
+    <path d="M9 2v4.5M9 11.5V16M2 9h4.5M11.5 9H16" />
+    <circle cx="9" cy="9" r="1.2" />
+  </svg>
+);
+
+const TrendlineToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    strokeLinecap="round"
+    className={className}
+  >
+    <path d="M4.8 13.2L13.2 4.8" />
+    <circle cx="3.8" cy="14.2" r="1.6" />
+    <circle cx="14.2" cy="3.8" r="1.6" />
+  </svg>
+);
+
+const HLineToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    strokeLinecap="round"
+    className={className}
+  >
+    <path d="M2 9h5.3M10.7 9H16" />
+    <circle cx="9" cy="9" r="1.7" />
+  </svg>
+);
+
+const RayToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    strokeLinecap="round"
+    className={className}
+  >
+    <circle cx="4.2" cy="9" r="1.7" />
+    <path d="M6 9h10" />
+  </svg>
+);
+
+const RectToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    strokeLinejoin="round"
+    className={className}
+  >
+    <rect x="3.5" y="4.5" width="11" height="9" rx="0.6" />
+    <circle cx="3.5" cy="4.5" r="1.2" fill="currentColor" />
+    <circle cx="14.5" cy="13.5" r="1.2" fill="currentColor" />
+  </svg>
+);
+
+const FibToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.3"
+    strokeLinecap="round"
+    className={className}
+  >
+    <path d="M2.5 3.5h13M2.5 7.2h13M2.5 10.8h13M2.5 14.5h13" />
+    <path d="M4 14.5L14 3.5" strokeDasharray="1.8 1.8" opacity="0.7" />
+  </svg>
+);
+
+const LongPosToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.3"
+    strokeLinejoin="round"
+    className={className}
+  >
+    <rect
+      x="3.5"
+      y="3"
+      width="11"
+      height="6.5"
+      fill="currentColor"
+      fillOpacity="0.16"
+    />
+    <rect x="3.5" y="9.5" width="11" height="5.5" />
+    <path d="M2.5 9.5h13" strokeWidth="1.6" />
+  </svg>
+);
+
+const ShortPosToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.3"
+    strokeLinejoin="round"
+    className={className}
+  >
+    <rect x="3.5" y="3" width="11" height="5.5" />
+    <rect
+      x="3.5"
+      y="8.5"
+      width="11"
+      height="6.5"
+      fill="currentColor"
+      fillOpacity="0.16"
+    />
+    <path d="M2.5 8.5h13" strokeWidth="1.6" />
+  </svg>
+);
+
+const FrvpToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.3"
+    strokeLinecap="round"
+    className={className}
+  >
+    <path d="M3 2.5v13M15 2.5v13" strokeDasharray="2 1.8" opacity="0.75" />
+    <path
+      d="M4.8 5.2h4.2M4.8 7.7h7.6M4.8 10.2h5.8M4.8 12.7h3.2"
+      strokeWidth="1.6"
+    />
+  </svg>
+);
+
+const AvpToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.3"
+    strokeLinecap="round"
+    className={className}
+  >
+    <path d="M3.8 2.5v13" />
+    <circle cx="3.8" cy="9" r="1.4" fill="currentColor" />
+    <path d="M6 5h5M6 7.6h8.5M6 10.4h6.5M6 13h4" strokeWidth="1.6" />
+  </svg>
+);
+
+const AvwapToolIcon: React.FC<ToolIconProps> = ({ className }) => (
+  <svg
+    viewBox="0 0 18 18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    strokeLinecap="round"
+    className={className}
+  >
+    <circle cx="3.8" cy="12.5" r="1.7" />
+    <path d="M5.3 11.8C7.4 11.2 8.8 8.4 10.8 7.6C12.5 6.9 14.1 6.2 15.6 4.4" />
+    <path
+      d="M5.5 9.2C7.8 8.5 9.4 5.9 11.4 5.1C13 4.4 14.3 3.8 15.6 2.5"
+      strokeWidth="1"
+      strokeDasharray="1.8 1.8"
+      opacity="0.65"
+    />
+  </svg>
+);
 
 interface ToolItem {
   id: DrawingToolId;
   label: string;
-  icon: React.FC<{ className?: string }>;
+  icon: React.FC<ToolIconProps>;
 }
 
 const DRAWING_TOOLS: ToolItem[] = [
-  { id: "cursor", label: "Crosshair / Select", icon: Crosshair },
-  { id: "trendline", label: "Trend Line", icon: TrendingUp },
-  { id: "hline", label: "Horizontal Line", icon: Minus },
-  { id: "ray", label: "Horizontal Ray", icon: ArrowRight },
-  { id: "rect", label: "Rectangle Zone", icon: Square },
-  { id: "fib", label: "Fib Retracement", icon: AlignJustify },
-  { id: "long_position", label: "Long Position (R:R)", icon: ArrowUpRight },
-  { id: "short_position", label: "Short Position (R:R)", icon: ArrowDownRight },
-  { id: "frvp", label: "Fixed Range Volume Profile (FRVP)", icon: AlignLeft },
-  { id: "avp", label: "Anchored Volume Profile (AVP)", icon: PanelLeft },
-  { id: "avwap", label: "Anchored VWAP (AVWAP)", icon: Anchor },
+  { id: "cursor", label: "Crosshair / Select", icon: CursorToolIcon },
+  { id: "trendline", label: "Trend Line", icon: TrendlineToolIcon },
+  { id: "hline", label: "Horizontal Line", icon: HLineToolIcon },
+  { id: "ray", label: "Horizontal Ray", icon: RayToolIcon },
+  { id: "rect", label: "Rectangle Zone", icon: RectToolIcon },
+  { id: "fib", label: "Fib Retracement", icon: FibToolIcon },
+  { id: "long_position", label: "Long Position (R:R)", icon: LongPosToolIcon },
+  {
+    id: "short_position",
+    label: "Short Position (R:R)",
+    icon: ShortPosToolIcon,
+  },
+  {
+    id: "frvp",
+    label: "Fixed Range Volume Profile (FRVP)",
+    icon: FrvpToolIcon,
+  },
+  { id: "avp", label: "Anchored Volume Profile (AVP)", icon: AvpToolIcon },
+  { id: "avwap", label: "Anchored VWAP (AVWAP)", icon: AvwapToolIcon },
 ];
 
 export const LeftDrawingToolbar: React.FC = () => {
@@ -97,7 +272,7 @@ export const LeftDrawingToolbar: React.FC = () => {
                   isActive ? { backgroundColor: theme.uiAccent } : undefined
                 }
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-4 w-4" />
               </button>
 
               {showGroupDivider && (
