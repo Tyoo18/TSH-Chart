@@ -4,11 +4,18 @@ import type {
   IPrimitivePaneView,
   ISeriesApi,
   ISeriesPrimitive,
+  ISeriesPrimitiveAxisView,
   MouseEventParams,
   SeriesAttachedParameter,
   SeriesType,
   Time,
 } from "lightweight-charts";
+import {
+  getIndependentVpBins,
+  getSymbolBaseTick,
+  getVpDataRevision,
+  subscribeVpRevision,
+} from "../core/BinanceStream";
 import { CandleAggregator } from "../core/CandleAggregator";
 import type {
   AggTrade,
@@ -20,6 +27,7 @@ import type {
   FootprintTableSettings,
   LineStyleType,
   OrderBookSnapshot,
+  PairSymbol,
   VolumeProfilePeriod,
   VolumeProfileSettings,
   VwapPeriod,
@@ -32,6 +40,7 @@ export const FOOTPRINT_ZOOM_MIN_SPACING = 18;
 export const FOOTPRINT_TEXT_MIN_SPACING = 44;
 
 export interface FootprintOverlayOptions {
+  symbol?: PairSymbol;
   footprints: FootprintSettings[];
   footprintTables: FootprintTableSettings[];
   bigTradesList: BigTradesSettings[];
@@ -48,6 +57,10 @@ type FootprintSettingsWithSummaryColors = FootprintSettings & {
   summaryBorderColor?: string;
   summaryTextColor?: string;
   summaryOpacity?: number;
+};
+
+type BigTradesSettingsWithSweep = BigTradesSettings & {
+  mergeSweepMs?: number;
 };
 
 interface HoveredBubbleInfo {
@@ -74,13 +87,13 @@ interface VpSession {
   endIdx: number;
   bins: VpBin[];
   pocPrice: number;
+  vahBinPrice: number;
   vahPrice: number;
   valPrice: number;
   maxTotalVol: number;
   maxSideVol: number;
   maxAbsDelta: number;
   isActiveSession: boolean;
-  isTruncatedHead: boolean;
 }
 
 interface StackedImbalanceZone {
@@ -90,11 +103,23 @@ interface StackedImbalanceZone {
   side: "buy" | "sell";
 }
 
-// Cache hasil kalkulasi Auto VP agar tidak dihitung ulang 60fps saat pan/zoom/hover
 const vpSessionCache = new Map<
   string,
   { sig: string; sessions: VpSession[] }
 >();
+
+function resolveVpStepSize(
+  symbol: PairSymbol,
+  vp: VolumeProfileSettings,
+): number {
+  const baseTick = getSymbolBaseTick(symbol);
+  if (vp.ticksPerRow !== undefined && vp.ticksPerRow >= 1) {
+    return Number((baseTick * Math.round(vp.ticksPerRow)).toPrecision(8));
+  }
+  const safeTick = Math.max(baseTick, vp.tickSize);
+  const multiplier = Math.max(1, Math.round(safeTick / baseTick));
+  return Number((baseTick * multiplier).toPrecision(8));
+}
 
 function formatCompactVol(vol: number): string {
   const abs = Math.abs(vol);
@@ -214,18 +239,21 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function drawVpRightCenterLabel(
+function drawVpCenterRectLabel(
   ctx: CanvasRenderingContext2D,
   text: string,
   color: string,
-  lineStartX: number,
-  lineEndX: number,
+  sessionStartX: number,
+  sessionEndX: number,
   yCenter: number,
   bitmapWidth: number,
   hRatio: number,
   vRatio: number,
   isBold = false,
 ): void {
+  const span = sessionEndX - sessionStartX;
+  if (span < 36 * hRatio) return;
+
   const fontSize = Math.round((isBold ? 9.5 : 9) * vRatio);
   ctx.save();
   ctx.setLineDash([]);
@@ -237,23 +265,25 @@ function drawVpRightCenterLabel(
   const boxW = textW + padX * 2;
   const boxH = fontSize + padY * 2;
 
-  let boxX = lineEndX + 4 * hRatio;
-  if (boxX + boxW > bitmapWidth - 4 * hRatio) {
-    boxX = Math.max(lineStartX + 4 * hRatio, lineEndX - boxW - 4 * hRatio);
+  const midX = (sessionStartX + sessionEndX) / 2;
+  const boxX = Math.round(midX - boxW / 2);
+  if (boxX + boxW < 0 || boxX > bitmapWidth) {
+    ctx.restore();
+    return;
   }
-  const boxY = yCenter - boxH / 2;
-
-  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 3 * hRatio);
-  ctx.fillStyle = "rgba(13, 16, 22, 0.92)";
-  ctx.fill();
-  ctx.strokeStyle = hexToRgba(color, 0.72);
-  ctx.lineWidth = 1 * hRatio;
-  ctx.stroke();
+  const boxY = Math.round(yCenter - boxH / 2);
 
   ctx.fillStyle = color;
-  ctx.textAlign = "left";
+  ctx.fillRect(boxX, boxY, boxW, boxH);
+
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.35)";
+  ctx.lineWidth = 1 * hRatio;
+  ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
+
+  ctx.fillStyle = getContrastText(color);
+  ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, boxX + padX, yCenter);
+  ctx.fillText(text, boxX + boxW / 2, boxY + boxH / 2);
   ctx.restore();
 }
 
@@ -262,7 +292,7 @@ function buildMergedCells(
   tickSize: number,
   stepSize: number,
   imbalanceRatio: number,
-  isHistoricalSeed: boolean,
+  isSyntheticOrPartial: boolean,
 ): FootprintCell[] {
   const decimals = stepSize < 1 ? Math.ceil(-Math.log10(stepSize)) : 0;
   const grouped = new Map<number, FootprintCell>();
@@ -299,14 +329,14 @@ function buildMergedCells(
       if (
         curr.buyVol > 0 &&
         ((below.sellVol > 0 && curr.buyVol >= below.sellVol * imbalanceRatio) ||
-          (!isHistoricalSeed && below.sellVol === 0))
+          (!isSyntheticOrPartial && below.sellVol === 0))
       ) {
         curr.buyImbalance = true;
       }
       if (
         below.sellVol > 0 &&
         ((curr.buyVol > 0 && below.sellVol >= curr.buyVol * imbalanceRatio) ||
-          (!isHistoricalSeed && curr.buyVol === 0))
+          (!isSyntheticOrPartial && curr.buyVol === 0))
       ) {
         below.sellImbalance = true;
       }
@@ -414,6 +444,7 @@ function detectStackedImbalances(
 }
 
 function buildVolumeProfileSessions(
+  symbol: PairSymbol,
   candles: FootprintCandle[],
   vp: VolumeProfileSettings,
   stepSize: number,
@@ -421,10 +452,11 @@ function buildVolumeProfileSessions(
 ): VpSession[] {
   if (candles.length === 0) return [];
 
+  const vpRevision = getVpDataRevision(symbol);
   const firstC = candles[0];
   const lastC = candles[candles.length - 1];
-  const cacheKey = `${vp.period}_${stepSize}_${vp.valueAreaPct}`;
-  const sig = `${dataRevision}|${candles.length}|${firstC.time}|${lastC.time}|${lastC.volume.toFixed(4)}|${lastC.close}|${lastC.rawTrades.length}`;
+  const cacheKey = `${symbol}_${vp.period}_${stepSize}_${vp.valueAreaPct}`;
+  const sig = `${vpRevision}|${dataRevision}|${candles.length}|${firstC.time}|${lastC.time}|${lastC.close}`;
 
   const cached = vpSessionCache.get(cacheKey);
   if (cached && cached.sig === sig) {
@@ -433,114 +465,55 @@ function buildVolumeProfileSessions(
 
   const barIntervalSec =
     candles.length > 1 ? Math.max(60, candles[1].time - candles[0].time) : 60;
-  const decimals = stepSize < 1 ? Math.ceil(-Math.log10(stepSize)) : 0;
+  const decimals = stepSize < 1 ? Math.ceil(-Math.log10(stepSize) - 1e-9) : 0;
+
   const rawSessions: Array<{
     key: string;
     startIdx: number;
     endIdx: number;
-    binMap: Map<number, VpBin>;
   }> = [];
 
   for (let i = 0; i < candles.length; i++) {
-    const c = candles[i];
-    const key = getSessionKey(c.time, vp.period);
-    let current = rawSessions[rawSessions.length - 1];
+    const key = getSessionKey(candles[i].time, vp.period);
+    const current = rawSessions[rawSessions.length - 1];
     if (!current || current.key !== key) {
-      current = {
+      rawSessions.push({
         key,
         startIdx: i,
         endIdx: i,
-        binMap: new Map<number, VpBin>(),
-      };
-      rawSessions.push(current);
-    }
-    current.endIdx = i;
-
-    if (!c.isHistoricalSeed && c.levels && c.levels.size > 0) {
-      for (const cell of c.levels.values()) {
-        const rawBin =
-          Math.floor((cell.price + stepSize * 0.0001) / stepSize) * stepSize;
-        const price = Number(rawBin.toFixed(decimals));
-        let bin = current.binMap.get(price);
-        if (!bin) {
-          bin = { price, buyVol: 0, sellVol: 0, totalVol: 0, delta: 0 };
-          current.binMap.set(price, bin);
-        }
-        bin.buyVol += cell.buyVol;
-        bin.sellVol += cell.sellVol;
-        bin.totalVol = bin.buyVol + bin.sellVol;
-        bin.delta = bin.buyVol - bin.sellVol;
-      }
-    } else if (c.rawTrades && c.rawTrades.length > 0) {
-      for (const t of c.rawTrades) {
-        const rawBin =
-          Math.floor((t.price + stepSize * 0.0001) / stepSize) * stepSize;
-        const price = Number(rawBin.toFixed(decimals));
-        let bin = current.binMap.get(price);
-        if (!bin) {
-          bin = { price, buyVol: 0, sellVol: 0, totalVol: 0, delta: 0 };
-          current.binMap.set(price, bin);
-        }
-        if (!t.isBuyerMaker) {
-          bin.buyVol += t.qty;
-        } else {
-          bin.sellVol += t.qty;
-        }
-        bin.totalVol = bin.buyVol + bin.sellVol;
-        bin.delta = bin.buyVol - bin.sellVol;
-      }
-    } else if (c.volume > 0) {
-      const lowBin =
-        Math.floor((c.low + stepSize * 0.0001) / stepSize) * stepSize;
-      const highBin =
-        Math.floor((c.high + stepSize * 0.0001) / stepSize) * stepSize;
-      const rawSteps = Math.max(
-        1,
-        Math.round((highBin - lowBin) / stepSize) + 1,
-      );
-      const steps = Math.min(100, rawSteps);
-      const localStep =
-        rawSteps > 100 ? (highBin - lowBin) / 99 || stepSize : stepSize;
-
-      const midPrice = (c.open + c.close) / 2;
-      const halfRange = Math.max(stepSize, (c.high - c.low) / 2);
-
-      const weights: number[] = [];
-      let weightSum = 0;
-      for (let s = 0; s < steps; s++) {
-        const rawP = lowBin + s * localStep;
-        const snapped =
-          Math.floor((rawP + stepSize * 0.0001) / stepSize) * stepSize;
-        const dist = Math.abs(snapped - midPrice) / halfRange;
-        const w = Math.max(0.18, Math.exp(-dist * dist * 1.25));
-        weights.push(w);
-        weightSum += w;
-      }
-
-      for (let s = 0; s < steps; s++) {
-        const rawP = lowBin + s * localStep;
-        const snapped =
-          Math.floor((rawP + stepSize * 0.0001) / stepSize) * stepSize;
-        const price = Number(snapped.toFixed(decimals));
-        const ratio = weightSum > 0 ? weights[s] / weightSum : 1 / steps;
-
-        let bin = current.binMap.get(price);
-        if (!bin) {
-          bin = { price, buyVol: 0, sellVol: 0, totalVol: 0, delta: 0 };
-          current.binMap.set(price, bin);
-        }
-        bin.buyVol += c.buyVol * ratio;
-        bin.sellVol += c.sellVol * ratio;
-        bin.totalVol = bin.buyVol + bin.sellVol;
-        bin.delta = bin.buyVol - bin.sellVol;
-      }
+      });
+    } else {
+      current.endIdx = i;
     }
   }
 
-  const sessions = rawSessions.map((sess, sIdx) => {
-    const bins = Array.from(sess.binMap.values()).sort(
-      (a, b) => a.price - b.price,
+  const sessions: VpSession[] = rawSessions.map((sess, sIdx) => {
+    const isActiveSession = sIdx === rawSessions.length - 1;
+    const sessStartSec = getSessionStartSec(
+      candles[sess.startIdx].time,
+      vp.period,
     );
+    const sessStartMs = sessStartSec * 1000;
+    const candleSpanEndMs =
+      (candles[sess.endIdx].time + barIntervalSec) * 1000 - 1;
+    const sessEndMs = isActiveSession
+      ? Math.max(Date.now(), candleSpanEndMs)
+      : candleSpanEndMs;
+
+    const independent = getIndependentVpBins(
+      symbol,
+      sessStartMs,
+      sessEndMs,
+      stepSize,
+    );
+
+    const bins: VpBin[] = independent.bins.map((b) => ({
+      price: b.price,
+      buyVol: b.buyVol,
+      sellVol: b.sellVol,
+      totalVol: b.totalVol,
+      delta: b.delta,
+    }));
 
     let pocIdx = 0;
     let maxTotalVol = 0;
@@ -573,31 +546,38 @@ function buildVolumeProfileSessions(
       accumVol < targetVaVol &&
       (lowIdx > 0 || highIdx < bins.length - 1)
     ) {
-      const upVol = highIdx + 1 < bins.length ? bins[highIdx + 1].totalVol : -1;
-      const downVol = lowIdx - 1 >= 0 ? bins[lowIdx - 1].totalVol : -1;
+      const up1 = highIdx + 1 < bins.length ? bins[highIdx + 1].totalVol : 0;
+      const up2 = highIdx + 2 < bins.length ? bins[highIdx + 2].totalVol : 0;
+      const upSum = up1 + up2;
+      const canGoUp = highIdx < bins.length - 1;
 
-      if (upVol >= downVol && highIdx + 1 < bins.length) {
+      const down1 = lowIdx - 1 >= 0 ? bins[lowIdx - 1].totalVol : 0;
+      const down2 = lowIdx - 2 >= 0 ? bins[lowIdx - 2].totalVol : 0;
+      const downSum = down1 + down2;
+      const canGoDown = lowIdx > 0;
+
+      if (!canGoUp && !canGoDown) break;
+
+      if (!canGoDown || (canGoUp && upSum >= downSum)) {
         highIdx += 1;
         accumVol += bins[highIdx].totalVol;
-      } else if (lowIdx - 1 >= 0) {
+        if (accumVol < targetVaVol && highIdx + 1 < bins.length) {
+          highIdx += 1;
+          accumVol += bins[highIdx].totalVol;
+        }
+      } else {
         lowIdx -= 1;
         accumVol += bins[lowIdx].totalVol;
-      } else {
-        break;
+        if (accumVol < targetVaVol && lowIdx - 1 >= 0) {
+          lowIdx -= 1;
+          accumVol += bins[lowIdx].totalVol;
+        }
       }
     }
 
     const valPrice = bins[lowIdx]?.price ?? pocPrice;
-    const vahPrice = Number(
-      ((bins[highIdx]?.price ?? pocPrice) + stepSize).toFixed(decimals),
-    );
-
-    const firstCandleTime = candles[sess.startIdx].time;
-    const expectedStart = getSessionStartSec(firstCandleTime, vp.period);
-    const isTruncatedHead =
-      sIdx === 0 &&
-      rawSessions.length > 1 &&
-      firstCandleTime - expectedStart > barIntervalSec * 2;
+    const vahBinPrice = bins[highIdx]?.price ?? pocPrice;
+    const vahPrice = Number((vahBinPrice + stepSize).toFixed(decimals));
 
     return {
       key: sess.key,
@@ -605,23 +585,64 @@ function buildVolumeProfileSessions(
       endIdx: sess.endIdx,
       bins,
       pocPrice,
+      vahBinPrice,
       vahPrice,
       valPrice,
       maxTotalVol,
       maxSideVol,
       maxAbsDelta,
-      isActiveSession: sIdx === rawSessions.length - 1,
-      isTruncatedHead,
+      isActiveSession,
     };
   });
 
-  if (vpSessionCache.size > 12) {
+  if (vpSessionCache.size > 16) {
     const firstKey = vpSessionCache.keys().next().value;
     if (firstKey !== undefined) vpSessionCache.delete(firstKey);
   }
   vpSessionCache.set(cacheKey, { sig, sessions });
 
   return sessions;
+}
+
+class VpPriceAxisView implements ISeriesPrimitiveAxisView {
+  private getPrice: () => number | null;
+  private getLabelText: () => string;
+  private getBgColor: () => string;
+
+  constructor(
+    getPrice: () => number | null,
+    getLabelText: () => string,
+    getBgColor: () => string,
+  ) {
+    this.getPrice = getPrice;
+    this.getLabelText = getLabelText;
+    this.getBgColor = getBgColor;
+  }
+
+  public coordinate(): number {
+    return this.getPrice() ?? -1000;
+  }
+
+  public text(): string {
+    return this.getLabelText();
+  }
+
+  public textColor(): string {
+    return getContrastText(this.getBgColor());
+  }
+
+  public backColor(): string {
+    return this.getBgColor();
+  }
+
+  public visible(): boolean {
+    const y = this.getPrice();
+    return y !== null && y >= 0;
+  }
+
+  public tickVisible(): boolean {
+    return true;
+  }
 }
 
 class FootprintPaneRenderer implements IPrimitivePaneRenderer {
@@ -651,6 +672,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
   public draw(target: CanvasTarget): void {
     const opts = this.getOptions();
     const {
+      symbol = "XAUUSDT",
       theme,
       footprints,
       footprintTables,
@@ -669,8 +691,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
     const barSpacing = timeScale.options().barSpacing;
     const latestCandle = candles[candles.length - 1];
-    const barIntervalSec =
-      candles.length > 1 ? Math.max(60, candles[1].time - candles[0].time) : 60;
 
     const startIdx = Math.max(0, Math.floor(visibleRange.from) - 1);
     const endIdx = Math.min(candles.length - 1, Math.ceil(visibleRange.to) + 1);
@@ -686,22 +706,13 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
         ctx.save();
 
         // =========================================================================
-        // 1. RENDER AUTO VOLUME PROFILE (MEMOIZED & CONTIGUOUS DEEPCHART BARS)
+        // 1. RENDER AUTO VOLUME PROFILE (FIXED TICKS PER ROW — NO ZOOM RE-BINNING)
         // =========================================================================
         for (const vp of volumeProfiles) {
-          const baseTick = Math.max(0.0001, vp.tickSize);
-          const refPrice = latestCandle.close;
-          const yRef1 = this.series.priceToCoordinate(refPrice);
-          const yRef2 = this.series.priceToCoordinate(refPrice + baseTick);
-          const cssPxPerTick =
-            yRef1 !== null && yRef2 !== null ? Math.abs(yRef1 - yRef2) : 10;
-          const mergeFactor =
-            cssPxPerTick > 0.05
-              ? Math.max(1, Math.ceil(2.0 / cssPxPerTick))
-              : 1;
-          const effectiveStep = baseTick * mergeFactor;
+          const effectiveStep = resolveVpStepSize(symbol, vp);
 
           const sessions = buildVolumeProfileSessions(
+            symbol,
             candles,
             vp,
             effectiveStep,
@@ -710,7 +721,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           const fillAlpha = Math.max(0.08, Math.min(0.95, vp.opacity / 100));
 
           for (const sess of sessions) {
-            if (sess.bins.length === 0 || sess.isTruncatedHead) continue;
+            if (sess.bins.length === 0) continue;
 
             const isVisibleInViewport =
               sess.endIdx >= startIdx && sess.startIdx <= endIdx;
@@ -765,8 +776,8 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 ctx.restore();
               }
 
-              const deltaMaxW = Math.max(14 * hRatio, maxProfileW * 0.42);
-              const volMaxW = Math.max(18 * hRatio, maxProfileW * 0.58);
+              const deltaMaxW = Math.max(18 * hRatio, maxProfileW * 0.45);
+              const volMaxW = Math.max(18 * hRatio, maxProfileW * 0.55);
               const mirrorAxisX =
                 vp.align === "right" ? xEnd - volMaxW : xStart + deltaMaxW;
 
@@ -807,10 +818,10 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
                 const yTop = Math.min(yTopCoord, yBotCoord) * vRatio;
                 const rawH = Math.abs(yBotCoord - yTopCoord) * vRatio;
-                const rowH = Math.max(1.5, rawH - 0.35 * vRatio);
+                const rowH = Math.max(1.2, rawH - 0.25 * vRatio);
 
                 const inVa =
-                  bin.price >= sess.valPrice && bin.price < sess.vahPrice;
+                  bin.price >= sess.valPrice && bin.price <= sess.vahBinPrice;
 
                 if (vp.displayMode === "volume") {
                   const ratio =
@@ -859,18 +870,26 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     ctx.fillRect(barX, yTop, barW, rowH);
                   }
                 } else if (vp.displayMode === "delta") {
-                  const ratio =
+                  const deltaRatio =
                     sess.maxAbsDelta > 0
                       ? Math.abs(bin.delta) / sess.maxAbsDelta
                       : 0;
-                  const barW = Math.max(2 * hRatio, maxProfileW * ratio);
-                  const barX = vp.align === "right" ? xEnd - barW : xStart;
+                  const imbPct =
+                    bin.totalVol > 0 ? Math.abs(bin.delta) / bin.totalVol : 0;
 
-                  ctx.fillStyle = hexToRgba(
-                    bin.delta >= 0 ? vp.buyColor : vp.sellColor,
-                    fillAlpha + 0.1,
-                  );
-                  ctx.fillRect(barX, yTop, barW, rowH);
+                  if (deltaRatio >= 0.015 && imbPct >= 0.03) {
+                    const curvedRatio = Math.pow(deltaRatio, 0.68);
+                    const barW = Math.max(
+                      2 * hRatio,
+                      maxProfileW * curvedRatio,
+                    );
+                    const barX = vp.align === "right" ? xEnd - barW : xStart;
+                    ctx.fillStyle = hexToRgba(
+                      bin.delta >= 0 ? vp.buyColor : vp.sellColor,
+                      Math.min(0.95, fillAlpha + 0.12),
+                    );
+                    ctx.fillRect(barX, yTop, barW, rowH);
+                  }
                 } else if (vp.displayMode === "bid_ask") {
                   const halfW = maxProfileW / 2;
                   const axisX =
@@ -898,26 +917,30 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     ctx.fillRect(axisX + 0.5 * hRatio, yTop, buyW, rowH);
                   }
                 } else {
+                  // Mode volume_delta_side (DeepChart style: Delta kiri | Volume kanan)
                   const deltaRatio =
                     sess.maxAbsDelta > 0
                       ? Math.abs(bin.delta) / sess.maxAbsDelta
                       : 0;
-                  const deltaW =
-                    bin.delta !== 0
-                      ? Math.max(2 * hRatio, deltaMaxW * deltaRatio)
-                      : 0;
+                  const imbPct =
+                    bin.totalVol > 0 ? Math.abs(bin.delta) / bin.totalVol : 0;
 
-                  const volRatio =
-                    sess.maxTotalVol > 0 ? bin.totalVol / sess.maxTotalVol : 0;
-                  const volW = Math.max(2 * hRatio, volMaxW * volRatio);
-
-                  if (deltaW > 0) {
+                  if (deltaRatio >= 0.015 && imbPct >= 0.03) {
+                    const curvedRatio = Math.pow(deltaRatio, 0.68);
+                    const deltaW = Math.max(
+                      2 * hRatio,
+                      deltaMaxW * curvedRatio,
+                    );
                     ctx.fillStyle = hexToRgba(
                       bin.delta >= 0 ? vp.buyColor : vp.sellColor,
-                      Math.min(0.95, fillAlpha + 0.18),
+                      Math.min(0.95, fillAlpha + 0.14),
                     );
                     ctx.fillRect(mirrorAxisX - deltaW, yTop, deltaW, rowH);
                   }
+
+                  const volRatio =
+                    sess.maxTotalVol > 0 ? bin.totalVol / sess.maxTotalVol : 0;
+                  const volW = Math.max(1.5 * hRatio, volMaxW * volRatio);
 
                   ctx.fillStyle = hexToRgba(
                     inVa ? vp.vaVolumeColor : vp.volumeColor,
@@ -932,7 +955,9 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 const yVahCoord = this.series.priceToCoordinate(sess.vahPrice);
                 const yValCoord = this.series.priceToCoordinate(sess.valPrice);
                 const lineStartX = Math.max(0, xStart);
-                const lineEndX = Math.min(bitmapSize.width, xEnd);
+                const lineEndX = sess.isActiveSession
+                  ? bitmapSize.width
+                  : Math.min(bitmapSize.width, xEnd);
 
                 if (yVahCoord !== null && lineEndX > lineStartX) {
                   const yVah = Math.round(yVahCoord * vRatio) + 0.5;
@@ -946,13 +971,13 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   ctx.stroke();
                   ctx.restore();
 
-                  if (vp.showLabels && lineEndX > 20 * hRatio) {
-                    drawVpRightCenterLabel(
+                  if (vp.showLabels && !sess.isActiveSession) {
+                    drawVpCenterRectLabel(
                       ctx,
                       `VAH ${sess.vahPrice.toFixed(2)}`,
                       vp.vahColor,
-                      lineStartX,
-                      lineEndX,
+                      xStart,
+                      xEnd,
                       yVah,
                       bitmapSize.width,
                       hRatio,
@@ -974,13 +999,13 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   ctx.stroke();
                   ctx.restore();
 
-                  if (vp.showLabels && lineEndX > 20 * hRatio) {
-                    drawVpRightCenterLabel(
+                  if (vp.showLabels && !sess.isActiveSession) {
+                    drawVpCenterRectLabel(
                       ctx,
                       `VAL ${sess.valPrice.toFixed(2)}`,
                       vp.valColor,
-                      lineStartX,
-                      lineEndX,
+                      xStart,
+                      xEnd,
                       yVal,
                       bitmapSize.width,
                       hRatio,
@@ -999,7 +1024,9 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               );
               if (yPocCoord !== null) {
                 const yPoc = Math.round(yPocCoord * vRatio) + 0.5;
-                let lineEndX = Math.min(bitmapSize.width, xEnd);
+                let lineEndX = sess.isActiveSession
+                  ? bitmapSize.width
+                  : Math.min(bitmapSize.width, xEnd);
                 let isNaked = false;
 
                 if (vp.extendNakedPoc && !sess.isActiveSession) {
@@ -1045,16 +1072,16 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   ctx.stroke();
                   ctx.restore();
 
-                  if (vp.showLabels && lineEndX > 20 * hRatio) {
+                  if (vp.showLabels && !sess.isActiveSession) {
                     const tag = isNaked
                       ? `nPOC ${sess.pocPrice.toFixed(2)}`
                       : `POC ${sess.pocPrice.toFixed(2)}`;
-                    drawVpRightCenterLabel(
+                    drawVpCenterRectLabel(
                       ctx,
                       tag,
                       vp.pocColor,
-                      lineStartX,
-                      lineEndX,
+                      xStart,
+                      xEnd,
                       yPoc,
                       bitmapSize.width,
                       hRatio,
@@ -1083,7 +1110,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           }
 
           interface VwapSessionGroup {
-            firstTime: number;
             points: VwapPoint[];
           }
 
@@ -1102,7 +1128,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 sessionsGroups.push(currentGroup);
               }
               currentSessionKey = sKey;
-              currentGroup = { firstTime: c.time, points: [] };
+              currentGroup = { points: [] };
               cumPV = 0;
               cumV = 0;
               cumP2V = 0;
@@ -1160,16 +1186,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
             const grp = sessionsGroups[sIdx];
             const pts = grp.points;
             if (pts.length === 0) continue;
-
-            const expectedStart = getSessionStartSec(
-              grp.firstTime,
-              vwap.period,
-            );
-            const isTruncatedHead =
-              sIdx === 0 &&
-              sessionsGroups.length > 1 &&
-              grp.firstTime - expectedStart > barIntervalSec * 2;
-            if (isTruncatedHead) continue;
 
             if (vwap.showBandsFill && pts.length > 1) {
               if (vwap.showStd2) {
@@ -1368,6 +1384,11 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               if (xCoord === null) continue;
               const xCenter = xCoord * hRatio;
 
+              const isSyntheticOrPartial = Boolean(
+                candle.isHistoricalSeed ||
+                aggregator.isCandlePartial(candle.time),
+              );
+
               const cells =
                 candle.levels.size > 0
                   ? buildMergedCells(
@@ -1375,7 +1396,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                       activeTick,
                       effectiveStep,
                       footprint.imbalanceRatio,
-                      Boolean(candle.isHistoricalSeed),
+                      isSyntheticOrPartial,
                     )
                   : [];
 
@@ -1478,7 +1499,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     footprint.showImbalance &&
                     cell.buyVol > 0;
 
-                  // STYLE A: SPLIT BID | CANDLE | ASK (TRADINGVIEW STYLE)
                   if (isSplitBidAsk) {
                     const isBoxMode = footprint.barStyle === "box";
                     const sellRatio =
@@ -1589,9 +1609,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                         yMid,
                       );
                     }
-                  }
-                  // STYLE B: DELTA LADDER + CANDLE VP
-                  else if (isDeltaProfile) {
+                  } else if (isDeltaProfile) {
                     const deltaRatio =
                       maxAbsDelta > 0 ? Math.abs(cell.delta) / maxAbsDelta : 0;
                     const isStrongDelta =
@@ -1658,9 +1676,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                         yMid,
                       );
                     }
-                  }
-                  // STYLE C: BID × ASK HEATMAP BOX
-                  else if (isBidAskBox) {
+                  } else if (isBidAskBox) {
                     const isPosDelta = cell.delta >= 0;
                     const baseColor = isPosDelta
                       ? footprint.buyColor
@@ -1689,9 +1705,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                         yMid,
                       );
                     }
-                  }
-                  // STYLE D: BID × ASK + SIDE MINI-HISTOGRAM
-                  else if (isBidAskProfile) {
+                  } else if (isBidAskProfile) {
                     const barW = Math.max(3 * hRatio, boxWidth * volRatio);
                     const barCol =
                       cell.delta >= 0
@@ -1753,9 +1767,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                         : footprint.textColor;
                       ctx.fillText(buyStr, xLeft + pad + wSell + wSep, yMid);
                     }
-                  }
-                  // LEGACY MODES: DELTA / DELTA_PCT / VOLUME
-                  else {
+                  } else {
                     const isPosDelta = cell.delta >= 0;
                     const baseColor =
                       footprint.displayMode === "volume"
@@ -1836,7 +1848,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 }
               }
 
-              // Render thin center/side candle body & wick
               if (
                 (isSplitBidAsk || isRightMode || isDeltaProfile) &&
                 fpIdx === 0
@@ -1893,9 +1904,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 }
               }
 
-              // ===============================================================
-              // DEDICATED CANDLE SUMMARY BOX (OUTSIDE CANDLE & FOOTPRINT CELLS)
-              // ===============================================================
               if (footprint.showSummary && fpIdx === 0) {
                 const summaryPos = footprint.summaryPosition ?? "bottom";
                 const lowestCellPrice =
@@ -2035,7 +2043,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               }
             }
 
-            // Render Extended Stacked Imbalance Zones
             if (stackedZones.length > 0 && fpIdx === 0) {
               const zoneAlpha =
                 Math.max(5, Math.min(60, footprint.stackedZoneOpacity ?? 22)) /
@@ -2105,11 +2112,13 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
         const hoverX = hoverCss ? hoverCss.x * hRatio : null;
         const hoverY = hoverCss ? hoverCss.y * vRatio : null;
 
-        for (const bigTrades of bigTradesList) {
+        for (const btRaw of bigTradesList) {
+          const bigTrades = btRaw as BigTradesSettingsWithSweep;
           const minFilter = Math.max(0.0001, bigTrades.filterMin);
           const maxFilter =
             bigTrades.filterMax > 0 ? bigTrades.filterMax : Infinity;
           const stdScale = Math.max(0.5, bigTrades.stdDev);
+          const mergeSweepMs = Math.max(0, bigTrades.mergeSweepMs ?? 0);
 
           const displayRange = bigTrades.displayRange ?? "recent_candles";
           const lookbackCandles = Math.max(5, bigTrades.lookbackCandles ?? 80);
@@ -2141,14 +2150,53 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
             ) {
               continue;
             }
-            if (!candle.rawTrades || candle.rawTrades.length === 0) continue;
+            if (
+              candle.isHistoricalSeed ||
+              aggregator.isCandlePartial(candle.time) ||
+              !candle.rawTrades ||
+              candle.rawTrades.length === 0
+            ) {
+              continue;
+            }
 
             const xCoord = timeScale.timeToCoordinate(candle.time as Time);
             if (xCoord === null) continue;
             const xCenter = xCoord * hRatio;
 
+            let candidateTrades: AggTrade[] = candle.rawTrades;
+            if (mergeSweepMs > 0 && candle.rawTrades.length > 1) {
+              const sortedRaw = [...candle.rawTrades].sort(
+                (a, b) => a.time - b.time,
+              );
+              const mergedList: AggTrade[] = [];
+              const maxPriceDiff = aggregator.getTickSize() * 3;
+              for (const t of sortedRaw) {
+                const prev = mergedList[mergedList.length - 1];
+                if (
+                  prev &&
+                  prev.isBuyerMaker === t.isBuyerMaker &&
+                  t.time - prev.time <= mergeSweepMs &&
+                  Math.abs(t.price - prev.price) <= maxPriceDiff
+                ) {
+                  const totalQty = prev.qty + t.qty;
+                  const totalQuote = prev.quoteQty + t.quoteQty;
+                  mergedList[mergedList.length - 1] = {
+                    ...prev,
+                    id: t.id,
+                    price: totalQty > 0 ? totalQuote / totalQty : t.price,
+                    qty: totalQty,
+                    quoteQty: totalQuote,
+                    time: t.time,
+                  };
+                } else {
+                  mergedList.push({ ...t });
+                }
+              }
+              candidateTrades = mergedList;
+            }
+
             const qualifying: Array<{ trade: AggTrade; metric: number }> = [];
-            for (const t of candle.rawTrades) {
+            for (const t of candidateTrades) {
               const metric =
                 bigTrades.inputMode === "quote_usd" ? t.quoteQty : t.qty;
               if (metric >= minFilter && metric <= maxFilter) {
@@ -2509,7 +2557,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               }
             }
 
-            // Sticky Left Row Header Column
             ctx.fillStyle = "rgba(15, 18, 26, 0.98)";
             ctx.fillRect(0, tableTop, labelColW, tableH);
 
@@ -2658,12 +2705,16 @@ class FootprintPaneView implements IPrimitivePaneView {
 
 export class FootprintPrimitive implements ISeriesPrimitive<Time> {
   private chart: IChartApi | null = null;
+  private series: ISeriesApi<SeriesType> | null = null;
   private getAggregator: () => CandleAggregator;
   private getOptions: () => FootprintOverlayOptions;
   private getDepth: () => OrderBookSnapshot | null;
   private paneView: FootprintPaneView | null = null;
+  private axisViews: VpPriceAxisView[] = [];
   private hoverPoint: { x: number; y: number } | null = null;
   private requestUpdateCallback?: () => void;
+  private subscribedSymbol: PairSymbol | null = null;
+  private unsubscribeVp: (() => void) | null = null;
 
   constructor(
     getAggregator: () => CandleAggregator,
@@ -2673,6 +2724,96 @@ export class FootprintPrimitive implements ISeriesPrimitive<Time> {
     this.getAggregator = getAggregator;
     this.getOptions = getOptions;
     this.getDepth = getDepth;
+
+    this.axisViews = [
+      new VpPriceAxisView(
+        () => this.getActiveSessionAxisLevel("poc")?.y ?? null,
+        () => this.getActiveSessionAxisLevel("poc")?.label ?? "",
+        () => this.getActiveSessionAxisLevel("poc")?.color ?? "#f59e0b",
+      ),
+      new VpPriceAxisView(
+        () => this.getActiveSessionAxisLevel("vah")?.y ?? null,
+        () => this.getActiveSessionAxisLevel("vah")?.label ?? "",
+        () => this.getActiveSessionAxisLevel("vah")?.color ?? "#38bdf8",
+      ),
+      new VpPriceAxisView(
+        () => this.getActiveSessionAxisLevel("val")?.y ?? null,
+        () => this.getActiveSessionAxisLevel("val")?.label ?? "",
+        () => this.getActiveSessionAxisLevel("val")?.color ?? "#38bdf8",
+      ),
+    ];
+  }
+
+  private getActiveSessionAxisLevel(
+    kind: "poc" | "vah" | "val",
+  ): { y: number; label: string; color: string } | null {
+    if (!this.series) return null;
+    const opts = this.getOptions();
+    const vp = opts.volumeProfiles[0];
+    if (!vp || !vp.showLabels) return null;
+    if (kind === "poc" && !vp.showPoc) return null;
+    if ((kind === "vah" || kind === "val") && !vp.showValueArea) return null;
+
+    const candles = this.getAggregator().getCandles();
+    if (candles.length === 0) return null;
+
+    const activeSymbol = opts.symbol ?? "XAUUSDT";
+    const effectiveStep = resolveVpStepSize(activeSymbol, vp);
+
+    const sessions = buildVolumeProfileSessions(
+      activeSymbol,
+      candles,
+      vp,
+      effectiveStep,
+      this.getAggregator().getDataRevision(),
+    );
+    const activeSess = sessions[sessions.length - 1];
+    if (!activeSess || activeSess.bins.length === 0) return null;
+
+    if (kind === "poc") {
+      const y = this.series.priceToCoordinate(
+        activeSess.pocPrice + effectiveStep / 2,
+      );
+      if (y === null) return null;
+      return {
+        y,
+        label: `POC ${activeSess.pocPrice.toFixed(2)}`,
+        color: vp.pocColor,
+      };
+    }
+
+    if (kind === "vah") {
+      const y = this.series.priceToCoordinate(activeSess.vahPrice);
+      if (y === null) return null;
+      return {
+        y,
+        label: `VAH ${activeSess.vahPrice.toFixed(2)}`,
+        color: vp.vahColor,
+      };
+    }
+
+    const y = this.series.priceToCoordinate(activeSess.valPrice);
+    if (y === null) return null;
+    return {
+      y,
+      label: `VAL ${activeSess.valPrice.toFixed(2)}`,
+      color: vp.valColor,
+    };
+  }
+
+  private ensureVpSubscription(): void {
+    const activeSymbol = this.getOptions().symbol ?? "XAUUSDT";
+    if (this.subscribedSymbol === activeSymbol && this.unsubscribeVp) {
+      return;
+    }
+    if (this.unsubscribeVp) {
+      this.unsubscribeVp();
+      this.unsubscribeVp = null;
+    }
+    this.subscribedSymbol = activeSymbol;
+    this.unsubscribeVp = subscribeVpRevision(activeSymbol, () => {
+      this.requestUpdateCallback?.();
+    });
   }
 
   private handleCrosshairMove = (param: MouseEventParams<Time>): void => {
@@ -2694,7 +2835,10 @@ export class FootprintPrimitive implements ISeriesPrimitive<Time> {
 
   public attached(param: SeriesAttachedParameter<Time>): void {
     this.chart = param.chart;
+    this.series = param.series;
     this.requestUpdateCallback = param.requestUpdate;
+    this.ensureVpSubscription();
+
     const renderer = new FootprintPaneRenderer(
       param.chart,
       param.series,
@@ -2708,10 +2852,17 @@ export class FootprintPrimitive implements ISeriesPrimitive<Time> {
   }
 
   public detached(): void {
+    if (this.unsubscribeVp) {
+      this.unsubscribeVp();
+      this.unsubscribeVp = null;
+    }
+    this.subscribedSymbol = null;
+
     if (this.chart) {
       this.chart.unsubscribeCrosshairMove(this.handleCrosshairMove);
       this.chart = null;
     }
+    this.series = null;
     this.paneView = null;
     this.hoverPoint = null;
     this.requestUpdateCallback = undefined;
@@ -2723,7 +2874,12 @@ export class FootprintPrimitive implements ISeriesPrimitive<Time> {
     return this.paneView ? [this.paneView] : [];
   }
 
+  public priceAxisViews(): readonly ISeriesPrimitiveAxisView[] {
+    return this.axisViews;
+  }
+
   public triggerUpdate(): void {
+    this.ensureVpSubscription();
     this.requestUpdateCallback?.();
   }
 }

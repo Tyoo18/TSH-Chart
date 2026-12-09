@@ -100,6 +100,7 @@ export interface VolumeProfileSettings {
   displayMode: VolumeProfileDisplayMode;
   align: VolumeProfileAlign;
   tickSize: number;
+  ticksPerRow?: number;
   widthPct: number;
   valueAreaPct: number;
   showPoc: boolean;

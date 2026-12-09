@@ -213,6 +213,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     timeframeRef.current = timeframe;
 
     const optionsRef = useRef({
+      symbol,
       footprints: visibleFootprints,
       footprintTables: visibleFootprintTables,
       bigTradesList: visibleBigTrades,
@@ -221,6 +222,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       theme,
     });
     optionsRef.current = {
+      symbol,
       footprints: visibleFootprints,
       footprintTables: visibleFootprintTables,
       bigTradesList: visibleBigTrades,
@@ -711,6 +713,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       primitiveDirtyRef.current = true;
       syncAxisBadgesDom.current();
     }, [
+      symbol,
       theme,
       visibleFootprints,
       visibleFootprintTables,
@@ -765,7 +768,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       if (!candleSeries || !deltaSeries) return;
 
       const currentTick = useTerminalStore.getState().footprint.tickSize;
-      aggregatorRef.current.reset(timeframe, currentTick);
+      aggregatorRef.current.reset(timeframe, currentTick, symbol);
       candleSeries.setData([]);
       deltaSeries.setData([]);
       internalDepthRef.current = null;
@@ -846,6 +849,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           hudDirty = true;
         },
         onHistoricalTrades: (trades) => {
+          if (trades.length === 0) return;
           aggregatorRef.current.seedRecentTrades(trades);
           const allCandles = aggregatorRef.current.getCandles();
           const dl = deltaStyleRef.current;

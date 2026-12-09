@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { getSymbolBaseTick } from "../core/BinanceStream";
 import type {
   BigTradesSettings,
   ChartThemeSettings,
@@ -124,6 +125,21 @@ export function getQuickTicks(
     ),
   );
   return unique.sort((a, b) => a - b).slice(0, 5);
+}
+
+export const DEFAULT_VP_TICKS_PER_ROW: Record<string, number> = {
+  XAUUSDT: 50, // 50 * 0.01 = 0.50
+  BTCUSDT: 100, // 100 * 0.1 = 10.0
+  ETHUSDT: 50, // 50 * 0.01 = 0.50
+  SOLUSDT: 20, // 20 * 0.01 = 0.20
+};
+
+export function getDefaultVpTicksPerRow(symbol: string): number {
+  return DEFAULT_VP_TICKS_PER_ROW[symbol.toUpperCase()] ?? 50;
+}
+
+export function getQuickVpTicksPerRow(): number[] {
+  return [10, 25, 50, 100, 200];
 }
 
 const THEME_STORAGE_KEY = "tsh-chart-settings-v4";
@@ -315,14 +331,15 @@ export const DEFAULT_VOLUME_PROFILE_SETTINGS: VolumeProfileSettings = {
   period: "daily",
   displayMode: "volume_delta_side",
   align: "left",
-  tickSize: DEFAULT_TICK_SIZE.XAUUSDT * 2,
+  tickSize: 0.5,
+  ticksPerRow: 50,
   widthPct: 36,
   valueAreaPct: 70,
   showPoc: true,
   pocColor: "#facc15",
   pocLineStyle: "solid",
   pocLineWidth: 2,
-  extendNakedPoc: true,
+  extendNakedPoc: false,
   showValueArea: true,
   vahColor: "#38bdf8",
   vahLineStyle: "dashed",
@@ -465,11 +482,12 @@ function createDefaultInstance(
     };
   }
   if (id === "volume_profile") {
+    const baseTick = getSymbolBaseTick(symbol);
+    const ticksPerRow = getDefaultVpTicksPerRow(symbol);
     const volumeProfile: VolumeProfileSettings = {
       ...DEFAULT_VOLUME_PROFILE_SETTINGS,
-      tickSize: Number(
-        (getDefaultTickSize(symbol, referencePrice) * 2).toPrecision(4),
-      ),
+      ticksPerRow,
+      tickSize: Number((baseTick * ticksPerRow).toPrecision(6)),
     };
     return {
       instanceId: createInstanceId(id),
@@ -683,13 +701,19 @@ function loadInitialIndicators(): IndicatorInstance[] {
         };
       }
       if (item.id === "volume_profile") {
+        const baseTick = getSymbolBaseTick(INITIAL_SYMBOL);
+        const fallbackRows = getDefaultVpTicksPerRow(INITIAL_SYMBOL);
+        const rawRows =
+          item.volumeProfile?.ticksPerRow ??
+          (item.volumeProfile?.tickSize
+            ? Math.max(1, Math.round(item.volumeProfile.tickSize / baseTick))
+            : fallbackRows);
+        const ticksPerRow = Math.max(1, Math.round(rawRows));
         const vp: VolumeProfileSettings = {
           ...DEFAULT_VOLUME_PROFILE_SETTINGS,
           ...(item.volumeProfile ?? {}),
-          tickSize: sanitizeTickForSymbol(
-            INITIAL_SYMBOL,
-            item.volumeProfile?.tickSize ?? safeInitialTick * 2,
-          ),
+          ticksPerRow,
+          tickSize: Number((baseTick * ticksPerRow).toPrecision(6)),
         };
         return {
           ...item,
@@ -767,7 +791,6 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
           : getDefaultTickSize(symbol, referencePrice);
 
       const defaultBtMin = getDefaultBigTradeMin(symbol, referencePrice);
-      const nextVpTick = Number((nextTick * 2).toPrecision(4));
 
       const nextIndicators = s.indicators.map((ind) => {
         if (ind.id === "footprint" && ind.footprint) {
@@ -797,7 +820,14 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
           };
         }
         if (ind.id === "volume_profile" && ind.volumeProfile) {
-          const updatedVp = { ...ind.volumeProfile, tickSize: nextVpTick };
+          const baseTick = getSymbolBaseTick(symbol);
+          const ticksPerRow =
+            ind.volumeProfile.ticksPerRow ?? getDefaultVpTicksPerRow(symbol);
+          const updatedVp = {
+            ...ind.volumeProfile,
+            ticksPerRow,
+            tickSize: Number((baseTick * ticksPerRow).toPrecision(6)),
+          };
           return {
             ...ind,
             volumeProfile: updatedVp,
@@ -960,9 +990,30 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         }
 
         if (ind.id === "volume_profile" && payload.volumeProfile) {
+          const baseTick = getSymbolBaseTick(s.symbol);
+          const prevVp = ind.volumeProfile ?? DEFAULT_VOLUME_PROFILE_SETTINGS;
+          let nextTicksPerRow =
+            payload.volumeProfile.ticksPerRow ??
+            prevVp.ticksPerRow ??
+            getDefaultVpTicksPerRow(s.symbol);
+          if (
+            payload.volumeProfile.ticksPerRow === undefined &&
+            payload.volumeProfile.tickSize !== undefined
+          ) {
+            nextTicksPerRow = Math.max(
+              1,
+              Math.round(payload.volumeProfile.tickSize / baseTick),
+            );
+          }
+          nextTicksPerRow = Math.max(1, Math.round(nextTicksPerRow));
+          const nextTickSize = Number(
+            (baseTick * nextTicksPerRow).toPrecision(6),
+          );
           const updatedVp: VolumeProfileSettings = {
-            ...(ind.volumeProfile ?? DEFAULT_VOLUME_PROFILE_SETTINGS),
+            ...prevVp,
             ...payload.volumeProfile,
+            ticksPerRow: nextTicksPerRow,
+            tickSize: nextTickSize,
           };
           return {
             ...ind,

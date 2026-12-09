@@ -2,8 +2,10 @@ import type {
   AggTrade,
   FootprintCandle,
   FootprintCell,
+  PairSymbol,
   Timeframe,
 } from "../types/market";
+import { isRangeCoveredByTrades } from "./BinanceStream";
 
 export const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
   "1m": 60,
@@ -48,22 +50,36 @@ export interface HistoricalKline {
   sellVol: number;
 }
 
+interface CandleTrackMeta {
+  firstTradeId: number;
+  lastTradeId: number;
+  isPartialCoverage: boolean;
+  klineSeed?: HistoricalKline;
+}
+
 const MAX_RECENT_TRADES = 1500;
-const MAX_RAW_TRADES_PER_CANDLE = 15000;
-const MAX_SEEN_IDS = 500000;
+const MAX_RAW_TRADES_PER_CANDLE = 25000;
+const MAX_SEEN_IDS = 600000;
 
 export class CandleAggregator {
+  private symbol: PairSymbol | null = null;
   private timeframe: Timeframe;
   private tickSize: number;
   private candles: FootprintCandle[] = [];
   private candleMap = new Map<number, FootprintCandle>();
+  private candleMeta = new Map<number, CandleTrackMeta>();
   private recentTrades: AggTrade[] = [];
   private seenTradeIds = new Set<number>();
   private dataRevision = 0;
 
-  constructor(timeframe: Timeframe, tickSize: number) {
+  constructor(timeframe: Timeframe, tickSize: number, symbol?: PairSymbol) {
     this.timeframe = timeframe;
     this.tickSize = Math.max(0.0001, tickSize);
+    this.symbol = symbol ?? null;
+  }
+
+  public setSymbol(symbol: PairSymbol): void {
+    this.symbol = symbol;
   }
 
   public getDataRevision(): number {
@@ -74,11 +90,19 @@ export class CandleAggregator {
     return this.tickSize;
   }
 
-  public reset(timeframe: Timeframe, tickSize: number): void {
+  public reset(
+    timeframe: Timeframe,
+    tickSize: number,
+    symbol?: PairSymbol,
+  ): void {
     this.timeframe = timeframe;
     this.tickSize = Math.max(0.0001, tickSize);
+    if (symbol !== undefined) {
+      this.symbol = symbol;
+    }
     this.candles = [];
     this.candleMap.clear();
+    this.candleMeta.clear();
     this.recentTrades = [];
     this.seenTradeIds.clear();
     this.dataRevision++;
@@ -90,12 +114,17 @@ export class CandleAggregator {
     this.tickSize = safeTick;
 
     for (const candle of this.candles) {
+      const meta = this.candleMeta.get(candle.time);
       candle.levels.clear();
-      if (candle.rawTrades.length > 0) {
+      if (
+        !candle.isHistoricalSeed &&
+        !meta?.isPartialCoverage &&
+        candle.rawTrades.length > 0
+      ) {
         for (const t of candle.rawTrades) {
           this.accumulateLevel(candle, t.price, t.qty, !t.isBuyerMaker);
         }
-      } else if (candle.isHistoricalSeed) {
+      } else {
         this.buildSyntheticSeedLevels(candle);
       }
     }
@@ -180,14 +209,98 @@ export class CandleAggregator {
     }
   }
 
+  private hasFullTradeCoverage(
+    bucketTimeSec: number,
+    isLiveCall: boolean,
+  ): boolean {
+    if (isLiveCall) return true;
+    const latestCandle = this.candles[this.candles.length - 1];
+    if (latestCandle && bucketTimeSec >= latestCandle.time) {
+      return true;
+    }
+    if (!this.symbol) return true;
+
+    const tfSec = TIMEFRAME_SECONDS[this.timeframe];
+    const startMs = bucketTimeSec * 1000;
+    const endMs = (bucketTimeSec + tfSec) * 1000 - 1;
+    return isRangeCoveredByTrades(this.symbol, startMs, endMs);
+  }
+
+  private promoteCandleToFullTrades(
+    candle: FootprintCandle,
+    meta: CandleTrackMeta,
+  ): void {
+    candle.isHistoricalSeed = false;
+    meta.isPartialCoverage = false;
+    candle.levels.clear();
+
+    if (candle.rawTrades.length === 0) return;
+
+    candle.rawTrades.sort((a, b) => a.id - b.id);
+    let vol = 0;
+    let buy = 0;
+    let sell = 0;
+    let high = -Infinity;
+    let low = Infinity;
+
+    for (const t of candle.rawTrades) {
+      const isBuy = !t.isBuyerMaker;
+      vol += t.qty;
+      if (isBuy) buy += t.qty;
+      else sell += t.qty;
+      if (t.price > high) high = t.price;
+      if (t.price < low) low = t.price;
+      this.accumulateLevel(candle, t.price, t.qty, isBuy);
+    }
+
+    meta.firstTradeId = candle.rawTrades[0].id;
+    meta.lastTradeId = candle.rawTrades[candle.rawTrades.length - 1].id;
+    candle.open = meta.klineSeed
+      ? meta.klineSeed.open
+      : candle.rawTrades[0].price;
+    candle.close = candle.rawTrades[candle.rawTrades.length - 1].price;
+    candle.high = meta.klineSeed ? Math.max(meta.klineSeed.high, high) : high;
+    candle.low = meta.klineSeed ? Math.min(meta.klineSeed.low, low) : low;
+    candle.volume = vol;
+    candle.buyVol = buy;
+    candle.sellVol = sell;
+    candle.delta = buy - sell;
+    candle.tradeCount = candle.rawTrades.length;
+  }
+
   public seedHistoricalCandles(klines: HistoricalKline[]): void {
     for (const k of klines) {
       const existing = this.candleMap.get(k.time);
       if (existing) {
-        if (!existing.isHistoricalSeed && existing.rawTrades.length > 0) {
+        const meta = this.candleMeta.get(k.time) ?? {
+          firstTradeId: Infinity,
+          lastTradeId: -1,
+          isPartialCoverage: false,
+        };
+        meta.klineSeed = k;
+        this.candleMeta.set(k.time, meta);
+
+        if (existing.isHistoricalSeed || meta.isPartialCoverage) {
+          existing.open = k.open;
+          existing.high = k.high;
+          existing.low = k.low;
+          existing.close = k.close;
+          existing.volume = k.volume;
+          existing.buyVol = k.buyVol;
+          existing.sellVol = k.sellVol;
+          existing.delta = k.buyVol - k.sellVol;
+          existing.levels.clear();
+          this.buildSyntheticSeedLevels(existing);
+        } else if (existing.rawTrades.length > 0) {
           existing.open = k.open;
           existing.high = Math.max(existing.high, k.high);
           existing.low = Math.min(existing.low, k.low);
+          if (k.volume > existing.volume) {
+            existing.volume = k.volume;
+            existing.buyVol = k.buyVol;
+            existing.sellVol = k.sellVol;
+            existing.delta = k.buyVol - k.sellVol;
+          }
         }
         continue;
       }
@@ -208,6 +321,13 @@ export class CandleAggregator {
         levels: new Map<number, FootprintCell>(),
       };
 
+      this.candleMeta.set(k.time, {
+        firstTradeId: Infinity,
+        lastTradeId: -1,
+        isPartialCoverage: false,
+        klineSeed: k,
+      });
+
       this.buildSyntheticSeedLevels(candle);
       this.candleMap.set(k.time, candle);
       this.candles.push(candle);
@@ -219,7 +339,7 @@ export class CandleAggregator {
 
   public seedRecentTrades(trades: AggTrade[]): void {
     if (trades.length === 0) return;
-    const sorted = [...trades].sort((a, b) => a.time - b.time);
+    const sorted = [...trades].sort((a, b) => a.id - b.id);
     let inserted = 0;
 
     for (const t of sorted) {
@@ -230,6 +350,17 @@ export class CandleAggregator {
 
     if (inserted > 0) {
       this.candles.sort((a, b) => a.time - b.time);
+
+      for (const candle of this.candles) {
+        const meta = this.candleMeta.get(candle.time);
+        if (
+          meta?.isPartialCoverage &&
+          this.hasFullTradeCoverage(candle.time, false)
+        ) {
+          this.promoteCandleToFullTrades(candle, meta);
+        }
+      }
+
       const newestSlice = sorted.slice(-MAX_RECENT_TRADES).reverse();
       const merged = [...newestSlice, ...this.recentTrades];
       const uniqueRecent: AggTrade[] = [];
@@ -262,7 +393,9 @@ export class CandleAggregator {
     }
 
     let candle = this.candleMap.get(bucketTime);
+    let meta = this.candleMeta.get(bucketTime);
     const isBuy = !trade.isBuyerMaker;
+    const isCovered = this.hasFullTradeCoverage(bucketTime, updateRecentList);
 
     if (!candle) {
       candle = {
@@ -280,37 +413,29 @@ export class CandleAggregator {
         rawTrades: [],
         levels: new Map<number, FootprintCell>(),
       };
+      meta = {
+        firstTradeId: trade.id,
+        lastTradeId: trade.id,
+        isPartialCoverage: !isCovered,
+      };
       this.candleMap.set(bucketTime, candle);
+      this.candleMeta.set(bucketTime, meta);
       this.candles.push(candle);
+
       if (
-        updateRecentList &&
         this.candles.length > 1 &&
         this.candles[this.candles.length - 2].time > bucketTime
       ) {
         this.candles.sort((a, b) => a.time - b.time);
       }
-    } else if (candle.isHistoricalSeed) {
-      candle.isHistoricalSeed = false;
-      candle.levels.clear();
-      candle.rawTrades = [];
-      candle.volume = 0;
-      candle.buyVol = 0;
-      candle.sellVol = 0;
-      candle.delta = 0;
-      candle.tradeCount = 0;
+    } else if (!meta) {
+      meta = {
+        firstTradeId: Infinity,
+        lastTradeId: -1,
+        isPartialCoverage: false,
+      };
+      this.candleMeta.set(bucketTime, meta);
     }
-
-    candle.high = Math.max(candle.high, trade.price);
-    candle.low = Math.min(candle.low, trade.price);
-    candle.close = trade.price;
-    candle.volume += trade.qty;
-    if (isBuy) {
-      candle.buyVol += trade.qty;
-    } else {
-      candle.sellVol += trade.qty;
-    }
-    candle.delta = candle.buyVol - candle.sellVol;
-    candle.tradeCount = (candle.tradeCount ?? 0) + 1;
 
     candle.rawTrades.push(trade);
     if (candle.rawTrades.length > MAX_RAW_TRADES_PER_CANDLE) {
@@ -325,6 +450,48 @@ export class CandleAggregator {
       }
       candle.rawTrades.splice(dropIdx, 1);
     }
+
+    if ((candle.isHistoricalSeed || meta.isPartialCoverage) && !isCovered) {
+      meta.isPartialCoverage = true;
+      if (trade.id < meta.firstTradeId) meta.firstTradeId = trade.id;
+      if (trade.id > meta.lastTradeId) meta.lastTradeId = trade.id;
+      if (updateRecentList) this.dataRevision++;
+      return candle;
+    }
+
+    if (candle.isHistoricalSeed || meta.isPartialCoverage) {
+      this.promoteCandleToFullTrades(candle, meta);
+      if (updateRecentList) {
+        this.recentTrades.unshift(trade);
+        if (this.recentTrades.length > MAX_RECENT_TRADES) {
+          this.recentTrades.pop();
+        }
+        this.dataRevision++;
+      }
+      return candle;
+    }
+
+    if (trade.id < meta.firstTradeId) {
+      meta.firstTradeId = trade.id;
+      if (!meta.klineSeed) {
+        candle.open = trade.price;
+      }
+    }
+    if (trade.id >= meta.lastTradeId) {
+      meta.lastTradeId = trade.id;
+      candle.close = trade.price;
+    }
+
+    candle.high = Math.max(candle.high, trade.price);
+    candle.low = Math.min(candle.low, trade.price);
+    candle.volume += trade.qty;
+    if (isBuy) {
+      candle.buyVol += trade.qty;
+    } else {
+      candle.sellVol += trade.qty;
+    }
+    candle.delta = candle.buyVol - candle.sellVol;
+    candle.tradeCount = (candle.tradeCount ?? 0) + 1;
 
     this.accumulateLevel(candle, trade.price, trade.qty, isBuy);
 
@@ -355,17 +522,64 @@ export class CandleAggregator {
     return this.recentTrades;
   }
 
+  public isCandlePartial(candleTimeSec: number): boolean {
+    return Boolean(this.candleMeta.get(candleTimeSec)?.isPartialCoverage);
+  }
+
   public getBigTrades(
     filterMin: number,
     filterMax: number,
     inputMode: "base" | "quote_usd",
     limit = 60,
+    mergeSweepMs = 0,
   ): AggTrade[] {
     const result: AggTrade[] = [];
     for (let i = this.candles.length - 1; i >= 0; i--) {
-      const raw = this.candles[i].rawTrades;
-      for (let j = raw.length - 1; j >= 0; j--) {
-        const t = raw[j];
+      const candle = this.candles[i];
+      if (candle.isHistoricalSeed || this.isCandlePartial(candle.time)) {
+        continue;
+      }
+
+      const raw = candle.rawTrades;
+      if (mergeSweepMs <= 0) {
+        for (let j = raw.length - 1; j >= 0; j--) {
+          const t = raw[j];
+          const metric = inputMode === "quote_usd" ? t.quoteQty : t.qty;
+          if (metric < filterMin) continue;
+          if (filterMax > 0 && metric > filterMax) continue;
+          result.push(t);
+          if (result.length >= limit) return result;
+        }
+        continue;
+      }
+
+      const sorted = [...raw].sort((a, b) => a.time - b.time);
+      const mergedList: AggTrade[] = [];
+      for (const t of sorted) {
+        const prev = mergedList[mergedList.length - 1];
+        if (
+          prev &&
+          prev.isBuyerMaker === t.isBuyerMaker &&
+          t.time - prev.time <= mergeSweepMs &&
+          Math.abs(t.price - prev.price) <= this.tickSize * 3
+        ) {
+          const totalQty = prev.qty + t.qty;
+          const totalQuote = prev.quoteQty + t.quoteQty;
+          mergedList[mergedList.length - 1] = {
+            ...prev,
+            id: t.id,
+            price: totalQty > 0 ? totalQuote / totalQty : t.price,
+            qty: totalQty,
+            quoteQty: totalQuote,
+            time: t.time,
+          };
+        } else {
+          mergedList.push({ ...t });
+        }
+      }
+
+      for (let j = mergedList.length - 1; j >= 0; j--) {
+        const t = mergedList[j];
         const metric = inputMode === "quote_usd" ? t.quoteQty : t.qty;
         if (metric < filterMin) continue;
         if (filterMax > 0 && metric > filterMax) continue;

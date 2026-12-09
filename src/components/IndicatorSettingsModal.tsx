@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { RotateCcw, X } from "lucide-react";
+import { getSymbolBaseTick } from "../core/BinanceStream";
 import {
   DEFAULT_BIG_TRADES_SETTINGS,
   DEFAULT_DELTA_SETTINGS,
@@ -8,7 +9,9 @@ import {
   DEFAULT_VOLUME_PROFILE_SETTINGS,
   DEFAULT_VWAP_SETTINGS,
   type ExtendedFootprintSettings,
+  getDefaultVpTicksPerRow,
   getQuickTicks,
+  getQuickVpTicksPerRow,
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type {
@@ -1460,51 +1463,77 @@ export const IndicatorSettingsModal: React.FC = () => {
                 </select>
               </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-300">Row Tick Size</span>
-                  <NumericInput
-                    value={volumeProfile.tickSize}
-                    min={0.00001}
-                    onCommit={(val) =>
-                      updateIndicatorInstance(activeInstanceId, {
-                        volumeProfile: { tickSize: val },
-                      })
-                    }
-                    className="w-28 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
-                    style={inputStyle}
-                  />
-                </div>
-                <div className="flex justify-end gap-1.5">
-                  {quickTicks.map((tick) => {
-                    const isSelected =
-                      Math.abs(volumeProfile.tickSize - tick) < 1e-8;
-                    return (
-                      <button
-                        key={tick}
-                        type="button"
-                        onClick={() =>
+              {(() => {
+                const vpBaseTick = getSymbolBaseTick(symbol);
+                const currentRows =
+                  volumeProfile.ticksPerRow ??
+                  Math.max(
+                    1,
+                    Math.round(
+                      (volumeProfile.tickSize ||
+                        vpBaseTick * getDefaultVpTicksPerRow(symbol)) /
+                        vpBaseTick,
+                    ),
+                  );
+                const computedStep = Number(
+                  (vpBaseTick * currentRows).toPrecision(6),
+                );
+                return (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex flex-col">
+                        <span className="text-zinc-300">Ticks Per Row</span>
+                        <span className="font-mono text-[10px] text-zinc-500">
+                          Step: {computedStep} / row
+                        </span>
+                      </div>
+                      <NumericInput
+                        value={currentRows}
+                        min={1}
+                        max={5000}
+                        step="1"
+                        onCommit={(val) =>
                           updateIndicatorInstance(activeInstanceId, {
-                            volumeProfile: { tickSize: tick },
+                            volumeProfile: {
+                              ticksPerRow: Math.max(1, Math.round(val)),
+                            },
                           })
                         }
-                        className="rounded border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors"
-                        style={{
-                          backgroundColor: isSelected
-                            ? theme.uiAccent
-                            : theme.uiElevated,
-                          borderColor: isSelected
-                            ? theme.uiAccent
-                            : theme.uiBorder,
-                          color: isSelected ? "#ffffff" : "#d4d4d8",
-                        }}
-                      >
-                        {tick}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                        className="w-28 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                        style={inputStyle}
+                      />
+                    </div>
+                    <div className="flex justify-end gap-1.5">
+                      {getQuickVpTicksPerRow().map((rows) => {
+                        const isSelected = currentRows === rows;
+                        return (
+                          <button
+                            key={rows}
+                            type="button"
+                            onClick={() =>
+                              updateIndicatorInstance(activeInstanceId, {
+                                volumeProfile: { ticksPerRow: rows },
+                              })
+                            }
+                            className="rounded border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors"
+                            style={{
+                              backgroundColor: isSelected
+                                ? theme.uiAccent
+                                : theme.uiElevated,
+                              borderColor: isSelected
+                                ? theme.uiAccent
+                                : theme.uiBorder,
+                              color: isSelected ? "#ffffff" : "#d4d4d8",
+                            }}
+                          >
+                            {rows}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="flex items-center justify-between">
                 <span className="text-zinc-300">Width % / Value Area %</span>
