@@ -5,6 +5,8 @@ import type {
   ChartThemeSettings,
   ConnectionStatus,
   DeltaSettings,
+  DrawingObject,
+  DrawingToolId,
   FootprintSettings,
   FootprintTableSettings,
   IndicatorCategory,
@@ -66,6 +68,10 @@ export const DEFAULT_BIG_TRADE_MIN: Record<string, number> = {
   LINKUSDT: 800,
   ADAUSDT: 20000,
 };
+
+export const DEFAULT_FIB_LEVELS: number[] = [
+  0, 0.236, 0.382, 0.5, 0.618, 0.705, 0.786, 1,
+];
 
 export function getDefaultTickSize(
   symbol: string,
@@ -150,6 +156,7 @@ const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v9";
 const SAVED_COLORS_KEY = "tsh-chart-saved-colors-v1";
 const FAV_TIMEFRAMES_KEY = "tsh-chart-fav-timeframes-v1";
 const FAV_SYMBOLS_KEY = "tsh-chart-fav-symbols-v1";
+const DRAWINGS_STORAGE_KEY = "tsh-chart-drawings-v1";
 
 const DEFAULT_FAVORITE_TIMEFRAMES: Timeframe[] = [
   "1m",
@@ -587,6 +594,15 @@ interface TerminalState {
   bigTrades: BigTradesSettings;
   savedColors: string[];
 
+  // Phase 3: Left Drawing Toolbar & Canvas Drawings
+  activeTool: DrawingToolId;
+  magnetEnabled: boolean;
+  stayInDrawingMode: boolean;
+  hideAllDrawings: boolean;
+  lockAllDrawings: boolean;
+  selectedDrawingId: string | null;
+  drawingsBySymbol: Record<string, DrawingObject[]>;
+
   setSymbol: (symbol: PairSymbol, referencePrice?: number) => void;
   setTimeframe: (timeframe: Timeframe) => void;
   toggleFavoriteTimeframe: (timeframe: Timeframe) => void;
@@ -626,6 +642,22 @@ interface TerminalState {
   replaceBigTrades: (next: BigTradesSettings) => void;
   addSavedColor: (color: string) => void;
   resetAllSettings: () => void;
+
+  // Drawing Actions
+  setActiveTool: (tool: DrawingToolId) => void;
+  toggleMagnet: () => void;
+  toggleStayInDrawingMode: () => void;
+  toggleHideAllDrawings: () => void;
+  toggleLockAllDrawings: () => void;
+  selectDrawing: (id: string | null) => void;
+  addDrawing: (drawing: DrawingObject) => void;
+  updateDrawing: (
+    symbol: string,
+    id: string,
+    partial: Partial<DrawingObject>,
+  ) => void;
+  removeDrawing: (symbol: string, id: string) => void;
+  clearDrawingsForSymbol: (symbol: string) => void;
 }
 
 const INITIAL_SYMBOL = "XAUUSDT";
@@ -781,6 +813,17 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     loadJson(BIG_TRADES_STORAGE_KEY, DEFAULT_BIG_TRADES_SETTINGS),
   savedColors: loadJson(SAVED_COLORS_KEY, DEFAULT_SAVED_COLORS),
 
+  activeTool: "cursor",
+  magnetEnabled: false,
+  stayInDrawingMode: false,
+  hideAllDrawings: false,
+  lockAllDrawings: false,
+  selectedDrawingId: null,
+  drawingsBySymbol: loadJson<Record<string, DrawingObject[]>>(
+    DRAWINGS_STORAGE_KEY,
+    {},
+  ),
+
   setSymbol: (rawSymbol, referencePrice) =>
     set((s) => {
       const symbol = rawSymbol.toUpperCase();
@@ -860,6 +903,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         indicators: nextIndicators,
         footprint: nextFp,
         bigTrades: nextBt,
+        selectedDrawingId: null,
+        activeTool: "cursor",
       };
     }),
 
@@ -1213,4 +1258,83 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       indicators: DEFAULT_ACTIVE_INDICATORS,
     });
   },
+
+  setActiveTool: (activeTool) =>
+    set({
+      activeTool,
+      selectedDrawingId: activeTool === "cursor" ? undefined : null,
+    }),
+  toggleMagnet: () => set((s) => ({ magnetEnabled: !s.magnetEnabled })),
+  toggleStayInDrawingMode: () =>
+    set((s) => ({ stayInDrawingMode: !s.stayInDrawingMode })),
+  toggleHideAllDrawings: () =>
+    set((s) => ({ hideAllDrawings: !s.hideAllDrawings })),
+  toggleLockAllDrawings: () =>
+    set((s) => ({ lockAllDrawings: !s.lockAllDrawings })),
+  selectDrawing: (selectedDrawingId) => set({ selectedDrawingId }),
+
+  addDrawing: (drawing) =>
+    set((s) => {
+      const sym = drawing.symbol.toUpperCase();
+      const existing = s.drawingsBySymbol[sym] ?? [];
+      const nextBySym = {
+        ...s.drawingsBySymbol,
+        [sym]: [...existing, drawing],
+      };
+      console.log("[Drawing] Added:", drawing.type, drawing.id, sym);
+      saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
+      return {
+        drawingsBySymbol: nextBySym,
+        selectedDrawingId: drawing.id,
+        activeTool: s.stayInDrawingMode ? s.activeTool : "cursor",
+      };
+    }),
+
+  updateDrawing: (rawSym, id, partial) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const existing = s.drawingsBySymbol[sym] ?? [];
+      const nextList = existing.map((d) =>
+        d.id === id ? { ...d, ...partial } : d,
+      );
+      const nextBySym = {
+        ...s.drawingsBySymbol,
+        [sym]: nextList,
+      };
+      saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
+      return { drawingsBySymbol: nextBySym };
+    }),
+
+  removeDrawing: (rawSym, id) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const existing = s.drawingsBySymbol[sym] ?? [];
+      const nextList = existing.filter((d) => d.id !== id);
+      const nextBySym = {
+        ...s.drawingsBySymbol,
+        [sym]: nextList,
+      };
+      console.log("[Drawing] Removed:", id, sym);
+      saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
+      return {
+        drawingsBySymbol: nextBySym,
+        selectedDrawingId:
+          s.selectedDrawingId === id ? null : s.selectedDrawingId,
+      };
+    }),
+
+  clearDrawingsForSymbol: (rawSym) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const nextBySym = {
+        ...s.drawingsBySymbol,
+        [sym]: [],
+      };
+      console.log("[Drawing] Cleared all for:", sym);
+      saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
+      return {
+        drawingsBySymbol: nextBySym,
+        selectedDrawingId: null,
+      };
+    }),
 }));

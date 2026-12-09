@@ -14,6 +14,11 @@ import {
 import { BinanceStream } from "../core/BinanceStream";
 import { CandleAggregator, TIMEFRAME_SECONDS } from "../core/CandleAggregator";
 import {
+  type DrawingOverlayOptions,
+  DrawingPrimitive,
+  createInitialDrawingObject,
+} from "../plugins/DrawingPrimitive";
+import {
   FOOTPRINT_ZOOM_MIN_SPACING,
   FootprintPrimitive,
 } from "../plugins/FootprintPrimitive";
@@ -27,10 +32,13 @@ import {
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type {
+  DrawingObject,
+  DrawingPoint,
   FootprintCandle,
   LineStyleType,
   OrderBookSnapshot,
 } from "../types/market";
+import { FloatingDrawingBar } from "./FloatingDrawingBar";
 
 interface ChartContainerProps {
   aggregatorRef: React.MutableRefObject<CandleAggregator>;
@@ -48,6 +56,20 @@ interface HudStats {
   delta: number;
   cvd: number;
 }
+
+type DrawingInteraction =
+  | {
+      kind: "creating";
+      downCssX: number;
+      downCssY: number;
+    }
+  | {
+      kind: "editing";
+      drawingId: string;
+      handleIndex: number | "body";
+      origDrawing: DrawingObject;
+      startPoint: DrawingPoint;
+    };
 
 function getPriceDecimals(symbol: string, referencePrice?: number): number {
   const upper = symbol.toUpperCase();
@@ -113,9 +135,15 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
     const deltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
     const primitiveRef = useRef<FootprintPrimitive | null>(null);
+    const drawingPrimitiveRef = useRef<DrawingPrimitive | null>(null);
+
     const internalDepthRef = useRef<OrderBookSnapshot | null>(null);
     const hoveredTimeRef = useRef<number | null>(null);
     const primitiveDirtyRef = useRef<boolean>(false);
+    const drawingDirtyRef = useRef<boolean>(false);
+    const draftDrawingRef = useRef<DrawingObject | null>(null);
+    const drawingInteractionRef = useRef<DrawingInteraction | null>(null);
+
     const lastSeriesTimeRef = useRef<number>(0);
     const lastHudSigRef = useRef<string>("");
     const useThinCandlesRef = useRef<boolean>(false);
@@ -135,6 +163,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const indicators = useTerminalStore((s) => s.indicators);
     const theme = useTerminalStore((s) => s.theme);
     const footprint = useTerminalStore((s) => s.footprint);
+
+    const activeTool = useTerminalStore((s) => s.activeTool);
+    const selectedDrawingId = useTerminalStore((s) => s.selectedDrawingId);
+    const hideAllDrawings = useTerminalStore((s) => s.hideAllDrawings);
+    const lockAllDrawings = useTerminalStore((s) => s.lockAllDrawings);
+    const symbolDrawings = useTerminalStore(
+      (s) => s.drawingsBySymbol[symbol] ?? [],
+    );
 
     const visibleFootprints = useMemo(
       () =>
@@ -228,6 +264,27 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       bigTradesList: visibleBigTrades,
       volumeProfiles: visibleVolumeProfiles,
       vwaps: visibleVwaps,
+      theme,
+    };
+
+    const drawingOptionsRef = useRef<DrawingOverlayOptions>({
+      symbol,
+      timeframe,
+      drawings: symbolDrawings,
+      draftDrawing: null,
+      selectedDrawingId,
+      hideAllDrawings,
+      lockAllDrawings,
+      theme,
+    });
+    drawingOptionsRef.current = {
+      symbol,
+      timeframe,
+      drawings: symbolDrawings,
+      draftDrawing: draftDrawingRef.current,
+      selectedDrawingId,
+      hideAllDrawings,
+      lockAllDrawings,
       theme,
     };
 
@@ -455,7 +512,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       }
     });
 
-    // 1. Setup Chart Instance
+    // 1. Setup Chart Instance + Primitives + Drawing Pointer & Keyboard Handlers
     useEffect(() => {
       const el = containerRef.current;
       if (!el) return;
@@ -580,6 +637,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       );
       candleSeries.attachPrimitive(primitive);
 
+      const drawingPrimitive = new DrawingPrimitive(
+        () => aggregatorRef.current,
+        () => drawingOptionsRef.current,
+      );
+      candleSeries.attachPrimitive(drawingPrimitive);
+
       chart.subscribeCrosshairMove((param) => {
         if (param.time && typeof param.time === "number") {
           hoveredTimeRef.current = param.time;
@@ -595,31 +658,301 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         syncAxisBadgesDom.current();
       });
 
-      let isDragging = false;
+      const resolveChartPoint = (
+        cssX: number,
+        cssY: number,
+        useMagnet: boolean,
+      ): DrawingPoint | null => {
+        const time = drawingPrimitive.cssXToTime(cssX);
+        const rawPrice = drawingPrimitive.cssYToPrice(cssY);
+        if (time === null || rawPrice === null) return null;
+        const price = useMagnet
+          ? drawingPrimitive.snapPriceToOhlc(cssX, rawPrice)
+          : rawPrice;
+        return { time, price };
+      };
+
+      const setChartPanEnabled = (enabled: boolean) => {
+        chart.applyOptions({
+          handleScroll: { pressedMouseMove: enabled },
+        });
+      };
+
+      let isPanningChart = false;
       let dragStartY = 0;
 
       const onPointerDown = (e: PointerEvent) => {
-        if (e.button === 0) {
-          isDragging = true;
-          dragStartY = e.clientY;
+        if (e.button !== 0) return;
+
+        const rect = el.getBoundingClientRect();
+        const cssX = e.clientX - rect.left;
+        const cssY = e.clientY - rect.top;
+
+        // Biarkan klik di area price scale kanan bekerja normal
+        if (cssX > chart.timeScale().width()) {
+          return;
         }
+
+        const state = useTerminalStore.getState();
+        const useMagnet = state.magnetEnabled || e.ctrlKey || e.metaKey;
+        const point = resolveChartPoint(cssX, cssY, useMagnet);
+
+        // Mode menggambar tool aktif
+        if (state.activeTool !== "cursor" && point) {
+          setChartPanEnabled(false);
+
+          if (!draftDrawingRef.current) {
+            const draft = createInitialDrawingObject(
+              state.activeTool,
+              state.symbol,
+              point,
+              state.theme.uiAccent,
+            );
+
+            const isSingleClick =
+              state.activeTool === "hline" ||
+              state.activeTool === "ray" ||
+              state.activeTool === "avp" ||
+              state.activeTool === "avwap";
+
+            if (isSingleClick) {
+              state.addDrawing(draft);
+              drawingDirtyRef.current = true;
+              setChartPanEnabled(true);
+            } else {
+              draftDrawingRef.current = draft;
+              drawingOptionsRef.current.draftDrawing = draft;
+              drawingInteractionRef.current = {
+                kind: "creating",
+                downCssX: cssX,
+                downCssY: cssY,
+              };
+              drawingDirtyRef.current = true;
+            }
+          } else {
+            // Klik kedua untuk menyelesaikan drawing 2-titik
+            const finished: DrawingObject = {
+              ...draftDrawingRef.current,
+              points: [draftDrawingRef.current.points[0], point],
+            };
+            draftDrawingRef.current = null;
+            drawingOptionsRef.current.draftDrawing = null;
+            drawingInteractionRef.current = null;
+            state.addDrawing(finished);
+            drawingDirtyRef.current = true;
+            setChartPanEnabled(true);
+          }
+          return;
+        }
+
+        // Mode cursor: cek apakah user klik drawing yang ada
+        const hit = drawingPrimitive.hitTestDrawing(cssX, cssY);
+        if (hit && point) {
+          state.selectDrawing(hit.drawingId);
+          const list = state.drawingsBySymbol[state.symbol] ?? [];
+          const target = list.find((d) => d.id === hit.drawingId);
+
+          if (target && !target.locked && !state.lockAllDrawings) {
+            setChartPanEnabled(false);
+            drawingInteractionRef.current = {
+              kind: "editing",
+              drawingId: hit.drawingId,
+              handleIndex: hit.handleIndex,
+              origDrawing: {
+                ...target,
+                points: target.points.map((p) => ({ ...p })),
+              },
+              startPoint: point,
+            };
+          }
+          drawingDirtyRef.current = true;
+          return;
+        }
+
+        if (state.selectedDrawingId !== null) {
+          state.selectDrawing(null);
+          drawingDirtyRef.current = true;
+        }
+
+        isPanningChart = true;
+        dragStartY = e.clientY;
       };
 
       const onPointerMove = (e: PointerEvent) => {
-        if (!isDragging) return;
-        if (Math.abs(e.clientY - dragStartY) > 4) {
-          const rightScale = chart.priceScale("right");
-          if (rightScale.options().autoScale) {
-            rightScale.applyOptions({ autoScale: false });
-            setIsAutoScale(false);
+        const rect = el.getBoundingClientRect();
+        const cssX = e.clientX - rect.left;
+        const cssY = e.clientY - rect.top;
+
+        const state = useTerminalStore.getState();
+        const useMagnet = state.magnetEnabled || e.ctrlKey || e.metaKey;
+        const interaction = drawingInteractionRef.current;
+
+        if (interaction?.kind === "creating" && draftDrawingRef.current) {
+          const point = resolveChartPoint(cssX, cssY, useMagnet);
+          if (point) {
+            const updatedDraft: DrawingObject = {
+              ...draftDrawingRef.current,
+              points: [draftDrawingRef.current.points[0], point],
+            };
+            draftDrawingRef.current = updatedDraft;
+            drawingOptionsRef.current.draftDrawing = updatedDraft;
+            drawingDirtyRef.current = true;
           }
+          return;
         }
+
+        if (interaction?.kind === "editing") {
+          const point = resolveChartPoint(cssX, cssY, useMagnet);
+          if (!point) return;
+
+          const { origDrawing, handleIndex, startPoint, drawingId } =
+            interaction;
+
+          if (handleIndex === "body") {
+            const dt = point.time - startPoint.time;
+            const dp = point.price - startPoint.price;
+            const movedPoints = origDrawing.points.map((p) => ({
+              time: p.time + dt,
+              price: p.price + dp,
+            }));
+            const partial: Partial<DrawingObject> = { points: movedPoints };
+            if (origDrawing.stopPrice !== undefined) {
+              partial.stopPrice = origDrawing.stopPrice + dp;
+            }
+            if (origDrawing.targetPrice !== undefined) {
+              partial.targetPrice = origDrawing.targetPrice + dp;
+            }
+            state.updateDrawing(state.symbol, drawingId, partial);
+          } else if (
+            origDrawing.type === "long_position" ||
+            origDrawing.type === "short_position"
+          ) {
+            const p0 = origDrawing.points[0];
+            const p1 = origDrawing.points[1] ?? p0;
+
+            if (handleIndex === 0) {
+              state.updateDrawing(state.symbol, drawingId, {
+                points: [point, { ...p1 }],
+              });
+            } else if (handleIndex === 1) {
+              state.updateDrawing(state.symbol, drawingId, {
+                points: [{ ...p0 }, { time: point.time, price: point.price }],
+                targetPrice: point.price,
+              });
+            } else if (handleIndex === 2) {
+              state.updateDrawing(state.symbol, drawingId, {
+                points: [{ ...p0 }, { time: point.time, price: p1.price }],
+                stopPrice: point.price,
+              });
+            }
+          } else {
+            const nextPoints = origDrawing.points.map((p) => ({ ...p }));
+            if (handleIndex >= 0 && handleIndex < nextPoints.length) {
+              nextPoints[handleIndex] = point;
+              state.updateDrawing(state.symbol, drawingId, {
+                points: nextPoints,
+              });
+            }
+          }
+
+          drawingDirtyRef.current = true;
+          return;
+        }
+
+        if (isPanningChart) {
+          if (Math.abs(e.clientY - dragStartY) > 4) {
+            const rightScale = chart.priceScale("right");
+            if (rightScale.options().autoScale) {
+              rightScale.applyOptions({ autoScale: false });
+              setIsAutoScale(false);
+            }
+          }
+          syncAxisBadgesDom.current();
+          return;
+        }
+
+        // Hover cursor feedback saat mode cursor
+        if (state.activeTool === "cursor") {
+          const hit = drawingPrimitive.hitTestDrawing(cssX, cssY);
+          el.style.cursor = hit ? "pointer" : "crosshair";
+        } else {
+          el.style.cursor = "crosshair";
+        }
+      };
+
+      const onPointerUp = (e: PointerEvent) => {
+        const rect = el.getBoundingClientRect();
+        const cssX = e.clientX - rect.left;
+        const cssY = e.clientY - rect.top;
+
+        const state = useTerminalStore.getState();
+        const interaction = drawingInteractionRef.current;
+
+        if (interaction?.kind === "creating" && draftDrawingRef.current) {
+          const dragDist = Math.hypot(
+            cssX - interaction.downCssX,
+            cssY - interaction.downCssY,
+          );
+          if (dragDist > 6) {
+            const useMagnet = state.magnetEnabled || e.ctrlKey || e.metaKey;
+            const endPt =
+              resolveChartPoint(cssX, cssY, useMagnet) ??
+              draftDrawingRef.current.points[1];
+            const finished: DrawingObject = {
+              ...draftDrawingRef.current,
+              points: [draftDrawingRef.current.points[0], endPt],
+            };
+            draftDrawingRef.current = null;
+            drawingOptionsRef.current.draftDrawing = null;
+            drawingInteractionRef.current = null;
+            state.addDrawing(finished);
+            drawingDirtyRef.current = true;
+            setChartPanEnabled(true);
+          }
+        } else if (interaction?.kind === "editing") {
+          drawingInteractionRef.current = null;
+          setChartPanEnabled(true);
+        }
+
+        isPanningChart = false;
         syncAxisBadgesDom.current();
       };
 
-      const onPointerUp = () => {
-        isDragging = false;
-        syncAxisBadgesDom.current();
+      const onKeyDown = (e: KeyboardEvent) => {
+        const target = e.target as HTMLElement | null;
+        const isTyping =
+          target?.tagName === "INPUT" ||
+          target?.tagName === "TEXTAREA" ||
+          target?.isContentEditable;
+        if (isTyping) return;
+
+        const state = useTerminalStore.getState();
+
+        if (e.key === "Escape") {
+          if (draftDrawingRef.current) {
+            draftDrawingRef.current = null;
+            drawingOptionsRef.current.draftDrawing = null;
+            drawingInteractionRef.current = null;
+            setChartPanEnabled(true);
+            drawingDirtyRef.current = true;
+            return;
+          }
+          if (state.activeTool !== "cursor") {
+            state.setActiveTool("cursor");
+            return;
+          }
+          if (state.selectedDrawingId) {
+            state.selectDrawing(null);
+            drawingDirtyRef.current = true;
+          }
+        } else if (
+          (e.key === "Delete" || e.key === "Backspace") &&
+          state.selectedDrawingId
+        ) {
+          e.preventDefault();
+          state.removeDrawing(state.symbol, state.selectedDrawingId);
+          drawingDirtyRef.current = true;
+        }
       };
 
       const onWheel = () => {
@@ -631,6 +964,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       el.addEventListener("wheel", onWheel, { passive: true });
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("keydown", onKeyDown);
 
       const resizeObserver = new ResizeObserver((entries) => {
         const rect = entries[0]?.contentRect;
@@ -638,6 +972,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           setContainerHeight(rect.height);
           chart.applyOptions({ width: rect.width, height: rect.height });
           primitiveDirtyRef.current = true;
+          drawingDirtyRef.current = true;
           syncAxisBadgesDom.current();
         }
       });
@@ -647,19 +982,23 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       candleSeriesRef.current = candleSeries;
       deltaSeriesRef.current = deltaSeries;
       primitiveRef.current = primitive;
+      drawingPrimitiveRef.current = drawingPrimitive;
 
       return () => {
         el.removeEventListener("pointerdown", onPointerDown);
         el.removeEventListener("wheel", onWheel);
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("keydown", onKeyDown);
         resizeObserver.disconnect();
         candleSeries.detachPrimitive(primitive);
+        candleSeries.detachPrimitive(drawingPrimitive);
         chart.remove();
         chartRef.current = null;
         candleSeriesRef.current = null;
         deltaSeriesRef.current = null;
         primitiveRef.current = null;
+        drawingPrimitiveRef.current = null;
       };
     }, [aggregatorRef]);
 
@@ -711,6 +1050,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       }
 
       primitiveDirtyRef.current = true;
+      drawingDirtyRef.current = true;
       syncAxisBadgesDom.current();
     }, [
       symbol,
@@ -722,6 +1062,19 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       visibleVwaps,
       deltaStyle,
       aggregatorRef,
+    ]);
+
+    // 3b. Sync Drawings state perubahan ke canvas
+    useEffect(() => {
+      drawingDirtyRef.current = true;
+    }, [
+      symbol,
+      timeframe,
+      symbolDrawings,
+      selectedDrawingId,
+      hideAllDrawings,
+      lockAllDrawings,
+      activeTool,
     ]);
 
     // 4. Toggle visibilitas Volume Delta Histogram & margin bawah untuk Footprint Table
@@ -773,6 +1126,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       deltaSeries.setData([]);
       internalDepthRef.current = null;
       hoveredTimeRef.current = null;
+      draftDrawingRef.current = null;
+      drawingInteractionRef.current = null;
       lastSeriesTimeRef.current = 0;
       lastHudSigRef.current = "";
       setHud(null);
@@ -787,6 +1142,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         if (primitiveDirtyRef.current) {
           primitiveDirtyRef.current = false;
           primitiveRef.current?.triggerUpdate();
+        }
+        if (drawingDirtyRef.current) {
+          drawingDirtyRef.current = false;
+          drawingPrimitiveRef.current?.triggerUpdate();
         }
         if (hudDirty) {
           hudDirty = false;
@@ -846,6 +1205,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           applyCandleAppearance.current();
 
           primitiveDirtyRef.current = true;
+          drawingDirtyRef.current = true;
           hudDirty = true;
         },
         onHistoricalTrades: (trades) => {
@@ -879,6 +1239,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           }
 
           primitiveDirtyRef.current = true;
+          drawingDirtyRef.current = true;
           hudDirty = true;
         },
         onTrade: (trade) => {
@@ -940,6 +1301,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           }
 
           primitiveDirtyRef.current = true;
+          drawingDirtyRef.current = true;
           hudDirty = true;
         },
         onDepth: (depth) => {
@@ -976,6 +1338,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         className="relative h-full w-full overflow-hidden select-none"
         style={{ backgroundColor: theme.background }}
       >
+        {/* Floating Quick-Edit Bar saat drawing dipilih */}
+        <FloatingDrawingBar />
+
         {/* Floating Legend */}
         {hud && (
           <div className="pointer-events-none absolute top-2.5 left-3 z-10 flex flex-col gap-1">

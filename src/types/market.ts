@@ -74,6 +74,50 @@ export type BigTradesDisplayRange =
   | "current_session"
   | "all";
 
+export type DrawingToolId =
+  | "cursor"
+  | "trendline"
+  | "hline"
+  | "ray"
+  | "rect"
+  | "fib"
+  | "long_position"
+  | "short_position"
+  | "frvp"
+  | "avp"
+  | "avwap";
+
+export interface DrawingPoint {
+  time: number; // Unix timestamp dalam DETIK
+  price: number;
+}
+
+export interface DrawingObject {
+  id: string;
+  type: Exclude<DrawingToolId, "cursor">;
+  symbol: PairSymbol;
+  points: DrawingPoint[];
+  color: string;
+  lineWidth: number;
+  lineStyle: LineStyleType;
+  fillOpacity: number; // 0 - 100
+  visible: boolean;
+  locked: boolean;
+  // Fib Retracement
+  fibLevels?: number[];
+  // Long / Short Position (points[0] = entry, points[1].time = endTime)
+  stopPrice?: number;
+  targetPrice?: number;
+  // FRVP & AVP
+  vpMode?: VolumeProfileDisplayMode;
+  vpTicksPerRow?: number;
+  valueAreaPct?: number;
+  // AVWAP
+  vwapSource?: VwapSource;
+  showStd1?: boolean;
+  std1Color?: string;
+}
+
 export interface DeltaSettings {
   upColor: string;
   downColor: string;

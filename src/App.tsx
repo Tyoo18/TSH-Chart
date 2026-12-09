@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChartContainer } from "./components/ChartContainer";
 import { Header } from "./components/Header";
 import { IndicatorSettingsModal } from "./components/IndicatorSettingsModal";
+import { LeftDrawingToolbar } from "./components/LeftDrawingToolbar";
 import { OrderflowSidebar } from "./components/OrderflowSidebar";
 import { SettingsModal } from "./components/SettingsModal";
 import { CandleAggregator } from "./core/CandleAggregator";
@@ -83,6 +84,8 @@ export const App: React.FC = () => {
       <Header />
 
       <main className="flex min-h-0 flex-1 overflow-hidden">
+        <LeftDrawingToolbar />
+
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1">
             <ChartContainer
