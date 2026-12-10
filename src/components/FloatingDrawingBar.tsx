@@ -1,5 +1,5 @@
 import React from "react";
-import { Lock, Minus, Plus, Trash2, Unlock } from "lucide-react";
+import { Lock, Minus, Plus, Settings, Trash2, Unlock } from "lucide-react";
 import { EMPTY_DRAWINGS, useTerminalStore } from "../store/useTerminalStore";
 import type {
   DrawingObject,
@@ -28,7 +28,13 @@ const VP_MODES: Array<{ id: VolumeProfileDisplayMode; label: string }> = [
   { id: "delta", label: "Delta" },
 ];
 
-export const FloatingDrawingBar: React.FC = () => {
+interface FloatingDrawingBarProps {
+  onOpenSettings: (drawingId: string) => void;
+}
+
+export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
+  onOpenSettings,
+}) => {
   const symbol = useTerminalStore((s) => s.symbol);
   const theme = useTerminalStore((s) => s.theme);
   const selectedDrawingId = useTerminalStore((s) => s.selectedDrawingId);
@@ -244,6 +250,16 @@ export const FloatingDrawingBar: React.FC = () => {
       )}
 
       <div className="h-4 w-px" style={{ backgroundColor: theme.uiBorder }} />
+
+      {/* Settings Modal Trigger */}
+      <button
+        type="button"
+        onClick={() => onOpenSettings(drawing.id)}
+        title="Settings"
+        className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+      >
+        <Settings className="h-3.5 w-3.5" />
+      </button>
 
       {/* Lock Toggle */}
       <button

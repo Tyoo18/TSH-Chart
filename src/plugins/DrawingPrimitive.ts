@@ -802,22 +802,34 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
 
   private renderVpBarsAndLevels(
     ctx: CanvasRenderingContext2D,
+    d: DrawingObject,
     profile: ComputedVpProfile,
     stepSize: number,
     xStart: number,
     xEnd: number,
-    mode: VolumeProfileDisplayMode,
-    fillAlpha: number,
     decimals: number,
     bitmapWidth: number,
     hRatio: number,
     vRatio: number,
   ): void {
+    const mode: VolumeProfileDisplayMode = d.vpMode ?? "volume_delta_side";
+    const fillAlpha = Math.max(0.15, Math.min(0.95, d.fillOpacity / 100));
+    const widthFactor = Math.max(0.15, Math.min(1, (d.vpWidthPct ?? 85) / 100));
     const spanPx = Math.max(28 * hRatio, xEnd - xStart);
-    const maxProfileW = Math.min(bitmapWidth * 0.48, spanPx * 0.85);
-    const deltaMaxW = Math.max(16 * hRatio, maxProfileW * 0.45);
-    const volMaxW = Math.max(16 * hRatio, maxProfileW * 0.55);
-    const mirrorAxisX = xStart + deltaMaxW;
+    const maxProfileW = Math.min(bitmapWidth * 0.65, spanPx * widthFactor);
+    const volMaxW = maxProfileW;
+    const deltaMaxW = Math.max(18 * hRatio, maxProfileW * 0.7);
+    const mirrorAxisX = xStart;
+
+    const volCol = d.volumeColor ?? "#3f3f46";
+    const vaVolCol = d.vaVolumeColor ?? "#2962ff";
+    const askDeltaCol = d.buyColor ?? d.upColor ?? "#06b6d4";
+    const bidDeltaCol = d.sellColor ?? d.downColor ?? "#f97316";
+    const splitUpDown = d.splitUpDown ?? true;
+    const upVolCol = d.upVolumeColor ?? d.upColor ?? "#26a69a";
+    const downVolCol = d.downVolumeColor ?? d.downColor ?? "#ef5350";
+    const vaUpCol = d.vaUpColor ?? "#00e676";
+    const vaDownCol = d.vaDownColor ?? "#ff5252";
 
     if (mode === "volume_delta_side" || mode === "bid_ask") {
       const topBin = profile.bins[profile.bins.length - 1];
@@ -825,13 +837,12 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
       const yTopC = this.priceToCssY(topBin.price + stepSize);
       const yBotC = this.priceToCssY(botBin.price);
       if (yTopC !== null && yBotC !== null) {
-        const axX = mode === "bid_ask" ? xStart + maxProfileW / 2 : mirrorAxisX;
         ctx.save();
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
         ctx.lineWidth = 1 * hRatio;
         ctx.beginPath();
-        ctx.moveTo(axX, Math.min(yTopC, yBotC) * vRatio);
-        ctx.lineTo(axX, Math.max(yTopC, yBotC) * vRatio);
+        ctx.moveTo(mirrorAxisX, Math.min(yTopC, yBotC) * vRatio);
+        ctx.lineTo(mirrorAxisX, Math.max(yTopC, yBotC) * vRatio);
         ctx.stroke();
         ctx.restore();
       }
@@ -852,17 +863,23 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
         const ratio =
           profile.maxTotalVol > 0 ? bin.totalVol / profile.maxTotalVol : 0;
         const barW = Math.max(2 * hRatio, maxProfileW * ratio);
+        const alpha = inVa ? Math.min(0.95, fillAlpha + 0.15) : fillAlpha;
+
         if (bin.totalVol > 0) {
-          const upW = barW * (bin.buyVol / bin.totalVol);
-          const downW = Math.max(0, barW - upW);
-          const alpha = inVa ? Math.min(0.95, fillAlpha + 0.15) : fillAlpha;
-          if (upW > 0) {
-            ctx.fillStyle = hexToRgba(inVa ? "#00e676" : "#26a69a", alpha);
-            ctx.fillRect(xStart, yTop, upW, rowH);
-          }
-          if (downW > 0) {
-            ctx.fillStyle = hexToRgba(inVa ? "#ff5252" : "#ef5350", alpha);
-            ctx.fillRect(xStart + upW, yTop, downW, rowH);
+          if (splitUpDown) {
+            const upW = barW * (bin.buyVol / bin.totalVol);
+            const downW = Math.max(0, barW - upW);
+            if (upW > 0) {
+              ctx.fillStyle = hexToRgba(inVa ? vaUpCol : upVolCol, alpha);
+              ctx.fillRect(xStart, yTop, upW, rowH);
+            }
+            if (downW > 0) {
+              ctx.fillStyle = hexToRgba(inVa ? vaDownCol : downVolCol, alpha);
+              ctx.fillRect(xStart + upW, yTop, downW, rowH);
+            }
+          } else {
+            ctx.fillStyle = hexToRgba(inVa ? vaVolCol : volCol, alpha);
+            ctx.fillRect(xStart, yTop, barW, rowH);
           }
         }
       } else if (mode === "delta") {
@@ -876,36 +893,35 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             maxProfileW * Math.pow(deltaRatio, 0.7),
           );
           ctx.fillStyle = hexToRgba(
-            bin.delta >= 0 ? "#06b6d4" : "#f97316",
+            bin.delta >= 0 ? askDeltaCol : bidDeltaCol,
             Math.min(0.95, fillAlpha + 0.14),
           );
           ctx.fillRect(xStart, yTop, barW, rowH);
         }
       } else if (mode === "bid_ask") {
-        const halfW = maxProfileW / 2;
-        const axisX = xStart + halfW;
+        const sideMaxW = Math.max(18 * hRatio, maxProfileW * 0.75);
         const sellRatio =
           profile.maxSideVol > 0 ? bin.sellVol / profile.maxSideVol : 0;
         const buyRatio =
           profile.maxSideVol > 0 ? bin.buyVol / profile.maxSideVol : 0;
         const sellW =
           bin.sellVol > 0
-            ? Math.max(1.5 * hRatio, (halfW - 1 * hRatio) * sellRatio)
+            ? Math.max(1.5 * hRatio, (sideMaxW - 1 * hRatio) * sellRatio)
             : 0;
         const buyW =
           bin.buyVol > 0
-            ? Math.max(1.5 * hRatio, (halfW - 1 * hRatio) * buyRatio)
+            ? Math.max(1.5 * hRatio, (sideMaxW - 1 * hRatio) * buyRatio)
             : 0;
         if (sellW > 0) {
-          ctx.fillStyle = hexToRgba("#f97316", fillAlpha + 0.08);
-          ctx.fillRect(axisX - sellW, yTop, sellW, rowH);
+          ctx.fillStyle = hexToRgba(bidDeltaCol, fillAlpha + 0.08);
+          ctx.fillRect(mirrorAxisX - sellW, yTop, sellW, rowH);
         }
         if (buyW > 0) {
-          ctx.fillStyle = hexToRgba("#06b6d4", fillAlpha + 0.08);
-          ctx.fillRect(axisX + 0.5 * hRatio, yTop, buyW, rowH);
+          ctx.fillStyle = hexToRgba(askDeltaCol, fillAlpha + 0.08);
+          ctx.fillRect(mirrorAxisX + 0.5 * hRatio, yTop, buyW, rowH);
         }
       } else {
-        // volume_delta_side
+        // volume_delta_side: Delta di luar (kiri garis start) | Volume di dalam (kanan garis start)
         const deltaRatio =
           profile.maxAbsDelta > 0
             ? Math.abs(bin.delta) / profile.maxAbsDelta
@@ -916,7 +932,7 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             deltaMaxW * Math.pow(deltaRatio, 0.7),
           );
           ctx.fillStyle = hexToRgba(
-            bin.delta >= 0 ? "#06b6d4" : "#f97316",
+            bin.delta >= 0 ? askDeltaCol : bidDeltaCol,
             Math.min(0.95, fillAlpha + 0.14),
           );
           ctx.fillRect(mirrorAxisX - deltaW, yTop, deltaW, rowH);
@@ -925,18 +941,21 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
           profile.maxTotalVol > 0 ? bin.totalVol / profile.maxTotalVol : 0;
         const volW = Math.max(1.5 * hRatio, volMaxW * volRatio);
         ctx.fillStyle = hexToRgba(
-          inVa ? "#2962ff" : "#3f3f46",
+          inVa ? vaVolCol : volCol,
           inVa ? Math.min(0.95, fillAlpha + 0.16) : fillAlpha,
         );
         ctx.fillRect(mirrorAxisX + 0.5 * hRatio, yTop, volW, rowH);
       }
     }
 
-    // Garis VAH, VAL, POC + Label
+    const levelEndX = d.vpExtendRight ? bitmapWidth : xEnd;
+    const showLabels = d.showVpLabels ?? true;
+
     const drawHorizontalLevel = (
       price: number,
       color: string,
-      dashed: boolean,
+      width: number,
+      style: LineStyleType,
       tag: string,
     ) => {
       const yCoord = this.priceToCssY(price);
@@ -944,42 +963,50 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
       const y = Math.round(yCoord * vRatio) + 0.5;
       ctx.save();
       ctx.strokeStyle = color;
-      ctx.lineWidth = (dashed ? 1.1 : 1.8) * vRatio;
-      if (dashed) {
-        ctx.setLineDash([4 * hRatio, 3 * hRatio]);
-      }
+      ctx.lineWidth = Math.max(1, width) * vRatio;
+      applyCanvasLineDash(ctx, style, hRatio);
       ctx.beginPath();
       ctx.moveTo(xStart, y);
-      ctx.lineTo(xEnd, y);
+      ctx.lineTo(levelEndX, y);
       ctx.stroke();
 
-      const fontSize = Math.round(9 * vRatio);
-      ctx.font = `700 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "bottom";
-      ctx.fillStyle = color;
-      ctx.fillText(tag, xStart + 4 * hRatio, y - 2 * vRatio);
+      if (showLabels) {
+        const fontSize = Math.round(9 * vRatio);
+        ctx.font = `700 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        ctx.fillStyle = color;
+        ctx.fillText(tag, xStart + 4 * hRatio, y - 2 * vRatio);
+      }
       ctx.restore();
     };
 
-    drawHorizontalLevel(
-      profile.vahPrice,
-      "#38bdf8",
-      true,
-      `VAH ${profile.vahPrice.toFixed(decimals)}`,
-    );
-    drawHorizontalLevel(
-      profile.valPrice,
-      "#38bdf8",
-      true,
-      `VAL ${profile.valPrice.toFixed(decimals)}`,
-    );
-    drawHorizontalLevel(
-      profile.pocPrice + stepSize / 2,
-      "#facc15",
-      false,
-      `POC ${profile.pocPrice.toFixed(decimals)}`,
-    );
+    if (d.showValueArea ?? true) {
+      drawHorizontalLevel(
+        profile.vahPrice,
+        d.vahColor ?? "#38bdf8",
+        d.vahLineWidth ?? d.vaLineWidth ?? 1.1,
+        d.vahLineStyle ?? d.vaLineStyle ?? "dashed",
+        `VAH ${profile.vahPrice.toFixed(decimals)}`,
+      );
+      drawHorizontalLevel(
+        profile.valPrice,
+        d.valColor ?? "#38bdf8",
+        d.valLineWidth ?? d.vaLineWidth ?? 1.1,
+        d.valLineStyle ?? d.vaLineStyle ?? "dashed",
+        `VAL ${profile.valPrice.toFixed(decimals)}`,
+      );
+    }
+
+    if (d.showPoc ?? true) {
+      drawHorizontalLevel(
+        profile.pocPrice + stepSize / 2,
+        d.pocColor ?? "#facc15",
+        d.pocLineWidth ?? 1.8,
+        d.pocLineStyle ?? "solid",
+        `POC ${profile.pocPrice.toFixed(decimals)}`,
+      );
+    }
   }
 
   public renderCanvas(target: CanvasTarget): void {
@@ -1053,13 +1080,30 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             ) {
               continue;
             }
+            let xA = x0Css * hRatio;
+            let yA = y0Css * vRatio;
+            let xB = x1Css * hRatio;
+            let yB = y1Css * vRatio;
+            const dx = xB - xA;
+            const dy = yB - yA;
+            if (Math.abs(dx) > 0.001) {
+              const slope = dy / dx;
+              if (d.extendLeft) {
+                yA = yA + (0 - xA) * slope;
+                xA = 0;
+              }
+              if (d.extendRight) {
+                yB = yB + (bitmapSize.width - xB) * slope;
+                xB = bitmapSize.width;
+              }
+            }
             ctx.save();
             ctx.strokeStyle = d.color;
             ctx.lineWidth = Math.max(1, d.lineWidth) * vRatio;
             applyCanvasLineDash(ctx, d.lineStyle, hRatio);
             ctx.beginPath();
-            ctx.moveTo(x0Css * hRatio, y0Css * vRatio);
-            ctx.lineTo(x1Css * hRatio, y1Css * vRatio);
+            ctx.moveTo(xA, yA);
+            ctx.lineTo(xB, yB);
             ctx.stroke();
             ctx.restore();
           } else if (d.type === "rect") {
@@ -1094,11 +1138,11 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
           } else if (d.type === "fib") {
             if (x0Css === null || x1Css === null) continue;
             const left = Math.min(x0Css, x1Css) * hRatio;
-            const right = Math.max(
-              Math.max(x0Css, x1Css) * hRatio,
-              left + 72 * hRatio,
-            );
+            const right = d.fibExtendRight
+              ? bitmapSize.width
+              : Math.max(Math.max(x0Css, x1Css) * hRatio, left + 72 * hRatio);
             const levels = d.fibLevels ?? DEFAULT_FIB_LEVELS;
+            const showPrices = d.fibShowPrices ?? true;
 
             const yTopFib = this.priceToCssY(Math.max(p0.price, p1.price));
             const yBotFib = this.priceToCssY(Math.min(p0.price, p1.price));
@@ -1117,7 +1161,6 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
               ctx.restore();
             }
 
-            // Diagonal anchor guide
             if (y0Css !== null && y1Css !== null) {
               ctx.save();
               ctx.strokeStyle = hexToRgba(d.color, 0.45);
@@ -1159,7 +1202,9 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
 
               ctx.fillStyle = lineCol;
               ctx.fillText(
-                `${lvl} (${lvlPrice.toFixed(decimals)})`,
+                showPrices
+                  ? `${lvl} (${lvlPrice.toFixed(decimals)})`
+                  : `${lvl}`,
                 left + 4 * hRatio,
                 y - 2 * vRatio,
               );
@@ -1204,26 +1249,30 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
               entryPrice > 0 ? (rewardDist / entryPrice) * 100 : 0;
             const riskPct = entryPrice > 0 ? (riskDist / entryPrice) * 100 : 0;
 
+            const profitHex = d.profitColor ?? "#10b981";
+            const stopHex = d.stopColor ?? "#f43f5e";
+            const zoneAlpha = Math.max(
+              0.08,
+              Math.min(0.65, (d.fillOpacity || 22) / 100),
+            );
+
             ctx.save();
-            // Profit Box
             const tpTop = Math.min(yEntry, yTarget);
             const tpH = Math.max(2 * vRatio, Math.abs(yTarget - yEntry));
-            ctx.fillStyle = "rgba(16, 185, 129, 0.22)";
+            ctx.fillStyle = hexToRgba(profitHex, zoneAlpha);
             ctx.fillRect(left, tpTop, width, tpH);
-            ctx.strokeStyle = "rgba(16, 185, 129, 0.85)";
+            ctx.strokeStyle = hexToRgba(profitHex, 0.85);
             ctx.lineWidth = 1 * vRatio;
             ctx.strokeRect(left, tpTop, width, tpH);
 
-            // Stop Box
             const slTop = Math.min(yEntry, yStop);
             const slH = Math.max(2 * vRatio, Math.abs(yStop - yEntry));
-            ctx.fillStyle = "rgba(244, 63, 94, 0.22)";
+            ctx.fillStyle = hexToRgba(stopHex, zoneAlpha);
             ctx.fillRect(left, slTop, width, slH);
-            ctx.strokeStyle = "rgba(244, 63, 94, 0.85)";
+            ctx.strokeStyle = hexToRgba(stopHex, 0.85);
             ctx.lineWidth = 1 * vRatio;
             ctx.strokeRect(left, slTop, width, slH);
 
-            // Entry Line
             ctx.strokeStyle = "#e4e4e7";
             ctx.lineWidth = 1.4 * vRatio;
             ctx.beginPath();
@@ -1231,13 +1280,12 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             ctx.lineTo(right, yEntry);
             ctx.stroke();
 
-            // Compact Info Labels
             const fontSize = Math.round(9 * vRatio);
             ctx.font = `700 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
             ctx.textAlign = "left";
             ctx.textBaseline = "middle";
 
-            ctx.fillStyle = "#6ee7b7";
+            ctx.fillStyle = profitHex;
             ctx.fillText(
               `TP ${targetPrice.toFixed(decimals)} (+${rewardPct.toFixed(2)}%)`,
               left + 5 * hRatio,
@@ -1245,7 +1293,7 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
               width - 8 * hRatio,
             );
 
-            ctx.fillStyle = "#fda4af";
+            ctx.fillStyle = stopHex;
             ctx.fillText(
               `SL ${stopPrice.toFixed(decimals)} (-${riskPct.toFixed(2)}%)`,
               left + 5 * hRatio,
@@ -1253,8 +1301,11 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
               width - 8 * hRatio,
             );
 
-            // R:R Badge on Entry
-            const rrText = `R:R ${rrRatio.toFixed(2)}`;
+            const qtySuffix =
+              d.accountSize && d.riskPct && riskDist > 0
+                ? ` · ${((d.accountSize * (d.riskPct / 100)) / riskDist).toFixed(2)}`
+                : "";
+            const rrText = `R:R ${rrRatio.toFixed(2)}${qtySuffix}`;
             const rrW = ctx.measureText(rrText).width + 10 * hRatio;
             const rrH = fontSize + 5 * vRatio;
             ctx.fillStyle = "#18181b";
@@ -1304,12 +1355,11 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             if (profile) {
               this.renderVpBarsAndLevels(
                 ctx,
+                d,
                 profile,
                 stepSize,
                 xStart,
                 xEnd,
-                d.vpMode ?? "volume_delta_side",
-                Math.max(0.15, Math.min(0.95, d.fillOpacity / 100)),
                 decimals,
                 bitmapSize.width,
                 hRatio,
@@ -1354,12 +1404,11 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             if (profile) {
               this.renderVpBarsAndLevels(
                 ctx,
+                d,
                 profile,
                 stepSize,
                 xStart,
                 xEnd,
-                d.vpMode ?? "volume_delta_side",
-                Math.max(0.15, Math.min(0.95, d.fillOpacity / 100)),
                 decimals,
                 bitmapSize.width,
                 hRatio,

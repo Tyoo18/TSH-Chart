@@ -103,19 +103,57 @@ export interface DrawingObject {
   fillOpacity: number; // 0 - 100
   visible: boolean;
   locked: boolean;
+  // Line extensions
+  extendLeft?: boolean;
+  extendRight?: boolean;
   // Fib Retracement
   fibLevels?: number[];
+  fibExtendRight?: boolean;
+  fibShowPrices?: boolean;
   // Long / Short Position (points[0] = entry, points[1].time = endTime)
   stopPrice?: number;
   targetPrice?: number;
+  accountSize?: number;
+  riskPct?: number;
+  profitColor?: string;
+  stopColor?: string;
   // FRVP & AVP
   vpMode?: VolumeProfileDisplayMode;
   vpTicksPerRow?: number;
   valueAreaPct?: number;
+  vpWidthPct?: number;
+  showPoc?: boolean;
+  pocColor?: string;
+  pocLineWidth?: number;
+  pocLineStyle?: LineStyleType;
+  showValueArea?: boolean;
+  vahColor?: string;
+  vahLineWidth?: number;
+  vahLineStyle?: LineStyleType;
+  valColor?: string;
+  valLineWidth?: number;
+  valLineStyle?: LineStyleType;
+  vaLineWidth?: number;
+  vaLineStyle?: LineStyleType;
+  vpExtendRight?: boolean;
+  showVpLabels?: boolean;
+  volumeColor?: string;
+  vaVolumeColor?: string;
+  buyColor?: string;
+  sellColor?: string;
+  splitUpDown?: boolean;
+  upVolumeColor?: string;
+  downVolumeColor?: string;
+  upColor?: string;
+  downColor?: string;
+  vaUpColor?: string;
+  vaDownColor?: string;
   // AVWAP
   vwapSource?: VwapSource;
   showStd1?: boolean;
   std1Color?: string;
+  showStd2?: boolean;
+  std2Color?: string;
 }
 
 export interface DeltaSettings {

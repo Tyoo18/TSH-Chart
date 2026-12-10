@@ -1435,11 +1435,9 @@ export const IndicatorSettingsModal: React.FC = () => {
                   className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
                   style={inputStyle}
                 >
-                  <option value="volume_delta_side">
-                    Delta ◀ | ▶ Volume (DeepChart)
-                  </option>
+                  <option value="volume_delta_side">Delta | Volume</option>
                   <option value="volume">Total Volume (Up/Down)</option>
-                  <option value="bid_ask">Bid ◀ | ▶ Ask Split</option>
+                  <option value="bid_ask">Bid | Ask Split</option>
                   <option value="delta">Net Delta Profile</option>
                 </select>
               </div>

@@ -40,6 +40,7 @@ import type {
   OrderBookSnapshot,
 } from "../types/market";
 import { FloatingDrawingBar } from "./FloatingDrawingBar";
+import { DrawingSettingsModal } from "./DrawingSettingsModal";
 
 interface ChartContainerProps {
   aggregatorRef: React.MutableRefObject<CandleAggregator>;
@@ -171,6 +172,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const lockAllDrawings = useTerminalStore((s) => s.lockAllDrawings);
     const symbolDrawings = useTerminalStore(
       (s) => s.drawingsBySymbol[symbol] ?? EMPTY_DRAWINGS,
+    );
+
+    const [settingsDrawingId, setSettingsDrawingId] = useState<string | null>(
+      null,
     );
 
     const visibleFootprints = useMemo(
@@ -961,8 +966,23 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         syncAxisBadgesDom.current();
       };
 
+      const onDoubleClick = (e: MouseEvent) => {
+        const rect = el.getBoundingClientRect();
+        const cssX = e.clientX - rect.left;
+        const cssY = e.clientY - rect.top;
+        if (cssX > chart.timeScale().width()) return;
+
+        const hit = drawingPrimitive.hitTestDrawing(cssX, cssY);
+        if (hit) {
+          useTerminalStore.getState().selectDrawing(hit.drawingId);
+          setSettingsDrawingId(hit.drawingId);
+          drawingDirtyRef.current = true;
+        }
+      };
+
       el.addEventListener("pointerdown", onPointerDown);
       el.addEventListener("wheel", onWheel, { passive: true });
+      el.addEventListener("dblclick", onDoubleClick);
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp);
       window.addEventListener("keydown", onKeyDown);
@@ -988,6 +1008,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       return () => {
         el.removeEventListener("pointerdown", onPointerDown);
         el.removeEventListener("wheel", onWheel);
+        el.removeEventListener("dblclick", onDoubleClick);
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onPointerUp);
         window.removeEventListener("keydown", onKeyDown);
@@ -1340,7 +1361,13 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         style={{ backgroundColor: theme.background }}
       >
         {/* Floating Quick-Edit Bar saat drawing dipilih */}
-        <FloatingDrawingBar />
+        <FloatingDrawingBar onOpenSettings={(id) => setSettingsDrawingId(id)} />
+
+        {/* Modal Setting Detail Drawing Tools */}
+        <DrawingSettingsModal
+          drawingId={settingsDrawingId}
+          onClose={() => setSettingsDrawingId(null)}
+        />
 
         {/* Floating Legend */}
         {hud && (
