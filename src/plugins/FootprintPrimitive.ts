@@ -2410,7 +2410,9 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
         // 6. SEPARATE INDICATOR: FOOTPRINT STATISTICS TABLE (BOTTOM DOCKED GRID)
         // =========================================================================
         if (footprintTables.length > 0) {
-          const tbl = footprintTables[0];
+          const tbl = footprintTables[0] as FootprintTableSettings & {
+            showImbalance?: boolean;
+          };
           type TableRowDef = {
             id: string;
             label: string;
@@ -2425,6 +2427,8 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           if (tbl.showDeltaPct)
             activeRows.push({ id: "delta_pct", label: "Delta %" });
           if (tbl.showCvd) activeRows.push({ id: "cvd", label: "Cum. Delta" });
+          if (tbl.showImbalance ?? true)
+            activeRows.push({ id: "imbalance", label: "Imb S×B" });
           if (tbl.showTrades)
             activeRows.push({ id: "trades", label: "Trades" });
 
@@ -2438,24 +2442,68 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
             const tblFontSize =
               Math.max(8, Math.min(10, Math.floor(barSpacing * 0.14))) * vRatio;
 
+            const getPercentileRef = (
+              values: number[],
+              pct: number,
+            ): number => {
+              const valid = values.filter((v) => v > 0).sort((a, b) => a - b);
+              if (valid.length === 0) return 1;
+              const idx = Math.min(
+                valid.length - 1,
+                Math.floor(valid.length * pct),
+              );
+              return Math.max(1e-6, valid[idx]);
+            };
+
             const cvdArr = new Array<number>(candles.length);
+            const allVols: number[] = [];
+            const allSideVols: number[] = [];
+            const allAbsDeltas: number[] = [];
             let runningCvd = 0;
+            let maxAbsCvdAll = 1;
+
             for (let idx = 0; idx < candles.length; idx++) {
-              runningCvd += candles[idx].delta;
+              const c = candles[idx];
+              runningCvd += c.delta;
               cvdArr[idx] = runningCvd;
+              if (Math.abs(runningCvd) > maxAbsCvdAll) {
+                maxAbsCvdAll = Math.abs(runningCvd);
+              }
+              if (c.volume > 0) allVols.push(c.volume);
+              if (c.buyVol > 0) allSideVols.push(c.buyVol);
+              if (c.sellVol > 0) allSideVols.push(c.sellVol);
+              if (Math.abs(c.delta) > 0) allAbsDeltas.push(Math.abs(c.delta));
             }
 
-            let maxAbsDelta = 1;
-            let maxAbsCvd = 1;
-            let maxVol = 1;
-            for (let i = startIdx; i <= endIdx; i++) {
-              const c = candles[i];
-              if (Math.abs(c.delta) > maxAbsDelta)
-                maxAbsDelta = Math.abs(c.delta);
-              if (Math.abs(cvdArr[i]) > maxAbsCvd)
-                maxAbsCvd = Math.abs(cvdArr[i]);
-              if (c.volume > maxVol) maxVol = c.volume;
-            }
+            // Skala persentil ke-85 dari seluruh data candle agar warna stabil saat chart digeser
+            const p85Vol = getPercentileRef(allVols, 0.85);
+            const p85SideVol = getPercentileRef(allSideVols, 0.85);
+            const p85AbsDelta = getPercentileRef(allAbsDeltas, 0.85);
+
+            // Samakan tick step dengan Footprint aktif agar hitungan Imbalance 1:1
+            const refFp = footprints[0];
+            const refBaseTick = Math.max(
+              0.0001,
+              refFp?.tickSize ?? getSymbolBaseTick(symbol) * 100,
+            );
+            const isDeepZoomTbl = barSpacing >= FOOTPRINT_TEXT_MIN_SPACING;
+            const yRefTbl1 = this.series.priceToCoordinate(latestCandle.close);
+            const yRefTbl2 = this.series.priceToCoordinate(
+              latestCandle.close + refBaseTick,
+            );
+            const cssPxPerTickTbl =
+              yRefTbl1 !== null && yRefTbl2 !== null
+                ? Math.abs(yRefTbl1 - yRefTbl2)
+                : 14;
+            const minRowPxTbl = isDeepZoomTbl ? 13 : 6;
+            const mergeFactorTbl =
+              cssPxPerTickTbl > 0.1
+                ? Math.max(1, Math.ceil(minRowPxTbl / cssPxPerTickTbl))
+                : 1;
+            const refStepTbl = refBaseTick * mergeFactorTbl;
+            const refImbRatio = refFp?.imbalanceRatio ?? 3;
+            const buyImbCol = refFp?.buyImbalanceColor ?? "#38bdf8";
+            const sellImbCol = refFp?.sellImbalanceColor ?? "#fb7185";
 
             const baseAlpha = Math.max(0.25, Math.min(0.95, tbl.opacity / 100));
 
@@ -2476,6 +2524,25 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 continue;
               }
 
+              let sellImbCount = 0;
+              let buyImbCount = 0;
+              if ((tbl.showImbalance ?? true) && c.levels.size > 0) {
+                const isPartial = Boolean(
+                  c.isHistoricalSeed || aggregator.isCandlePartial(c.time),
+                );
+                const mergedCells = buildMergedCells(
+                  c.levels,
+                  refBaseTick,
+                  refStepTbl,
+                  refImbRatio,
+                  isPartial,
+                );
+                for (const cell of mergedCells) {
+                  if (cell.sellImbalance && cell.sellVol > 0) sellImbCount++;
+                  if (cell.buyImbalance && cell.buyVol > 0) buyImbCount++;
+                }
+              }
+
               for (let r = 0; r < activeRows.length; r++) {
                 const rowDef = activeRows[r];
                 const yRow = tableTop + r * rowH;
@@ -2486,20 +2553,29 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 let cellText = "";
 
                 if (rowDef.id === "volume") {
-                  const ratio = c.volume / maxVol;
-                  cellBg = hexToRgba("#3f3f46", 0.35 + ratio * 0.45);
+                  const ratio = Math.sqrt(Math.min(1, c.volume / p85Vol));
+                  cellBg = hexToRgba("#52525b", 0.28 + ratio * 0.52);
                   cellText = formatCompactVol(c.volume);
                 } else if (rowDef.id === "buy") {
-                  cellBg = hexToRgba(tbl.buyColor, baseAlpha * 0.42);
+                  const ratio = Math.sqrt(Math.min(1, c.buyVol / p85SideVol));
+                  cellBg = hexToRgba(
+                    tbl.buyColor,
+                    baseAlpha * (0.24 + ratio * 0.62),
+                  );
                   textCol = "#f4f4f5";
                   cellText = formatCompactVol(c.buyVol);
                 } else if (rowDef.id === "sell") {
-                  cellBg = hexToRgba(tbl.sellColor, baseAlpha * 0.42);
+                  const ratio = Math.sqrt(Math.min(1, c.sellVol / p85SideVol));
+                  cellBg = hexToRgba(
+                    tbl.sellColor,
+                    baseAlpha * (0.24 + ratio * 0.62),
+                  );
                   textCol = "#f4f4f5";
                   cellText = formatCompactVol(c.sellVol);
                 } else if (rowDef.id === "delta") {
-                  const ratio = Math.abs(c.delta) / maxAbsDelta;
-                  const isExtreme = ratio >= 0.72;
+                  const norm = Math.min(1, Math.abs(c.delta) / p85AbsDelta);
+                  const ratio = Math.sqrt(norm);
+                  const isExtreme = norm >= 0.85;
                   const bgHex =
                     c.delta >= 0
                       ? isExtreme
@@ -2508,13 +2584,14 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                       : isExtreme
                         ? tbl.extremeSellColor
                         : tbl.sellColor;
-                  cellBg = hexToRgba(bgHex, baseAlpha * (0.45 + ratio * 0.5));
+                  cellBg = hexToRgba(bgHex, baseAlpha * (0.3 + ratio * 0.62));
                   textCol = "#ffffff";
                   cellText = formatSignedVol(c.delta);
                 } else if (rowDef.id === "delta_pct") {
                   const pct = c.volume > 0 ? (c.delta / c.volume) * 100 : 0;
-                  const absPct = Math.min(100, Math.abs(pct));
-                  const isExtreme = absPct >= 35;
+                  const norm = Math.min(1, Math.abs(pct) / 45);
+                  const ratio = Math.sqrt(norm);
+                  const isExtreme = Math.abs(pct) >= 35;
                   const bgHex =
                     pct >= 0
                       ? isExtreme
@@ -2523,19 +2600,44 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                       : isExtreme
                         ? tbl.extremeSellColor
                         : tbl.sellColor;
-                  cellBg = hexToRgba(
-                    bgHex,
-                    baseAlpha * (0.4 + (absPct / 100) * 0.55),
-                  );
+                  cellBg = hexToRgba(bgHex, baseAlpha * (0.28 + ratio * 0.64));
                   textCol = "#ffffff";
                   cellText = `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`;
                 } else if (rowDef.id === "cvd") {
                   const cvdVal = cvdArr[i];
-                  const ratio = Math.abs(cvdVal) / maxAbsCvd;
+                  const ratio = Math.sqrt(
+                    Math.min(1, Math.abs(cvdVal) / maxAbsCvdAll),
+                  );
                   const bgHex = cvdVal >= 0 ? tbl.buyColor : tbl.sellColor;
-                  cellBg = hexToRgba(bgHex, baseAlpha * (0.38 + ratio * 0.48));
+                  cellBg = hexToRgba(bgHex, baseAlpha * (0.32 + ratio * 0.54));
                   textCol = "#ffffff";
                   cellText = formatSignedVol(cvdVal);
+                } else if (rowDef.id === "imbalance") {
+                  if (sellImbCount === 0 && buyImbCount === 0) {
+                    cellBg = "rgba(24, 27, 36, 0.85)";
+                    textCol = "#71717a";
+                    cellText = "-";
+                  } else if (buyImbCount > sellImbCount) {
+                    const strong = buyImbCount >= 3;
+                    cellBg = hexToRgba(
+                      buyImbCol,
+                      baseAlpha * (strong ? 0.78 : 0.44),
+                    );
+                    textCol = "#ffffff";
+                    cellText = `${sellImbCount}×${buyImbCount}`;
+                  } else if (sellImbCount > buyImbCount) {
+                    const strong = sellImbCount >= 3;
+                    cellBg = hexToRgba(
+                      sellImbCol,
+                      baseAlpha * (strong ? 0.78 : 0.44),
+                    );
+                    textCol = "#ffffff";
+                    cellText = `${sellImbCount}×${buyImbCount}`;
+                  } else {
+                    cellBg = hexToRgba("#a855f7", baseAlpha * 0.45);
+                    textCol = "#ffffff";
+                    cellText = `${sellImbCount}×${buyImbCount}`;
+                  }
                 } else if (rowDef.id === "trades") {
                   const count = c.tradeCount ?? c.rawTrades.length;
                   cellBg = "rgba(30, 34, 45, 0.9)";
