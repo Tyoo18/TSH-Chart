@@ -1,6 +1,6 @@
 import React from "react";
 import { Lock, Minus, Plus, Trash2, Unlock } from "lucide-react";
-import { useTerminalStore } from "../store/useTerminalStore";
+import { EMPTY_DRAWINGS, useTerminalStore } from "../store/useTerminalStore";
 import type {
   DrawingObject,
   LineStyleType,
@@ -33,7 +33,9 @@ export const FloatingDrawingBar: React.FC = () => {
   const theme = useTerminalStore((s) => s.theme);
   const selectedDrawingId = useTerminalStore((s) => s.selectedDrawingId);
   const hideAllDrawings = useTerminalStore((s) => s.hideAllDrawings);
-  const drawings = useTerminalStore((s) => s.drawingsBySymbol[symbol] ?? []);
+  const drawings = useTerminalStore(
+    (s) => s.drawingsBySymbol[symbol] ?? EMPTY_DRAWINGS,
+  );
 
   const updateDrawing = useTerminalStore((s) => s.updateDrawing);
   const removeDrawing = useTerminalStore((s) => s.removeDrawing);

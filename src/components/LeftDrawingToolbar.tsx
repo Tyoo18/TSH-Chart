@@ -1,6 +1,6 @@
 import React from "react";
 import { Eye, EyeOff, Lock, Magnet, Pin, Trash2, Unlock } from "lucide-react";
-import { useTerminalStore } from "../store/useTerminalStore";
+import { EMPTY_DRAWINGS, useTerminalStore } from "../store/useTerminalStore";
 import type { DrawingToolId } from "../types/market";
 
 interface ToolIconProps {
@@ -225,7 +225,9 @@ export const LeftDrawingToolbar: React.FC = () => {
   const stayInDrawingMode = useTerminalStore((s) => s.stayInDrawingMode);
   const hideAllDrawings = useTerminalStore((s) => s.hideAllDrawings);
   const lockAllDrawings = useTerminalStore((s) => s.lockAllDrawings);
-  const drawings = useTerminalStore((s) => s.drawingsBySymbol[symbol] ?? []);
+  const drawings = useTerminalStore(
+    (s) => s.drawingsBySymbol[symbol] ?? EMPTY_DRAWINGS,
+  );
 
   const setActiveTool = useTerminalStore((s) => s.setActiveTool);
   const toggleMagnet = useTerminalStore((s) => s.toggleMagnet);

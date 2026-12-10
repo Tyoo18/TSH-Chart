@@ -29,6 +29,7 @@ import {
   DEFAULT_FOOTPRINT_TABLE_SETTINGS,
   DEFAULT_VOLUME_PROFILE_SETTINGS,
   DEFAULT_VWAP_SETTINGS,
+  EMPTY_DRAWINGS,
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type {
@@ -169,7 +170,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const hideAllDrawings = useTerminalStore((s) => s.hideAllDrawings);
     const lockAllDrawings = useTerminalStore((s) => s.lockAllDrawings);
     const symbolDrawings = useTerminalStore(
-      (s) => s.drawingsBySymbol[symbol] ?? [],
+      (s) => s.drawingsBySymbol[symbol] ?? EMPTY_DRAWINGS,
     );
 
     const visibleFootprints = useMemo(

@@ -72,6 +72,7 @@ export const DEFAULT_BIG_TRADE_MIN: Record<string, number> = {
 export const DEFAULT_FIB_LEVELS: number[] = [
   0, 0.236, 0.382, 0.5, 0.618, 0.705, 0.786, 1,
 ];
+export const EMPTY_DRAWINGS: DrawingObject[] = [];
 
 export function getDefaultTickSize(
   symbol: string,
