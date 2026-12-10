@@ -4,12 +4,13 @@ Real-time crypto orderflow & charting web terminal built with **React**, **TypeS
 
 Designed with a decoupled non-React market data engine (`CandleAggregator` + WebSocket stream) to process high-frequency `aggTrade` and L2 `depth` streams at 60fps without UI frame drops.
 
-## Features (v0.1.0 — MVP)
+## Features
 
 - **Real-Time Candlestick & Net Delta:** Live OHLC aggregation and per-bar Buy/Sell Delta + Cumulative Volume Delta (CVD) sourced from Binance USDT-M Futures.
-- **Orderflow Footprint Overlay:** Custom `ISeriesPrimitive` renderer displaying per-price-bin `Sell × Buy` volume clusters, candle Point of Control (POC) highlights, and `3:1` Diagonal Imbalance detection upon zooming in.
-- **L2 Order Book (DOM):** 100ms real-time depth ladder with Bid/Ask liquidity imbalance bar and spread tracker.
-- **Time & Sales (Live Tape):** Aggressor-colored trade feed with configurable Big Trade USD threshold highlights and filtering.
+- **Orderflow Footprint Overlay:** Custom `ISeriesPrimitive` renderer displaying per-price-bin `Sell × Buy` volume clusters, candle Point of Control (POC) highlights, Footprint Table, and `3:1` Diagonal Imbalance detection.
+- **Volume Profile, VWAP & Big Trades:** Fixed Range (FRVP) & Anchored (AVP) Volume Profile with split Buy/Sell histograms, Session VWAP with standard deviation bands, and Big Trade bubbles/bars.
+- **Interactive Drawing Suite:** Left drawing toolbar, floating quick-style bar, trendlines, rays, channels, Fibonacci, long/short position tools, detailed settings modal, and a Figma/TradingView-style `TvColorPicker`.
+- **L2 Order Book (DOM) & Time & Sales:** 100ms real-time depth ladder with Bid/Ask liquidity imbalance bar, spread tracker, and aggressor-colored Live Tape with Big Trade USD filtering.
 
 ## Tech Stack
 
@@ -33,19 +34,32 @@ npm run build
 
 ## Architecture Overview
 
-```
+```text
 src/
-├── types/market.ts              # Data contracts for ticks, order book, and footprint bins
-├── store/useTerminalStore.ts    # UI configuration state (Zustand)
+├── App.tsx                              # Root terminal layout & modal orchestration
+├── main.tsx                             # React entry point
+├── index.css / App.css                  # Global Tailwind v4 & terminal theme styles
+├── types/
+│   └── market.ts                        # Data contracts for ticks, DOM, footprint, indicators & drawings
+├── store/
+│   └── useTerminalStore.ts              # Persisted UI, indicator & chart settings (Zustand)
 ├── core/
-│   ├── BinanceStream.ts         # REST historical loader & auto-reconnecting WebSocket client
-│   └── CandleAggregator.ts      # Off-React tick-to-candle, footprint bin & imbalance engine
+│   ├── BinanceStream.ts                 # REST historical loader & auto-reconnecting WebSocket client
+│   └── CandleAggregator.ts              # Off-React tick-to-candle, footprint bin & imbalance engine
 ├── plugins/
-│   └── FootprintPrimitive.ts    # Lightweight Charts custom canvas primitive
+│   ├── FootprintPrimitive.ts            # Footprint clusters, Big Trades, VWAP & Volume Profile canvas primitive
+│   └── DrawingPrimitive.ts              # Interactive chart drawings & FRVP/AVP histogram primitive
 └── components/
-    ├── Header.tsx               # Pair, timeframe, tick size, and filter controls
-    ├── ChartContainer.tsx       # Chart lifecycle, HUD, and stream bindings
-    └── OrderflowSidebar.tsx     # Throttled DOM ladder and Live Tape
+    ├── Header.tsx                       # Pair selector, timeframe, indicators & global settings bar
+    ├── ChartContainer.tsx               # Chart lifecycle, HUD, crosshair sync & stream bindings
+    ├── OrderflowSidebar.tsx             # Throttled L2 DOM ladder and Time & Sales Live Tape
+    ├── LeftDrawingToolbar.tsx           # Drawing tool selector, magnet, lock & visibility controls
+    ├── FloatingDrawingBar.tsx           # Quick toolbar for selected drawing styles & actions
+    ├── DrawingSettingsModal.tsx         # Detailed drawing geometry, style & visibility modal
+    ├── IndicatorSettingsModal.tsx       # Configuration modal for Footprint, VWAP, VP & Big Trades
+    ├── SettingsModal.tsx                # Chart appearance, candles, scales & trading theme settings
+    ├── SymbolSearchModal.tsx            # Futures pair search & switcher modal
+    └── TvColorPicker.tsx                # Figma/TradingView-style color picker
 ```
 
 ## License & Attribution
