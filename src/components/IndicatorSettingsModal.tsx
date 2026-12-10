@@ -4,12 +4,16 @@ import { getSymbolBaseTick } from "../core/BinanceStream";
 import {
   DEFAULT_BIG_TRADES_SETTINGS,
   DEFAULT_DELTA_SETTINGS,
+  DEFAULT_DOM_HEATMAP_SETTINGS,
   DEFAULT_FOOTPRINT_SETTINGS,
   DEFAULT_FOOTPRINT_TABLE_SETTINGS,
+  DEFAULT_ICEBERG_DETECTOR_SETTINGS,
   DEFAULT_VOLUME_PROFILE_SETTINGS,
   DEFAULT_VWAP_SETTINGS,
   type ExtendedFootprintSettings,
+  getDefaultHeatmapTickSize,
   getDefaultVpTicksPerRow,
+  getQuickHeatmapTicks,
   getQuickTicks,
   getQuickVpTicksPerRow,
   useTerminalStore,
@@ -18,6 +22,7 @@ import type {
   BigTradesDisplayRange,
   BigTradesInputMode,
   BigTradesMarkerShape,
+  DomHeatmapColorScheme,
   FootprintBarStyle,
   FootprintDisplayMode,
   FootprintPosition,
@@ -256,6 +261,16 @@ export const IndicatorSettingsModal: React.FC = () => {
   const vwap = {
     ...DEFAULT_VWAP_SETTINGS,
     ...(activeInstance.vwap ?? {}),
+  };
+
+  const domHeatmap = {
+    ...DEFAULT_DOM_HEATMAP_SETTINGS,
+    ...(activeInstance.domHeatmap ?? {}),
+  };
+
+  const icebergDetector = {
+    ...DEFAULT_ICEBERG_DETECTOR_SETTINGS,
+    ...(activeInstance.icebergDetector ?? {}),
   };
 
   const delta = {
@@ -2055,6 +2070,349 @@ export const IndicatorSettingsModal: React.FC = () => {
                     accentColor={theme.uiAccent}
                   />
                 </div>
+              </div>
+            </>
+          )}
+
+          {/* =============================================================== */}
+          {/* 4b. LIVE DOM HEATMAP & ICEBERG DETECTION SETTINGS               */}
+          {/* =============================================================== */}
+          {activeInstance.id === "dom_heatmap" && (
+            <>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Tick Size (0 = Auto {getDefaultHeatmapTickSize(symbol)})
+                  </span>
+                  <NumericInput
+                    value={domHeatmap.tickSize ?? 0}
+                    min={0}
+                    step="any"
+                    onCommit={(val) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        domHeatmap: { tickSize: Math.max(0, val) },
+                      })
+                    }
+                    className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                    style={inputStyle}
+                  />
+                </div>
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        domHeatmap: { tickSize: 0 },
+                      })
+                    }
+                    className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                      (domHeatmap.tickSize ?? 0) === 0
+                        ? "border-transparent text-white"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                    style={
+                      (domHeatmap.tickSize ?? 0) === 0
+                        ? { backgroundColor: theme.uiAccent }
+                        : inputStyle
+                    }
+                  >
+                    Auto
+                  </button>
+                  {getQuickHeatmapTicks(symbol).map((tick) => {
+                    const active =
+                      Math.abs((domHeatmap.tickSize ?? 0) - tick) < 1e-8;
+                    return (
+                      <button
+                        key={tick}
+                        type="button"
+                        onClick={() =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            domHeatmap: { tickSize: tick },
+                          })
+                        }
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                          active
+                            ? "border-transparent text-white"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                        style={
+                          active
+                            ? { backgroundColor: theme.uiAccent }
+                            : inputStyle
+                        }
+                      >
+                        {tick}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Color Palette</span>
+                <select
+                  value={domHeatmap.colorScheme}
+                  onChange={(e) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      domHeatmap: {
+                        colorScheme: e.target.value as DomHeatmapColorScheme,
+                      },
+                    })
+                  }
+                  className="rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                >
+                  <option value="bookmap">Bookmap Thermal</option>
+                  <option value="bid_ask">Bid / Ask Split</option>
+                  <option value="amber">Amber Gold</option>
+                </select>
+              </div>
+
+              {domHeatmap.colorScheme === "bid_ask" && (
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-400">
+                    Split Bid / Ask Block Colors
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <TvColorPicker
+                      value={domHeatmap.bidSplitColor ?? "#06b6d4"}
+                      onChange={(bidSplitColor) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          domHeatmap: { bidSplitColor },
+                        })
+                      }
+                    />
+                    <TvColorPicker
+                      value={domHeatmap.askSplitColor ?? "#f97316"}
+                      onChange={(askSplitColor) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          domHeatmap: { askSplitColor },
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Heatmap Opacity (%)</span>
+                <NumericInput
+                  value={domHeatmap.opacity}
+                  min={10}
+                  max={100}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      domHeatmap: { opacity: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Contrast / Gamma</span>
+                <NumericInput
+                  value={domHeatmap.contrast}
+                  min={0.3}
+                  max={3}
+                  step="0.1"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      domHeatmap: { contrast: Number(val.toFixed(2)) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Noise Cutoff (%)</span>
+                <NumericInput
+                  value={domHeatmap.cutoffPct}
+                  min={0}
+                  max={80}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      domHeatmap: { cutoffPct: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Max Wall Multiplier (× Median)</span>
+                <NumericInput
+                  value={domHeatmap.maxWallMultiplier}
+                  min={2}
+                  max={15}
+                  step="0.5"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      domHeatmap: { maxWallMultiplier: Number(val.toFixed(1)) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+            </>
+          )}
+
+          {/* =============================================================== */}
+          {/* 4c. ICEBERG & PULLED LIQUIDITY DETECTOR SETTINGS                */}
+          {/* =============================================================== */}
+          {activeInstance.id === "iceberg_detector" && (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300 font-medium">
+                  Iceberg / Absorption Detection
+                </span>
+                <ToggleSwitch
+                  checked={icebergDetector.showIcebergs}
+                  onChange={(showIcebergs) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      icebergDetector: { showIcebergs },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-400">
+                  Min Absorbed Qty (0 = Auto)
+                </span>
+                <NumericInput
+                  disabled={!icebergDetector.showIcebergs}
+                  value={icebergDetector.icebergMinQty}
+                  min={0}
+                  step="0.5"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      icebergDetector: { icebergMinQty: Math.max(0, val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none disabled:opacity-40"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-400">Iceberg Bid / Ask Colors</span>
+                <div className="flex items-center gap-2">
+                  <TvColorPicker
+                    value={icebergDetector.icebergBidColor}
+                    onChange={(icebergBidColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        icebergDetector: { icebergBidColor },
+                      })
+                    }
+                  />
+                  <TvColorPicker
+                    value={icebergDetector.icebergAskColor}
+                    onChange={(icebergAskColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        icebergDetector: { icebergAskColor },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300 font-medium">
+                  Pulled Liquidity Detection
+                </span>
+                <ToggleSwitch
+                  checked={icebergDetector.showPulledLiquidity}
+                  onChange={(showPulledLiquidity) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      icebergDetector: { showPulledLiquidity },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-400">
+                  Min Wall Qty (0 = Auto)
+                </span>
+                <NumericInput
+                  disabled={!icebergDetector.showPulledLiquidity}
+                  value={icebergDetector.pulledMinQty}
+                  min={0}
+                  step="0.5"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      icebergDetector: { pulledMinQty: Math.max(0, val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none disabled:opacity-40"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-400">Wall Drop Threshold (%)</span>
+                <NumericInput
+                  disabled={!icebergDetector.showPulledLiquidity}
+                  value={icebergDetector.pulledDropPct}
+                  min={40}
+                  max={95}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      icebergDetector: { pulledDropPct: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none disabled:opacity-40"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-400">Pulled Bid / Ask Colors</span>
+                <div className="flex items-center gap-2">
+                  <TvColorPicker
+                    value={icebergDetector.pulledBidColor}
+                    onChange={(pulledBidColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        icebergDetector: { pulledBidColor },
+                      })
+                    }
+                  />
+                  <TvColorPicker
+                    value={icebergDetector.pulledAskColor}
+                    onChange={(pulledAskColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        icebergDetector: { pulledAskColor },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Show Marker Text Labels</span>
+                <ToggleSwitch
+                  checked={icebergDetector.showLabels}
+                  onChange={(showLabels) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      icebergDetector: { showLabels },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
               </div>
             </>
           )}

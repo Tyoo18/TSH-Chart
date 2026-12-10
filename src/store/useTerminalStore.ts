@@ -5,10 +5,12 @@ import type {
   ChartThemeSettings,
   ConnectionStatus,
   DeltaSettings,
+  DomHeatmapSettings,
   DrawingObject,
   DrawingToolId,
   FootprintSettings,
   FootprintTableSettings,
+  IcebergDetectorSettings,
   IndicatorCategory,
   IndicatorId,
   IndicatorInstance,
@@ -115,6 +117,39 @@ export function getDefaultBigTradeMin(
   return 100;
 }
 
+export const DEFAULT_HEATMAP_TICK_SIZE: Record<string, number> = {
+  BTCUSDT: 10,
+  ETHUSDT: 0.5,
+  SOLUSDT: 0.1,
+  XAUUSDT: 0.5,
+  XAGUSDT: 0.05,
+  PAXGUSDT: 0.5,
+  BNBUSDT: 0.25,
+};
+
+export function getDefaultHeatmapTickSize(
+  symbol: string,
+  referencePrice?: number,
+): number {
+  const upper = symbol.toUpperCase();
+  if (DEFAULT_HEATMAP_TICK_SIZE[upper] !== undefined) {
+    return DEFAULT_HEATMAP_TICK_SIZE[upper];
+  }
+  return getDefaultTickSize(symbol, referencePrice) * 0.5;
+}
+
+export function getQuickHeatmapTicks(symbol: string): number[] {
+  const base = getDefaultHeatmapTickSize(symbol);
+  const candidates = [base * 0.5, base, base * 2, base * 4, base * 10];
+  return Array.from(
+    new Set(
+      candidates.map((n) =>
+        n >= 1 ? Number(n.toFixed(2)) : Number(n.toPrecision(2)),
+      ),
+    ),
+  ).sort((a, b) => a - b);
+}
+
 export function getQuickTicks(
   symbol: string,
   currentTickSize?: number,
@@ -201,6 +236,20 @@ export const ALL_INDICATOR_CATALOG: Array<{
     category: "orderflow",
     description:
       "Large aggressive order bubbles & liquidity zones (multi-threshold supported)",
+  },
+  {
+    id: "dom_heatmap",
+    name: "Live DOM Heatmap",
+    category: "orderflow",
+    description:
+      "Bookmap-style resting liquidity heatmap (@depth@100ms) with live depth projection",
+  },
+  {
+    id: "iceberg_detector",
+    name: "Iceberg & Pulled Liquidity",
+    category: "orderflow",
+    description:
+      "Automatic detection of hidden Iceberg absorption and Pulled Liquidity / spoofing walls",
   },
   {
     id: "volume_profile",
@@ -329,6 +378,30 @@ export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
   zoneBars: 10,
 };
 
+export const DEFAULT_DOM_HEATMAP_SETTINGS: DomHeatmapSettings = {
+  tickSize: 0,
+  colorScheme: "bookmap",
+  bidSplitColor: "#06b6d4",
+  askSplitColor: "#f97316",
+  opacity: 68,
+  contrast: 1.15,
+  cutoffPct: 18,
+  maxWallMultiplier: 5,
+};
+
+export const DEFAULT_ICEBERG_DETECTOR_SETTINGS: IcebergDetectorSettings = {
+  showIcebergs: true,
+  icebergMinQty: 0,
+  icebergBidColor: "#00e676",
+  icebergAskColor: "#ff5252",
+  showPulledLiquidity: true,
+  pulledMinQty: 0,
+  pulledDropPct: 70,
+  pulledBidColor: "#38bdf8",
+  pulledAskColor: "#f97316",
+  showLabels: false,
+};
+
 export const DEFAULT_DELTA_SETTINGS: DeltaSettings = {
   upColor: "#00e600",
   downColor: "#7e22ce",
@@ -388,6 +461,8 @@ export function formatIndicatorInstanceName(
     | "footprint"
     | "footprintTable"
     | "bigTrades"
+    | "domHeatmap"
+    | "icebergDetector"
     | "delta"
     | "volumeProfile"
     | "vwap"
@@ -418,6 +493,19 @@ export function formatIndicatorInstanceName(
     const bt = inst.bigTrades ?? DEFAULT_BIG_TRADES_SETTINGS;
     const unit = bt.inputMode === "quote_usd" ? "$" : "";
     return `Big Trades (≥ ${unit}${bt.filterMin})`;
+  }
+  if (inst.id === "dom_heatmap") {
+    const hm = inst.domHeatmap ?? DEFAULT_DOM_HEATMAP_SETTINGS;
+    const scheme =
+      hm.colorScheme === "bid_ask"
+        ? "Bid/Ask"
+        : hm.colorScheme === "amber"
+          ? "Amber"
+          : "Thermal";
+    return `DOM Heatmap · ${scheme}`;
+  }
+  if (inst.id === "iceberg_detector") {
+    return "Iceberg & Pulled Liquidity";
   }
   if (inst.id === "volume_profile") {
     const vp = inst.volumeProfile ?? DEFAULT_VOLUME_PROFILE_SETTINGS;
@@ -487,6 +575,28 @@ function createDefaultInstance(
       name: formatIndicatorInstanceName({ id, bigTrades }),
       visible: true,
       bigTrades,
+    };
+  }
+  if (id === "dom_heatmap") {
+    const domHeatmap: DomHeatmapSettings = { ...DEFAULT_DOM_HEATMAP_SETTINGS };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, domHeatmap }),
+      visible: true,
+      domHeatmap,
+    };
+  }
+  if (id === "iceberg_detector") {
+    const icebergDetector: IcebergDetectorSettings = {
+      ...DEFAULT_ICEBERG_DETECTOR_SETTINGS,
+    };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, icebergDetector }),
+      visible: true,
+      icebergDetector,
     };
   }
   if (id === "volume_profile") {
@@ -624,6 +734,8 @@ interface TerminalState {
       footprint?: Partial<ExtendedFootprintSettings>;
       footprintTable?: Partial<FootprintTableSettings>;
       bigTrades?: Partial<BigTradesSettings>;
+      domHeatmap?: Partial<DomHeatmapSettings>;
+      icebergDetector?: Partial<IcebergDetectorSettings>;
       delta?: Partial<DeltaSettings>;
       volumeProfile?: Partial<VolumeProfileSettings>;
       vwap?: Partial<VwapSettings>;
@@ -730,6 +842,36 @@ function loadInitialIndicators(): IndicatorInstance[] {
           name: formatIndicatorInstanceName({
             id: "big_trades",
             bigTrades: bt,
+          }),
+        };
+      }
+      if (item.id === "dom_heatmap") {
+        const hm: DomHeatmapSettings = {
+          ...DEFAULT_DOM_HEATMAP_SETTINGS,
+          ...(item.domHeatmap ?? {}),
+        };
+        return {
+          ...item,
+          instanceId,
+          domHeatmap: hm,
+          name: formatIndicatorInstanceName({
+            id: "dom_heatmap",
+            domHeatmap: hm,
+          }),
+        };
+      }
+      if (item.id === "iceberg_detector") {
+        const ice: IcebergDetectorSettings = {
+          ...DEFAULT_ICEBERG_DETECTOR_SETTINGS,
+          ...(item.icebergDetector ?? {}),
+        };
+        return {
+          ...item,
+          instanceId,
+          icebergDetector: ice,
+          name: formatIndicatorInstanceName({
+            id: "iceberg_detector",
+            icebergDetector: ice,
           }),
         };
       }
@@ -1031,6 +1173,36 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
             name: formatIndicatorInstanceName({
               id: "big_trades",
               bigTrades: updatedBt,
+            }),
+          };
+        }
+
+        if (ind.id === "dom_heatmap" && payload.domHeatmap) {
+          const updatedHm: DomHeatmapSettings = {
+            ...(ind.domHeatmap ?? DEFAULT_DOM_HEATMAP_SETTINGS),
+            ...payload.domHeatmap,
+          };
+          return {
+            ...ind,
+            domHeatmap: updatedHm,
+            name: formatIndicatorInstanceName({
+              id: "dom_heatmap",
+              domHeatmap: updatedHm,
+            }),
+          };
+        }
+
+        if (ind.id === "iceberg_detector" && payload.icebergDetector) {
+          const updatedIce: IcebergDetectorSettings = {
+            ...(ind.icebergDetector ?? DEFAULT_ICEBERG_DETECTOR_SETTINGS),
+            ...payload.icebergDetector,
+          };
+          return {
+            ...ind,
+            icebergDetector: updatedIce,
+            name: formatIndicatorInstanceName({
+              id: "iceberg_detector",
+              icebergDetector: updatedIce,
             }),
           };
         }

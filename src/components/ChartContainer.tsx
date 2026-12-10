@@ -13,6 +13,11 @@ import {
 } from "lightweight-charts";
 import { BinanceStream } from "../core/BinanceStream";
 import { CandleAggregator, TIMEFRAME_SECONDS } from "../core/CandleAggregator";
+import { LiquidityHeatmapEngine } from "../core/LiquidityHeatmapEngine";
+import {
+  type HeatmapOverlayOptions,
+  HeatmapPrimitive,
+} from "../plugins/HeatmapPrimitive";
 import {
   type DrawingOverlayOptions,
   DrawingPrimitive,
@@ -25,11 +30,14 @@ import {
 import {
   DEFAULT_BIG_TRADES_SETTINGS,
   DEFAULT_DELTA_SETTINGS,
+  DEFAULT_DOM_HEATMAP_SETTINGS,
+  DEFAULT_ICEBERG_DETECTOR_SETTINGS,
   DEFAULT_FOOTPRINT_SETTINGS,
   DEFAULT_FOOTPRINT_TABLE_SETTINGS,
   DEFAULT_VOLUME_PROFILE_SETTINGS,
   DEFAULT_VWAP_SETTINGS,
   EMPTY_DRAWINGS,
+  getDefaultHeatmapTickSize,
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type {
@@ -96,6 +104,7 @@ function getPriceDecimals(symbol: string, referencePrice?: number): number {
 }
 
 function hexToRgba(hex: string, alpha: number): string {
+  if (hex === "transparent" || hex === "rgba(0,0,0,0)") return "rgba(0,0,0,0)";
   const clean = hex.replace("#", "");
   if (clean.length !== 6) return `rgba(16, 185, 129, ${alpha})`;
   const r = parseInt(clean.slice(0, 2), 16);
@@ -137,11 +146,19 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
     const deltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
     const primitiveRef = useRef<FootprintPrimitive | null>(null);
+    const heatmapPrimitiveRef = useRef<HeatmapPrimitive | null>(null);
     const drawingPrimitiveRef = useRef<DrawingPrimitive | null>(null);
+    const heatmapEngineRef = useRef<LiquidityHeatmapEngine | null>(null);
+    if (!heatmapEngineRef.current) {
+      heatmapEngineRef.current = new LiquidityHeatmapEngine(() => {
+        heatmapDirtyRef.current = true;
+      });
+    }
 
     const internalDepthRef = useRef<OrderBookSnapshot | null>(null);
     const hoveredTimeRef = useRef<number | null>(null);
     const primitiveDirtyRef = useRef<boolean>(false);
+    const heatmapDirtyRef = useRef<boolean>(false);
     const drawingDirtyRef = useRef<boolean>(false);
     const draftDrawingRef = useRef<DrawingObject | null>(null);
     const drawingInteractionRef = useRef<DrawingInteraction | null>(null);
@@ -217,6 +234,33 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           .map((i) => i.vwap ?? DEFAULT_VWAP_SETTINGS),
       [indicators],
     );
+
+    const visibleHeatmaps = useMemo(
+      () =>
+        indicators
+          .filter((i) => i.id === "dom_heatmap" && i.visible)
+          .map((i) => i.domHeatmap ?? DEFAULT_DOM_HEATMAP_SETTINGS),
+      [indicators],
+    );
+
+    const visibleIcebergs = useMemo(
+      () =>
+        indicators
+          .filter((i) => i.id === "iceberg_detector" && i.visible)
+          .map((i) => i.icebergDetector ?? DEFAULT_ICEBERG_DETECTOR_SETTINGS),
+      [indicators],
+    );
+
+    const heatmapOptionsRef = useRef<HeatmapOverlayOptions>({
+      heatmaps: visibleHeatmaps,
+      icebergs: visibleIcebergs,
+      theme,
+    });
+    heatmapOptionsRef.current = {
+      heatmaps: visibleHeatmaps,
+      icebergs: visibleIcebergs,
+      theme,
+    };
 
     const activeDeltaInstance = useMemo(
       () => indicators.find((i) => i.id === "delta" && i.visible),
@@ -636,6 +680,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         scaleMargins: { top: 0.83, bottom: 0.01 },
       });
 
+      const heatmapPrimitive = new HeatmapPrimitive(
+        () => heatmapEngineRef.current!,
+        () => heatmapOptionsRef.current,
+      );
+      candleSeries.attachPrimitive(heatmapPrimitive);
+
       const primitive = new FootprintPrimitive(
         () => aggregatorRef.current,
         () => optionsRef.current,
@@ -1002,6 +1052,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       chartRef.current = chart;
       candleSeriesRef.current = candleSeries;
       deltaSeriesRef.current = deltaSeries;
+      heatmapPrimitiveRef.current = heatmapPrimitive;
       primitiveRef.current = primitive;
       drawingPrimitiveRef.current = drawingPrimitive;
 
@@ -1013,23 +1064,37 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         window.removeEventListener("pointerup", onPointerUp);
         window.removeEventListener("keydown", onKeyDown);
         resizeObserver.disconnect();
+        candleSeries.detachPrimitive(heatmapPrimitive);
         candleSeries.detachPrimitive(primitive);
         candleSeries.detachPrimitive(drawingPrimitive);
         chart.remove();
         chartRef.current = null;
         candleSeriesRef.current = null;
         deltaSeriesRef.current = null;
+        heatmapPrimitiveRef.current = null;
         primitiveRef.current = null;
         drawingPrimitiveRef.current = null;
       };
     }, [aggregatorRef]);
 
-    // 2. Re-bucket Tick Size secara instan di memori
+    const customHeatmapTick = visibleHeatmaps[0]?.tickSize ?? 0;
+    const resolvedHeatmapTick =
+      customHeatmapTick > 0
+        ? customHeatmapTick
+        : getDefaultHeatmapTickSize(symbol);
+
+    // 2. Re-bucket Footprint Tick Size secara instan di memori (independen dari Heatmap)
     useEffect(() => {
       aggregatorRef.current.recalculateTickSize(footprint.tickSize);
       primitiveDirtyRef.current = true;
       syncHud.current();
     }, [footprint.tickSize, aggregatorRef]);
+
+    // 2b. Re-bucket Heatmap Tick Size secara independen
+    useEffect(() => {
+      heatmapEngineRef.current?.recalculateTickSize(resolvedHeatmapTick);
+      heatmapDirtyRef.current = true;
+    }, [resolvedHeatmapTick]);
 
     // 3. Live sync Appearance, Footprint, Footprint Table, Big Trades, Volume Profile & VWAP
     useEffect(() => {
@@ -1072,6 +1137,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       }
 
       primitiveDirtyRef.current = true;
+      heatmapDirtyRef.current = true;
       drawingDirtyRef.current = true;
       syncAxisBadgesDom.current();
     }, [
@@ -1082,6 +1148,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       visibleBigTrades,
       visibleVolumeProfiles,
       visibleVwaps,
+      visibleHeatmaps,
+      visibleIcebergs,
       deltaStyle,
       aggregatorRef,
     ]);
@@ -1142,8 +1210,16 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       const deltaSeries = deltaSeriesRef.current;
       if (!candleSeries || !deltaSeries) return;
 
-      const currentTick = useTerminalStore.getState().footprint.tickSize;
+      const state = useTerminalStore.getState();
+      const currentTick = state.footprint.tickSize;
+      const hmInst = state.indicators.find(
+        (i) => i.id === "dom_heatmap" && i.visible,
+      );
+      const hmCustomTick = hmInst?.domHeatmap?.tickSize ?? 0;
+      const hmTick =
+        hmCustomTick > 0 ? hmCustomTick : getDefaultHeatmapTickSize(symbol);
       aggregatorRef.current.reset(timeframe, currentTick, symbol);
+      heatmapEngineRef.current?.reset(symbol, timeframe, hmTick);
       candleSeries.setData([]);
       deltaSeries.setData([]);
       internalDepthRef.current = null;
@@ -1161,6 +1237,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       let rafId = 0;
 
       const frameLoop = () => {
+        if (heatmapDirtyRef.current) {
+          heatmapDirtyRef.current = false;
+          heatmapPrimitiveRef.current?.triggerUpdate();
+        }
         if (primitiveDirtyRef.current) {
           primitiveDirtyRef.current = false;
           primitiveRef.current?.triggerUpdate();
@@ -1265,6 +1345,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           hudDirty = true;
         },
         onTrade: (trade) => {
+          heatmapEngineRef.current?.processTrade(
+            trade,
+            heatmapOptionsRef.current.icebergs[0],
+          );
+          heatmapDirtyRef.current = true;
           const updatedCandle = aggregatorRef.current.processTrade(trade);
           const dl = deltaStyleRef.current;
           const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
@@ -1331,6 +1416,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           onDepthUpdate(depth);
           primitiveDirtyRef.current = true;
         },
+        onFullDepth: (bids, asks) => {
+          heatmapEngineRef.current?.processOrderBook(
+            bids,
+            asks,
+            heatmapOptionsRef.current.icebergs[0],
+          );
+          heatmapDirtyRef.current = true;
+        },
         onStatusChange: (status) => {
           setConnectionStatus(status);
         },
@@ -1340,6 +1433,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
       return () => {
         cancelAnimationFrame(rafId);
+        heatmapEngineRef.current?.destroy();
         stream.disconnect();
       };
     }, [symbol, timeframe, aggregatorRef, onDepthUpdate, setConnectionStatus]);

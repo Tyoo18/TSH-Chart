@@ -13,7 +13,22 @@ interface StreamCallbacks {
   onHistoricalTrades: (trades: AggTrade[]) => void;
   onTrade: (trade: AggTrade) => void;
   onDepth: (depth: OrderBookSnapshot) => void;
+  onFullDepth?: (bids: OrderBookLevel[], asks: OrderBookLevel[]) => void;
   onStatusChange: (status: ConnectionStatus) => void;
+}
+
+interface RawDepthDiffEvent {
+  U: number;
+  u: number;
+  pu: number;
+  b: [string, string][];
+  a: [string, string][];
+}
+
+interface RawDepthSnapshot {
+  lastUpdateId: number;
+  bids: [string, string][];
+  asks: [string, string][];
 }
 
 interface RawAggTrade {
@@ -881,6 +896,14 @@ export class BinanceStream {
   private isPatchingGap = false;
   private restBackoffUntil = 0;
   private liveTradeFlushBuffer: AggTrade[] = [];
+  private depthBids = new Map<number, number>();
+  private depthAsks = new Map<number, number>();
+  private depthLastUpdateId = 0;
+  private lastDepthEmitMs = 0;
+  private lastFullDepthEmitMs = 0;
+  private depthSynced = false;
+  private isFetchingDepthSnapshot = false;
+  private depthEventBuffer: RawDepthDiffEvent[] = [];
   private callbacks: StreamCallbacks;
 
   constructor(callbacks: StreamCallbacks) {
@@ -955,7 +978,7 @@ export class BinanceStream {
           this.openTradeSocket(symbol, currentSession, abortController.signal);
         }
         if (!this.depthWs || this.depthWs.readyState !== WebSocket.OPEN) {
-          this.openDepthSocket(symbol, currentSession);
+          this.openDepthSocket(symbol, currentSession, abortController.signal);
         }
         if (this.lastTradeId > 0) {
           void this.patchForwardGap(
@@ -977,7 +1000,7 @@ export class BinanceStream {
 
     // 1. Buka WebSocket terpisah untuk @aggTrade dan @depth20@100ms
     this.openTradeSocket(symbol, currentSession, abortController.signal);
-    this.openDepthSocket(symbol, currentSession);
+    this.openDepthSocket(symbol, currentSession, abortController.signal);
     this.startFallbackPoller(symbol, currentSession, abortController.signal);
 
     // 2. Render instan dari memory cache saat ganti timeframe
@@ -1692,7 +1715,11 @@ export class BinanceStream {
     };
   }
 
-  private openDepthSocket(symbol: PairSymbol, session: number): void {
+  private openDepthSocket(
+    symbol: PairSymbol,
+    session: number,
+    signal: AbortSignal,
+  ): void {
     if (this.depthReconnectTimer !== null) {
       clearTimeout(this.depthReconnectTimer);
       this.depthReconnectTimer = null;
@@ -1705,8 +1732,14 @@ export class BinanceStream {
       this.depthWs = null;
     }
 
+    this.depthBids.clear();
+    this.depthAsks.clear();
+    this.depthLastUpdateId = 0;
+    this.depthSynced = false;
+    this.depthEventBuffer = [];
+
     const sym = symbol.toLowerCase();
-    const ws = new WebSocket(`${FSTREAM_WS_BASE}/${sym}@depth20@100ms`);
+    const ws = new WebSocket(`${FSTREAM_WS_BASE}/${sym}@depth@100ms`);
     this.depthWs = ws;
 
     ws.onopen = () => {
@@ -1715,6 +1748,7 @@ export class BinanceStream {
         return;
       }
       this.depthReconnectAttempts = 0;
+      void this.syncDepthSnapshot(symbol, session, signal);
     };
 
     ws.onmessage = (event: MessageEvent<string>) => {
@@ -1723,26 +1757,38 @@ export class BinanceStream {
       try {
         const parsed = JSON.parse(event.data) as {
           data?: Record<string, unknown>;
-          b?: [string, string][];
-          a?: [string, string][];
-          u?: number;
-        };
+        } & Record<string, unknown>;
         const payload = (parsed.data ?? parsed) as Record<string, unknown>;
         const rawBids = payload.b as [string, string][] | undefined;
         const rawAsks = payload.a as [string, string][] | undefined;
         if (!Array.isArray(rawBids) || !Array.isArray(rawAsks)) return;
 
-        const mapLevels = (levels: [string, string][]): OrderBookLevel[] =>
-          levels.map(([priceStr, qtyStr]) => ({
-            price: parseFloat(priceStr),
-            qty: parseFloat(qtyStr),
-          }));
+        const diff: RawDepthDiffEvent = {
+          U: Number(payload.U ?? 0),
+          u: Number(payload.u ?? 0),
+          pu: Number(payload.pu ?? 0),
+          b: rawBids,
+          a: rawAsks,
+        };
 
-        this.callbacks.onDepth({
-          lastUpdateId: Number(payload.u ?? 0),
-          bids: mapLevels(rawBids),
-          asks: mapLevels(rawAsks),
-        });
+        if (!this.depthSynced) {
+          this.depthEventBuffer.push(diff);
+          if (this.depthEventBuffer.length > 500) {
+            this.depthEventBuffer.shift();
+          }
+          return;
+        }
+
+        if (diff.pu !== this.depthLastUpdateId) {
+          // Sequence gap detected: resync from REST snapshot
+          this.depthSynced = false;
+          this.depthEventBuffer = [diff];
+          void this.syncDepthSnapshot(symbol, session, signal);
+          return;
+        }
+
+        this.applyDepthDiff(diff);
+        this.emitDepthUpdate();
       } catch {
         // Abaikan frame depth corrupt
       }
@@ -1756,10 +1802,147 @@ export class BinanceStream {
       this.depthReconnectAttempts++;
       this.depthReconnectTimer = window.setTimeout(() => {
         if (session === this.sessionId && !this.isDestroyed) {
-          this.openDepthSocket(symbol, session);
+          this.openDepthSocket(symbol, session, signal);
         }
       }, delay);
     };
+  }
+
+  private async syncDepthSnapshot(
+    symbol: PairSymbol,
+    session: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (this.isFetchingDepthSnapshot) return;
+    this.isFetchingDepthSnapshot = true;
+
+    try {
+      const snap = await this.fetchJson<RawDepthSnapshot>(
+        `${FAPI_BASE}/depth?symbol=${symbol}&limit=1000`,
+        signal,
+        6500,
+        true,
+      );
+
+      if (
+        session !== this.sessionId ||
+        this.isDestroyed ||
+        signal.aborted ||
+        !snap ||
+        !Array.isArray(snap.bids) ||
+        !Array.isArray(snap.asks)
+      ) {
+        return;
+      }
+
+      this.depthBids.clear();
+      this.depthAsks.clear();
+
+      for (const [pStr, qStr] of snap.bids) {
+        const p = parseFloat(pStr);
+        const q = parseFloat(qStr);
+        if (q > 0 && Number.isFinite(p) && Number.isFinite(q)) {
+          this.depthBids.set(p, q);
+        }
+      }
+
+      for (const [pStr, qStr] of snap.asks) {
+        const p = parseFloat(pStr);
+        const q = parseFloat(qStr);
+        if (q > 0 && Number.isFinite(p) && Number.isFinite(q)) {
+          this.depthAsks.set(p, q);
+        }
+      }
+
+      const snapId = Number(snap.lastUpdateId ?? 0);
+      this.depthLastUpdateId = snapId;
+
+      const buffered = this.depthEventBuffer.filter((ev) => ev.u >= snapId);
+      this.depthEventBuffer = [];
+
+      let started = false;
+      for (const ev of buffered) {
+        if (!started) {
+          if (ev.U <= snapId && ev.u >= snapId) {
+            started = true;
+            this.applyDepthDiff(ev);
+          } else if (ev.u >= snapId) {
+            started = true;
+            this.applyDepthDiff(ev);
+          }
+        } else if (ev.pu === this.depthLastUpdateId) {
+          this.applyDepthDiff(ev);
+        } else {
+          // Gap in buffer, apply anyway if newer
+          if (ev.u > this.depthLastUpdateId) {
+            this.applyDepthDiff(ev);
+          }
+        }
+      }
+
+      this.depthSynced = true;
+      this.emitDepthUpdate();
+    } finally {
+      this.isFetchingDepthSnapshot = false;
+    }
+  }
+
+  private applyDepthDiff(diff: RawDepthDiffEvent): void {
+    for (const [pStr, qStr] of diff.b) {
+      const p = parseFloat(pStr);
+      const q = parseFloat(qStr);
+      if (!Number.isFinite(p) || !Number.isFinite(q)) continue;
+      if (q === 0) {
+        this.depthBids.delete(p);
+      } else {
+        this.depthBids.set(p, q);
+      }
+    }
+
+    for (const [pStr, qStr] of diff.a) {
+      const p = parseFloat(pStr);
+      const q = parseFloat(qStr);
+      if (!Number.isFinite(p) || !Number.isFinite(q)) continue;
+      if (q === 0) {
+        this.depthAsks.delete(p);
+      } else {
+        this.depthAsks.set(p, q);
+      }
+    }
+
+    this.depthLastUpdateId = diff.u;
+  }
+
+  private emitDepthUpdate(): void {
+    const now = Date.now();
+    const shouldEmitUi = now - this.lastDepthEmitMs >= 180;
+    const shouldEmitFull =
+      Boolean(this.callbacks.onFullDepth) &&
+      now - this.lastFullDepthEmitMs >= 450;
+
+    if (!shouldEmitUi && !shouldEmitFull) return;
+
+    const bidsSorted: OrderBookLevel[] = Array.from(this.depthBids.entries())
+      .map(([price, qty]) => ({ price, qty }))
+      .sort((a, b) => b.price - a.price);
+
+    const asksSorted: OrderBookLevel[] = Array.from(this.depthAsks.entries())
+      .map(([price, qty]) => ({ price, qty }))
+      .sort((a, b) => a.price - b.price);
+
+    if (shouldEmitUi) {
+      this.lastDepthEmitMs = now;
+      this.callbacks.onDepth({
+        lastUpdateId: this.depthLastUpdateId,
+        bids: bidsSorted.slice(0, 40),
+        asks: asksSorted.slice(0, 40),
+      });
+    }
+
+    if (shouldEmitFull) {
+      this.lastFullDepthEmitMs = now;
+      this.callbacks.onFullDepth?.(bidsSorted, asksSorted);
+    }
   }
 
   private startFallbackPoller(
@@ -1852,6 +2035,11 @@ export class BinanceStream {
     this.lastTradeId = 0;
     this.tradeWsHasReceivedFirstTrade = false;
     this.activeSymbol = null;
+    this.depthBids.clear();
+    this.depthAsks.clear();
+    this.depthEventBuffer = [];
+    this.depthSynced = false;
+    this.depthLastUpdateId = 0;
 
     if (this.visibilityHandler) {
       document.removeEventListener("visibilitychange", this.visibilityHandler);

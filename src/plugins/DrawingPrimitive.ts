@@ -65,6 +65,7 @@ interface ComputedVpProfile {
 }
 
 function hexToRgba(hex: string, alpha: number): string {
+  if (hex === "transparent" || hex === "rgba(0,0,0,0)") return "rgba(0,0,0,0)";
   const clean = hex.replace("#", "");
   if (clean.length !== 6) return `rgba(41, 98, 255, ${alpha})`;
   const r = parseInt(clean.slice(0, 2), 16);

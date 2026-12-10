@@ -37,7 +37,13 @@ function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
+function isTransparentValue(raw: string): boolean {
+  const t = raw.trim().toLowerCase();
+  return t === "transparent" || t === "rgba(0,0,0,0)" || t === "rgba(0, 0, 0, 0)";
+}
+
 function normalizeHex(raw: string): string {
+  if (isTransparentValue(raw)) return "transparent";
   const clean = raw.trim().replace(/^#/, "");
   if (/^[0-9a-fA-F]{3}$/.test(clean)) {
     const expanded = clean
@@ -137,7 +143,8 @@ export const TvColorPicker: React.FC<TvColorPickerProps> = ({
   const savedColors = useTerminalStore((s) => s.savedColors);
   const addSavedColor = useTerminalStore((s) => s.addSavedColor);
 
-  const normalizedValue = normalizeHex(value);
+  const isTransparent = isTransparentValue(value);
+  const normalizedValue = isTransparent ? "#000000" : normalizeHex(value);
   const [hsv, setHsv] = useState<HsvColor>(() => {
     const rgb = hexToRgb(normalizedValue);
     return rgbToHsv(rgb.r, rgb.g, rgb.b);
@@ -357,7 +364,16 @@ export const TvColorPicker: React.FC<TvColorPickerProps> = ({
       >
         <span
           className="block h-full w-full rounded-xs"
-          style={{ backgroundColor: normalizedValue }}
+          style={
+            isTransparent
+              ? {
+                  backgroundImage:
+                    "linear-gradient(45deg, #52525b 25%, transparent 25%), linear-gradient(-45deg, #52525b 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #52525b 75%), linear-gradient(-45deg, transparent 75%, #52525b 75%)",
+                  backgroundSize: "8px 8px",
+                  backgroundPosition: "0 0, 0 4px, 4px -4px, -4px 0",
+                }
+              : { backgroundColor: normalizedValue }
+          }
         />
       </button>
 
@@ -450,7 +466,7 @@ export const TvColorPicker: React.FC<TvColorPickerProps> = ({
               <div className="w-19 shrink-0">
                 <input
                   type="text"
-                  value={hexInput.toUpperCase()}
+                  value={isTransparent ? "NONE" : hexInput.toUpperCase()}
                   onChange={(e) => handleHexInputChange(e.target.value)}
                   maxLength={7}
                   className="w-full rounded border border-[#363a45] bg-[#131722] px-1.5 py-1 text-center text-[11px] text-zinc-100 uppercase outline-none focus:border-[#2962ff]"
@@ -486,7 +502,33 @@ export const TvColorPicker: React.FC<TvColorPickerProps> = ({
               </button>
             </div>
 
-            {/* Quick Swatches */}
+            {/* Transparent Toggle + Quick Swatches */}
+            <div className="flex items-center justify-between border-t border-[#2a2e39] pt-2">
+              <button
+                type="button"
+                onClick={() => onChange("transparent")}
+                className={`flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-medium transition-colors ${
+                  isTransparent
+                    ? "border-[#2962ff] bg-[#2962ff]/15 text-white"
+                    : "border-[#363a45] bg-[#131722] text-zinc-300 hover:border-zinc-400"
+                }`}
+              >
+                <span
+                  className="inline-block h-3 w-3 rounded-xs border border-white/25"
+                  style={{
+                    backgroundImage:
+                      "linear-gradient(45deg, #52525b 25%, transparent 25%), linear-gradient(-45deg, #52525b 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #52525b 75%), linear-gradient(-45deg, transparent 75%, #52525b 75%)",
+                    backgroundSize: "6px 6px",
+                    backgroundPosition: "0 0, 0 3px, 3px -3px, -3px 0",
+                  }}
+                />
+                <span>Transparent</span>
+              </button>
+              <span className="text-[10px] text-zinc-500">
+                {isTransparent ? "Hidden" : normalizedValue.toUpperCase()}
+              </span>
+            </div>
+
             <div className="grid grid-cols-10 gap-1 border-t border-[#2a2e39] pt-2">
               {QUICK_SWATCHES.map((swatch) => {
                 const selected = swatch === normalizedValue;

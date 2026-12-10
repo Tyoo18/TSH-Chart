@@ -59,6 +59,8 @@ export type IndicatorId =
   | "footprint"
   | "footprint_table"
   | "big_trades"
+  | "dom_heatmap"
+  | "iceberg_detector"
   | "delta"
   | "volume_profile"
   | "vwap";
@@ -223,6 +225,58 @@ export interface VwapSettings {
   fillOpacity: number;
 }
 
+export type DomHeatmapColorScheme = "bookmap" | "bid_ask" | "amber";
+
+export interface DomHeatmapSettings {
+  tickSize: number; // 0 = auto per-symbol default
+  colorScheme: DomHeatmapColorScheme;
+  bidSplitColor: string;
+  askSplitColor: string;
+  opacity: number; // 10 - 100
+  contrast: number; // 0.3 - 3.0
+  cutoffPct: number; // 0 - 80
+  maxWallMultiplier: number; // 2 - 12
+}
+
+export interface IcebergDetectorSettings {
+  showIcebergs: boolean;
+  icebergMinQty: number; // 0 = auto
+  icebergBidColor: string;
+  icebergAskColor: string;
+  showPulledLiquidity: boolean;
+  pulledMinQty: number; // 0 = auto
+  pulledDropPct: number; // 40 - 95
+  pulledBidColor: string;
+  pulledAskColor: string;
+  showLabels: boolean;
+}
+
+export type LiquidityEventKind =
+  | "iceberg_bid"
+  | "iceberg_ask"
+  | "pulled_bid"
+  | "pulled_ask";
+
+export interface LiquidityEvent {
+  id: string;
+  kind: LiquidityEventKind;
+  side: "bid" | "ask";
+  candleTime: number; // Unix seconds
+  timeMs: number;
+  price: number;
+  qty: number; // absorbed qty or pulled qty
+  visibleQty?: number;
+  fillRatio?: number; // 0 - 1
+}
+
+export interface HeatmapCandleColumn {
+  candleTime: number; // Unix seconds (parent candle)
+  sliceTime?: number; // Unix seconds (sub-candle time slice)
+  tickSize: number;
+  bids: Record<number, number>;
+  asks: Record<number, number>;
+}
+
 export interface IndicatorInstance {
   instanceId: string;
   id: IndicatorId;
@@ -231,6 +285,8 @@ export interface IndicatorInstance {
   footprint?: FootprintSettings;
   footprintTable?: FootprintTableSettings;
   bigTrades?: BigTradesSettings;
+  domHeatmap?: DomHeatmapSettings;
+  icebergDetector?: IcebergDetectorSettings;
   delta?: DeltaSettings;
   volumeProfile?: VolumeProfileSettings;
   vwap?: VwapSettings;
