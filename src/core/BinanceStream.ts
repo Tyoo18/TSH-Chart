@@ -85,7 +85,7 @@ const DAY_MS = 86_400_000;
 const RAW_TRADE_RETENTION_MS = 12 * HOUR_MS;
 const MIN_TRADE_BACKFILL_WINDOW_MS = 4 * HOUR_MS;
 const VP_RETENTION_MS = 7 * DAY_MS;
-const KLINE_1M_RETENTION_MS = 4 * DAY_MS;
+const KLINE_1M_RETENTION_MS = 6 * DAY_MS;
 const MAX_MEM_TRADES_PER_SYMBOL = 250_000;
 const LIVE_FLUSH_INTERVAL_MS = 2000;
 const LIVE_FLUSH_BATCH_SIZE = 250;
@@ -368,7 +368,6 @@ export function getIndependentVpBins(
     {
       buyVol: number;
       sellVol: number;
-      realDelta: number;
       hasReal: boolean;
       hasSynth: boolean;
     }
@@ -391,7 +390,6 @@ export function getIndependentVpBins(
           entry = {
             buyVol: 0,
             sellVol: 0,
-            realDelta: 0,
             hasReal: false,
             hasSynth: false,
           };
@@ -399,7 +397,6 @@ export function getIndependentVpBins(
         }
         entry.buyVol += pair[0];
         entry.sellVol += pair[1];
-        entry.realDelta += pair[0] - pair[1];
         entry.hasReal = true;
         hasRealData = true;
       }
@@ -443,7 +440,6 @@ export function getIndependentVpBins(
         entry = {
           buyVol: 0,
           sellVol: 0,
-          realDelta: 0,
           hasReal: false,
           hasSynth: false,
         };
@@ -465,7 +461,7 @@ export function getIndependentVpBins(
       buyVol: val.buyVol,
       sellVol: val.sellVol,
       totalVol,
-      delta: val.hasReal ? val.realDelta : 0,
+      delta: val.buyVol - val.sellVol,
       isSynthetic: !val.hasReal && val.hasSynth,
     });
   }
@@ -999,7 +995,7 @@ export class BinanceStream {
 
     const nowMs = Date.now();
     const todayUtcStartMs = Math.floor(nowMs / DAY_MS) * DAY_MS;
-    const vpHydrateStartMs = todayUtcStartMs - DAY_MS;
+    const vpHydrateStartMs = todayUtcStartMs - 5 * DAY_MS;
     // Tarik tick aggTrades mundur sampai awal sesi hari ini (00:00 UTC / 07:00 WIB)
     // atau minimal 4 jam ke belakang agar Daily VP & Histo Delta akurat dari bawah ke atas.
     const tradeBackfillStartMs = Math.min(
@@ -1063,59 +1059,70 @@ export class BinanceStream {
   ): Promise<HistoricalKline[]> {
     const cacheKey1m = `${symbol}_1m`;
     const existing1m = klineMemoryCache.get(cacheKey1m);
-    if (existing1m && existing1m.length >= 2800) {
+    if (existing1m && existing1m.length >= 7000) {
       store1mKlinesInMemory(symbol, existing1m);
       return existing1m;
     }
 
-    const rawFirst = await this.fetchJson<unknown[][]>(
-      `${FAPI_BASE}/klines?symbol=${symbol}&interval=1m&limit=1500`,
-      signal,
-      6000,
-      true,
-    );
-    if (
-      session !== this.sessionId ||
-      this.isDestroyed ||
-      signal.aborted ||
-      !Array.isArray(rawFirst) ||
-      rawFirst.length === 0
-    ) {
-      return existing1m ?? [];
-    }
-
-    const oldestMs = Number(rawFirst[0][0]);
-    const firstParsed = parseRawKlines(rawFirst);
     const mergedMap = new Map<number, HistoricalKline>();
     for (const k of existing1m ?? []) mergedMap.set(k.time, k);
-    for (const k of firstParsed) mergedMap.set(k.time, k);
 
-    if (Number.isFinite(oldestMs)) {
-      const rawSecond = await this.fetchJson<unknown[][]>(
-        `${FAPI_BASE}/klines?symbol=${symbol}&interval=1m&endTime=${oldestMs - 1}&limit=1500`,
+    let cursorEndMs: number | undefined = undefined;
+    const maxPages = 5; // 5 x 1500 = 7500 menit (~5.2 hari)
+
+    for (let page = 0; page < maxPages; page++) {
+      if (session !== this.sessionId || this.isDestroyed || signal.aborted) {
+        break;
+      }
+
+      const url: string =
+        cursorEndMs === undefined
+          ? `${FAPI_BASE}/klines?symbol=${symbol}&interval=1m&limit=1500`
+          : `${FAPI_BASE}/klines?symbol=${symbol}&interval=1m&endTime=${cursorEndMs}&limit=1500`;
+
+      const rawBatch = await this.fetchJson<unknown[][]>(
+        url,
         signal,
         6000,
         true,
       );
       if (
-        session === this.sessionId &&
-        !this.isDestroyed &&
-        !signal.aborted &&
-        Array.isArray(rawSecond) &&
-        rawSecond.length > 0
+        session !== this.sessionId ||
+        this.isDestroyed ||
+        signal.aborted ||
+        !Array.isArray(rawBatch) ||
+        rawBatch.length === 0
       ) {
-        for (const k of parseRawKlines(rawSecond)) {
-          mergedMap.set(k.time, k);
-        }
+        break;
       }
+
+      const oldestMs = Number(rawBatch[0][0]);
+      const parsedBatch = parseRawKlines(rawBatch);
+      for (const k of parsedBatch) {
+        mergedMap.set(k.time, k);
+      }
+
+      const snapshot = Array.from(mergedMap.values()).sort(
+        (a, b) => a.time - b.time,
+      );
+      klineMemoryCache.set(cacheKey1m, snapshot);
+      store1mKlinesInMemory(symbol, parsedBatch);
+
+      if (rawBatch.length < 1500 || !Number.isFinite(oldestMs)) {
+        break;
+      }
+      cursorEndMs = oldestMs - 1;
+      await sleepAbortable(110, signal);
     }
 
     const full1m = Array.from(mergedMap.values()).sort(
       (a, b) => a.time - b.time,
     );
-    klineMemoryCache.set(cacheKey1m, full1m);
-    store1mKlinesInMemory(symbol, full1m);
-    void persistToIdb({ symbol, klines1m: full1m });
+    if (full1m.length > 0) {
+      klineMemoryCache.set(cacheKey1m, full1m);
+      store1mKlinesInMemory(symbol, full1m);
+      void persistToIdb({ symbol, klines1m: full1m });
+    }
     return full1m;
   }
 
@@ -1134,7 +1141,7 @@ export class BinanceStream {
         !signal.aborted &&
         full1m.length > 0
       ) {
-        this.callbacks.onHistoricalKlines(full1m);
+        this.callbacks.onHistoricalKlines(full1m.slice(-1500));
       }
       return;
     }
@@ -1316,7 +1323,7 @@ export class BinanceStream {
         if (reachedTarget || rawBatch.length < 1000) {
           break;
         }
-        await sleepAbortable(180, signal);
+        await sleepAbortable(140, signal);
       }
 
       if (
@@ -1364,6 +1371,30 @@ export class BinanceStream {
   ): Promise<void> {
     const WINDOW_MS = 20 * MINUTE_MS;
     let cursorEndMs = Date.now();
+    let pendingTradesToPersist: AggTrade[] = [];
+    let pendingBucketsToPersist: VpMinuteBucket[] = [];
+    let windowsSinceFlush = 0;
+
+    const flushPendingBackfill = () => {
+      if (
+        pendingTradesToPersist.length === 0 &&
+        pendingBucketsToPersist.length === 0
+      ) {
+        return;
+      }
+      const tradesBatch = pendingTradesToPersist;
+      const bucketsBatch = pendingBucketsToPersist;
+      pendingTradesToPersist = [];
+      pendingBucketsToPersist = [];
+      windowsSinceFlush = 0;
+
+      void persistToIdb({
+        symbol,
+        trades: tradesBatch,
+        vpBuckets: bucketsBatch,
+        intervals: coverageMemoryCache.get(symbol) ?? [],
+      });
+    };
 
     while (
       cursorEndMs > targetStartMs &&
@@ -1377,7 +1408,7 @@ export class BinanceStream {
         !this.isDestroyed &&
         !signal.aborted
       ) {
-        await sleepAbortable(1000, signal);
+        await sleepAbortable(800, signal);
       }
 
       const winStartMs = Math.max(targetStartMs, cursorEndMs - WINDOW_MS);
@@ -1399,7 +1430,7 @@ export class BinanceStream {
         continue;
       }
 
-      await sleepAbortable(650, signal);
+      await sleepAbortable(220, signal);
       if (session !== this.sessionId || this.isDestroyed || signal.aborted) {
         break;
       }
@@ -1416,7 +1447,7 @@ export class BinanceStream {
       }
 
       if (!Array.isArray(firstPage)) {
-        await sleepAbortable(2000, signal);
+        await sleepAbortable(1500, signal);
         continue;
       }
 
@@ -1439,13 +1470,13 @@ export class BinanceStream {
       while (
         pageCount === 1000 &&
         lastFetchedTime < cursorEndMs &&
-        pageIdx < 25 &&
+        pageIdx < 30 &&
         session === this.sessionId &&
         !this.isDestroyed &&
         !signal.aborted
       ) {
         pageIdx++;
-        await sleepAbortable(650, signal);
+        await sleepAbortable(220, signal);
         if (session !== this.sessionId || this.isDestroyed || signal.aborted) {
           break;
         }
@@ -1512,18 +1543,20 @@ export class BinanceStream {
         if (recentWindowTrades.length > 0) {
           mergeIntoTradeMemoryCache(symbol, recentWindowTrades);
           this.callbacks.onHistoricalTrades(recentWindowTrades);
+          pendingTradesToPersist.push(...recentWindowTrades);
         }
 
-        void persistToIdb({
-          symbol,
-          trades: recentWindowTrades,
-          vpBuckets: updatedBuckets,
-          intervals: updatedIntervals,
-        });
+        pendingBucketsToPersist.push(...updatedBuckets);
+        windowsSinceFlush++;
+        if (windowsSinceFlush >= 3) {
+          flushPendingBackfill();
+        }
       }
 
       cursorEndMs = winStartMs - 1;
     }
+
+    flushPendingBackfill();
   }
 
   private openTradeSocket(
