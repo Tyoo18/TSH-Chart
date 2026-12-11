@@ -1,4 +1,6 @@
 import type {
+  AbsorptionEvent,
+  AbsorptionSettings,
   AggTrade,
   FootprintCandle,
   FootprintCell,
@@ -71,6 +73,10 @@ export class CandleAggregator {
   private recentTrades: AggTrade[] = [];
   private seenTradeIds = new Set<number>();
   private dataRevision = 0;
+  private absorptionCache: {
+    sig: string;
+    events: AbsorptionEvent[];
+  } | null = null;
 
   constructor(timeframe: Timeframe, tickSize: number, symbol?: PairSymbol) {
     this.timeframe = timeframe;
@@ -105,6 +111,7 @@ export class CandleAggregator {
     this.candleMeta.clear();
     this.recentTrades = [];
     this.seenTradeIds.clear();
+    this.absorptionCache = null;
     this.dataRevision++;
   }
 
@@ -128,6 +135,7 @@ export class CandleAggregator {
         this.buildSyntheticSeedLevels(candle);
       }
     }
+    this.absorptionCache = null;
     this.dataRevision++;
   }
 
@@ -588,5 +596,144 @@ export class CandleAggregator {
       }
     }
     return result;
+  }
+
+  public getAbsorptionEvents(
+    settings: Pick<
+      AbsorptionSettings,
+      "volumeMultiplier" | "minDeltaRatio" | "zoneHeightPct" | "lookbackCandles"
+    >,
+  ): AbsorptionEvent[] {
+    const volMult = Math.max(1.1, settings.volumeMultiplier);
+    const deltaRatio = Math.max(1.05, settings.minDeltaRatio);
+    const zonePct = Math.max(10, Math.min(50, settings.zoneHeightPct));
+    const lookback = Math.max(5, Math.round(settings.lookbackCandles));
+
+    const sig = `${this.dataRevision}|${volMult}|${deltaRatio}|${zonePct}|${lookback}`;
+    if (this.absorptionCache && this.absorptionCache.sig === sig) {
+      return this.absorptionCache.events;
+    }
+
+    const events: AbsorptionEvent[] = [];
+    const recentZoneVols: number[] = [];
+
+    for (let i = 0; i < this.candles.length; i++) {
+      const candle = this.candles[i];
+      if (
+        candle.isHistoricalSeed ||
+        this.isCandlePartial(candle.time) ||
+        candle.levels.size < 2
+      ) {
+        continue;
+      }
+
+      const range = candle.high - candle.low;
+      if (range <= 0) continue;
+
+      const zoneSpan = Math.max(this.tickSize, range * (zonePct / 100));
+      const lowCutoff = candle.low + zoneSpan;
+      const highCutoff = candle.high - zoneSpan;
+
+      let lowBuy = 0;
+      let lowSell = 0;
+      let lowMinP = Infinity;
+      let lowMaxP = -Infinity;
+
+      let highBuy = 0;
+      let highSell = 0;
+      let highMinP = Infinity;
+      let highMaxP = -Infinity;
+
+      for (const cell of candle.levels.values()) {
+        if (cell.price <= lowCutoff) {
+          lowBuy += cell.buyVol;
+          lowSell += cell.sellVol;
+          if (cell.price < lowMinP) lowMinP = cell.price;
+          if (cell.price > lowMaxP) lowMaxP = cell.price;
+        }
+        if (cell.price + this.tickSize >= highCutoff) {
+          highBuy += cell.buyVol;
+          highSell += cell.sellVol;
+          if (cell.price < highMinP) highMinP = cell.price;
+          if (cell.price > highMaxP) highMaxP = cell.price;
+        }
+      }
+
+      const lowTotal = lowBuy + lowSell;
+      const highTotal = highBuy + highSell;
+      const candleExtremeAvg = (lowTotal + highTotal) / 2;
+
+      if (recentZoneVols.length >= 5) {
+        const baseline =
+          recentZoneVols.reduce((acc, v) => acc + v, 0) / recentZoneVols.length;
+
+        if (baseline > 0) {
+          let bullishCandidate: AbsorptionEvent | null = null;
+          let bearishCandidate: AbsorptionEvent | null = null;
+
+          // Bullish absorption: aggressive sell besar di low candle, tapi close bertahan di atas zona
+          if (
+            lowTotal >= baseline * volMult &&
+            lowSell >= Math.max(1e-8, lowBuy) * deltaRatio &&
+            candle.close >= lowMaxP
+          ) {
+            bullishCandidate = {
+              candleTime: candle.time,
+              side: "bullish",
+              anchorPrice: candle.low,
+              lowPrice: lowMinP,
+              highPrice: lowMaxP + this.tickSize,
+              absorbedVol: lowTotal,
+              aggressiveVol: lowSell,
+              passiveVol: lowBuy,
+              delta: lowBuy - lowSell,
+              strength: lowTotal / baseline,
+            };
+          }
+
+          // Bearish absorption: aggressive buy besar di high candle, tapi close tertekan di bawah zona
+          if (
+            highTotal >= baseline * volMult &&
+            highBuy >= Math.max(1e-8, highSell) * deltaRatio &&
+            candle.close <= highMinP
+          ) {
+            bearishCandidate = {
+              candleTime: candle.time,
+              side: "bearish",
+              anchorPrice: candle.high,
+              lowPrice: highMinP,
+              highPrice: highMaxP + this.tickSize,
+              absorbedVol: highTotal,
+              aggressiveVol: highBuy,
+              passiveVol: highSell,
+              delta: highBuy - highSell,
+              strength: highTotal / baseline,
+            };
+          }
+
+          if (bullishCandidate && bearishCandidate) {
+            events.push(
+              bullishCandidate.strength >= bearishCandidate.strength
+                ? bullishCandidate
+                : bearishCandidate,
+            );
+          } else if (bullishCandidate) {
+            events.push(bullishCandidate);
+          } else if (bearishCandidate) {
+            events.push(bearishCandidate);
+          }
+        }
+      }
+
+      if (candleExtremeAvg > 0) {
+        recentZoneVols.push(candleExtremeAvg);
+        if (recentZoneVols.length > lookback) {
+          recentZoneVols.shift();
+        }
+      }
+    }
+
+    this.absorptionCache = { sig, events };
+    return events;
   }
 }

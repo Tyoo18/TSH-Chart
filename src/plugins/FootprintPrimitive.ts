@@ -18,6 +18,8 @@ import {
 } from "../core/BinanceStream";
 import { CandleAggregator } from "../core/CandleAggregator";
 import type {
+  AbsorptionEvent,
+  AbsorptionSettings,
   AggTrade,
   BigTradesSettings,
   ChartThemeSettings,
@@ -46,6 +48,7 @@ export interface FootprintOverlayOptions {
   bigTradesList: BigTradesSettings[];
   volumeProfiles: VolumeProfileSettings[];
   vwaps: VwapSettings[];
+  absorptions?: AbsorptionSettings[];
   theme: ChartThemeSettings;
 }
 
@@ -71,6 +74,14 @@ interface HoveredBubbleInfo {
   color: string;
   isAggressiveBuy: boolean;
   inputMode: "base" | "quote_usd";
+}
+
+interface HoveredAbsorptionInfo {
+  event: AbsorptionEvent;
+  xCenter: number;
+  yCenter: number;
+  radius: number;
+  color: string;
 }
 
 interface VpBin {
@@ -236,6 +247,20 @@ function drawRoundedRect(
   ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
   ctx.lineTo(x, y + radius);
   ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function drawDiamond(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - radius);
+  ctx.lineTo(cx + radius, cy);
+  ctx.lineTo(cx, cy + radius);
+  ctx.lineTo(cx - radius, cy);
   ctx.closePath();
 }
 
@@ -679,6 +704,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
       bigTradesList,
       volumeProfiles,
       vwaps,
+      absorptions = [],
     } = opts;
     const aggregator = this.getAggregator();
     const candles = aggregator.getCandles();
@@ -917,7 +943,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     ctx.fillRect(axisX + 0.5 * hRatio, yTop, buyW, rowH);
                   }
                 } else {
-                  // Mode volume_delta_side (DeepChart style: Delta kiri | Volume kanan)
                   const deltaRatio =
                     sess.maxAbsDelta > 0
                       ? Math.abs(bin.delta) / sess.maxAbsDelta
@@ -950,7 +975,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 }
               }
 
-              // Garis VAH & VAL
               if (vp.showValueArea) {
                 const yVahCoord = this.series.priceToCoordinate(sess.vahPrice);
                 const yValCoord = this.series.priceToCoordinate(sess.valPrice);
@@ -1017,7 +1041,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               }
             }
 
-            // Garis POC + Extend Naked POC (nPOC)
             if (vp.showPoc) {
               const yPocCoord = this.series.priceToCoordinate(
                 sess.pocPrice + effectiveStep / 2,
@@ -2339,6 +2362,163 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           }
         }
 
+        // =========================================================================
+        // 4.5. RENDER ABSORPTION MARKERS & ABSORPTION ZONES
+        // =========================================================================
+        let hoveredAbsorption: HoveredAbsorptionInfo | null = null;
+        let bestAbsHoverDist = Infinity;
+
+        if (absorptions.length > 0) {
+          const candleIndexByTime = new Map<number, number>();
+          for (let i = 0; i < candles.length; i++) {
+            candleIndexByTime.set(candles[i].time, i);
+          }
+
+          for (const absCfg of absorptions) {
+            const events = aggregator.getAbsorptionEvents(absCfg);
+            if (events.length === 0) continue;
+
+            const zoneAlpha =
+              Math.max(4, Math.min(60, absCfg.zoneOpacity ?? 18)) / 100;
+            const maxZoneBars = Math.max(0, absCfg.zoneBars ?? 0);
+            const baseRadiusCss = Math.max(
+              4,
+              Math.min(14, absCfg.markerSize ?? 6),
+            );
+
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            const absFontSize = Math.round(9 * vRatio);
+            ctx.font = `700 ${absFontSize}px "JetBrains Mono", ui-monospace, monospace`;
+
+            for (const ev of events) {
+              const cIdx = candleIndexByTime.get(ev.candleTime);
+              if (cIdx === undefined) continue;
+
+              const xCoord = timeScale.timeToCoordinate(ev.candleTime as Time);
+              const xCenter =
+                xCoord !== null
+                  ? xCoord * hRatio
+                  : cIdx < startIdx
+                    ? -barSpacing * hRatio
+                    : bitmapSize.width + barSpacing * hRatio;
+
+              const isBullish = ev.side === "bullish";
+              const markerColor = isBullish
+                ? absCfg.bullishColor
+                : absCfg.bearishColor;
+
+              if (absCfg.enableZones) {
+                let endX = bitmapSize.width;
+                if (maxZoneBars > 0) {
+                  endX = Math.min(
+                    bitmapSize.width,
+                    xCenter + maxZoneBars * barSpacing * hRatio,
+                  );
+                } else {
+                  for (let k = cIdx + 1; k < candles.length; k++) {
+                    const fut = candles[k];
+                    const broken = isBullish
+                      ? fut.close < ev.lowPrice
+                      : fut.close > ev.highPrice;
+                    if (broken) {
+                      const fX = timeScale.timeToCoordinate(fut.time as Time);
+                      endX = fX !== null ? fX * hRatio : bitmapSize.width;
+                      break;
+                    }
+                  }
+                }
+
+                if (endX > Math.max(0, xCenter)) {
+                  const yTopC = this.series.priceToCoordinate(ev.highPrice);
+                  const yBotC = this.series.priceToCoordinate(ev.lowPrice);
+                  if (yTopC !== null && yBotC !== null) {
+                    const zTop = Math.min(yTopC, yBotC) * vRatio;
+                    const zH = Math.max(
+                      3 * vRatio,
+                      Math.abs(yBotC - yTopC) * vRatio,
+                    );
+                    const drawStartX = Math.max(0, xCenter);
+
+                    ctx.save();
+                    ctx.fillStyle = hexToRgba(markerColor, zoneAlpha);
+                    ctx.fillRect(drawStartX, zTop, endX - drawStartX, zH);
+
+                    ctx.strokeStyle = hexToRgba(
+                      markerColor,
+                      Math.min(0.85, zoneAlpha * 2.4),
+                    );
+                    ctx.lineWidth = 1 * vRatio;
+                    ctx.setLineDash([4 * hRatio, 3 * hRatio]);
+                    const edgeY = isBullish ? zTop + zH : zTop;
+                    ctx.beginPath();
+                    ctx.moveTo(drawStartX, edgeY);
+                    ctx.lineTo(endX, edgeY);
+                    ctx.stroke();
+                    ctx.restore();
+                  }
+                }
+              }
+
+              if (cIdx < startIdx || cIdx > endIdx || xCoord === null) {
+                continue;
+              }
+
+              const yAnchorCoord = this.series.priceToCoordinate(
+                ev.anchorPrice,
+              );
+              if (yAnchorCoord === null) continue;
+
+              const strengthScale = Math.min(
+                1.45,
+                Math.max(0.85, 0.75 + ev.strength * 0.12),
+              );
+              const radius = baseRadiusCss * strengthScale * hRatio;
+              const offsetY = radius + 6 * vRatio;
+              const yCenter = isBullish
+                ? yAnchorCoord * vRatio + offsetY
+                : yAnchorCoord * vRatio - offsetY;
+
+              ctx.save();
+              drawDiamond(ctx, xCenter, yCenter, radius);
+              ctx.fillStyle = hexToRgba(markerColor, 0.88);
+              ctx.fill();
+              ctx.strokeStyle = "#ffffff";
+              ctx.lineWidth = 1.1 * hRatio;
+              ctx.stroke();
+
+              if (absCfg.showLabels && barSpacing >= 26) {
+                const labelText = `ABS ${ev.strength.toFixed(1)}x`;
+                const labelY = isBullish
+                  ? yCenter + radius + 8 * vRatio
+                  : yCenter - radius - 8 * vRatio;
+                ctx.fillStyle = markerColor;
+                ctx.fillText(labelText, xCenter, labelY);
+              }
+              ctx.restore();
+
+              if (
+                hoverX !== null &&
+                hoverY !== null &&
+                (absCfg.showTooltip ?? true)
+              ) {
+                const hitR = Math.max(radius + 3 * hRatio, 9 * hRatio);
+                const dist = Math.hypot(hoverX - xCenter, hoverY - yCenter);
+                if (dist <= hitR && dist < bestAbsHoverDist) {
+                  bestAbsHoverDist = dist;
+                  hoveredAbsorption = {
+                    event: ev,
+                    xCenter,
+                    yCenter,
+                    radius,
+                    color: markerColor,
+                  };
+                }
+              }
+            }
+          }
+        }
+
         const lastXCoord = timeScale.timeToCoordinate(
           latestCandle.time as Time,
         );
@@ -2475,12 +2655,10 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               if (Math.abs(c.delta) > 0) allAbsDeltas.push(Math.abs(c.delta));
             }
 
-            // Skala persentil ke-85 dari seluruh data candle agar warna stabil saat chart digeser
             const p85Vol = getPercentileRef(allVols, 0.85);
             const p85SideVol = getPercentileRef(allSideVols, 0.85);
             const p85AbsDelta = getPercentileRef(allAbsDeltas, 0.85);
 
-            // Samakan tick step dengan Footprint aktif agar hitungan Imbalance 1:1
             const refFp = footprints[0];
             const refBaseTick = Math.max(
               0.0001,
@@ -2693,7 +2871,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
         }
 
         // =========================================================================
-        // 7. BIG TRADE HOVER TOOLTIP
+        // 7. BIG TRADE & ABSORPTION HOVER TOOLTIPS
         // =========================================================================
         if (hoveredBubble) {
           const {
@@ -2779,6 +2957,97 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
           ctx.font = `600 ${fontSub}px "JetBrains Mono", ui-monospace, monospace`;
           ctx.fillText(line2, boxX + padX, boxY + padY + fontTitle + lineGap);
+
+          ctx.restore();
+        } else if (hoveredAbsorption) {
+          const { event, xCenter, yCenter, radius, color } = hoveredAbsorption;
+
+          ctx.save();
+          drawDiamond(ctx, xCenter, yCenter, radius + 3 * hRatio);
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.5 * hRatio;
+          ctx.stroke();
+
+          const titleLabel =
+            event.side === "bullish"
+              ? `Bullish Absorption (${event.strength.toFixed(1)}x)`
+              : `Bearish Absorption (${event.strength.toFixed(1)}x)`;
+          const line2 = `Absorbed ${formatCompactVol(event.absorbedVol)} · Δ ${formatSignedVol(event.delta)}`;
+          const line3 = `Zone ${event.lowPrice.toFixed(2)} - ${event.highPrice.toFixed(2)}`;
+
+          const fontTitle = Math.round(11 * vRatio);
+          const fontSub = Math.round(9.5 * vRatio);
+          ctx.font = `700 ${fontTitle}px "JetBrains Mono", ui-monospace, monospace`;
+          const w1 = ctx.measureText(titleLabel).width;
+          ctx.font = `600 ${fontSub}px "JetBrains Mono", ui-monospace, monospace`;
+          const w2 = ctx.measureText(line2).width;
+          const w3 = ctx.measureText(line3).width;
+
+          const padX = 9 * hRatio;
+          const padY = 6 * vRatio;
+          const lineGap = 3.5 * vRatio;
+          const boxW = Math.max(w1, w2, w3) + padX * 2;
+          const boxH = fontTitle + fontSub * 2 + lineGap * 2 + padY * 2;
+
+          const offsetX = 14 * hRatio;
+          const offsetY = 12 * vRatio;
+
+          let boxX = xCenter + radius + offsetX;
+          let boxY =
+            event.side === "bullish"
+              ? yCenter + radius + offsetY
+              : yCenter - radius - offsetY - boxH;
+
+          if (boxX + boxW > bitmapSize.width - 8 * hRatio) {
+            boxX = xCenter - radius - offsetX - boxW;
+          }
+          if (boxY < 8 * vRatio) {
+            boxY = yCenter + radius + offsetY;
+          }
+          if (boxY + boxH > bitmapSize.height - 8 * vRatio) {
+            boxY = yCenter - radius - offsetY - boxH;
+          }
+
+          boxX = Math.max(
+            6 * hRatio,
+            Math.min(bitmapSize.width - boxW - 6 * hRatio, boxX),
+          );
+          boxY = Math.max(
+            6 * vRatio,
+            Math.min(bitmapSize.height - boxH - 6 * vRatio, boxY),
+          );
+
+          const anchorX = boxX < xCenter ? boxX + boxW : boxX;
+          const anchorY = boxY < yCenter ? boxY + boxH : boxY;
+          ctx.strokeStyle = hexToRgba(color, 0.95);
+          ctx.lineWidth = 1.2 * hRatio;
+          ctx.beginPath();
+          ctx.moveTo(xCenter, yCenter);
+          ctx.lineTo(anchorX, anchorY);
+          ctx.stroke();
+
+          drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 5 * hRatio);
+          ctx.fillStyle = hexToRgba(color, 0.94);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+          ctx.lineWidth = 1 * hRatio;
+          ctx.stroke();
+
+          const textColor = getContrastText(color);
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillStyle = textColor;
+
+          ctx.font = `700 ${fontTitle}px "JetBrains Mono", ui-monospace, monospace`;
+          ctx.fillText(titleLabel, boxX + padX, boxY + padY);
+
+          ctx.font = `600 ${fontSub}px "JetBrains Mono", ui-monospace, monospace`;
+          ctx.fillText(line2, boxX + padX, boxY + padY + fontTitle + lineGap);
+          ctx.fillText(
+            line3,
+            boxX + padX,
+            boxY + padY + fontTitle + fontSub + lineGap * 2,
+          );
 
           ctx.restore();
         }
@@ -2930,7 +3199,10 @@ export class FootprintPrimitive implements ISeriesPrimitive<Time> {
     }
     this.hoverPoint = nextPoint;
     const opts = this.getOptions();
-    if (opts.bigTradesList.some((bt) => bt.showTooltip ?? true)) {
+    if (
+      opts.bigTradesList.some((bt) => bt.showTooltip ?? true) ||
+      (opts.absorptions ?? []).some((a) => a.showTooltip ?? true)
+    ) {
       this.requestUpdateCallback?.();
     }
   };

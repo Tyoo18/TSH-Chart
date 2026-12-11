@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { RotateCcw, X } from "lucide-react";
 import { getSymbolBaseTick } from "../core/BinanceStream";
 import {
+  DEFAULT_ABSORPTION_SETTINGS,
   DEFAULT_BIG_TRADES_SETTINGS,
   DEFAULT_DELTA_SETTINGS,
   DEFAULT_FOOTPRINT_SETTINGS,
@@ -246,6 +247,11 @@ export const IndicatorSettingsModal: React.FC = () => {
   const bigTrades = {
     ...DEFAULT_BIG_TRADES_SETTINGS,
     ...(activeInstance.bigTrades ?? {}),
+  };
+
+  const absorption = {
+    ...DEFAULT_ABSORPTION_SETTINGS,
+    ...(activeInstance.absorption ?? {}),
   };
 
   const volumeProfile = {
@@ -1385,6 +1391,214 @@ export const IndicatorSettingsModal: React.FC = () => {
                       onCommit={(val) =>
                         updateIndicatorInstance(activeInstanceId, {
                           bigTrades: { zoneOpacity: Math.round(val) },
+                        })
+                      }
+                      className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          {/* =============================================================== */}
+          {/* 2B. ABSORPTION DETECTOR SETTINGS                                */}
+          {/* =============================================================== */}
+          {activeInstance.id === "absorption" && (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Volume Multiplier (vs Rolling Avg)
+                </span>
+                <NumericInput
+                  value={absorption.volumeMultiplier}
+                  min={1.1}
+                  max={10}
+                  step="0.1"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      absorption: { volumeMultiplier: val },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Min Delta Divergence Ratio
+                </span>
+                <NumericInput
+                  value={absorption.minDeltaRatio}
+                  min={0.01}
+                  max={1}
+                  step="0.05"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      absorption: { minDeltaRatio: val },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Rolling Lookback Candles</span>
+                <NumericInput
+                  value={absorption.lookbackCandles}
+                  min={5}
+                  max={100}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      absorption: { lookbackCandles: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Rejection Zone Height (%)</span>
+                <NumericInput
+                  value={absorption.zoneHeightPct}
+                  min={10}
+                  max={100}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      absorption: { zoneHeightPct: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Bullish / Bearish Absorption colors
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-zinc-400">Bull</span>
+                  <TvColorPicker
+                    value={absorption.bullishColor}
+                    onChange={(bullishColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        absorption: { bullishColor },
+                      })
+                    }
+                  />
+                  <span className="text-[10px] text-zinc-400">Bear</span>
+                  <TvColorPicker
+                    value={absorption.bearishColor}
+                    onChange={(bearishColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        absorption: { bearishColor },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Diamond Marker Size (px)</span>
+                <NumericInput
+                  value={absorption.markerSize}
+                  min={3}
+                  max={18}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      absorption: { markerSize: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Show Strength Score Labels
+                </span>
+                <ToggleSwitch
+                  checked={absorption.showLabels}
+                  onChange={(showLabels) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      absorption: { showLabels },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Hover Detail Tooltip</span>
+                <ToggleSwitch
+                  checked={absorption.showTooltip ?? false}
+                  onChange={(showTooltip) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      absorption: { showTooltip },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Project Rejection Zones</span>
+                <ToggleSwitch
+                  checked={absorption.enableZones}
+                  onChange={(enableZones) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      absorption: { enableZones },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              {absorption.enableZones && (
+                <>
+                  <div className="flex items-center justify-between pl-2">
+                    <span className="text-zinc-400">
+                      Zone Extend Bars (0 = until tested)
+                    </span>
+                    <NumericInput
+                      value={absorption.zoneBars}
+                      min={0}
+                      max={250}
+                      onCommit={(val) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          absorption: { zoneBars: Math.round(val) },
+                        })
+                      }
+                      className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between pl-2">
+                    <span className="text-zinc-400">Zone Opacity (%)</span>
+                    <NumericInput
+                      value={absorption.zoneOpacity}
+                      min={5}
+                      max={80}
+                      onCommit={(val) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          absorption: { zoneOpacity: Math.round(val) },
                         })
                       }
                       className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"

@@ -61,7 +61,8 @@ export type IndicatorId =
   | "big_trades"
   | "delta"
   | "volume_profile"
-  | "vwap";
+  | "vwap"
+  | "absorption";
 
 export type IndicatorCategory = "orderflow" | "volumes";
 
@@ -234,6 +235,7 @@ export interface IndicatorInstance {
   delta?: DeltaSettings;
   volumeProfile?: VolumeProfileSettings;
   vwap?: VwapSettings;
+  absorption?: AbsorptionSettings;
 }
 
 export interface AggTrade {
@@ -342,6 +344,36 @@ export interface BigTradesSettings {
   zoneBidColor: string;
   zoneOpacity: number;
   zoneBars: number;
+}
+
+export type AbsorptionSide = "bullish" | "bearish";
+
+export interface AbsorptionEvent {
+  candleTime: number;
+  side: AbsorptionSide;
+  anchorPrice: number;
+  lowPrice: number;
+  highPrice: number;
+  absorbedVol: number;
+  aggressiveVol: number;
+  passiveVol: number;
+  delta: number;
+  strength: number;
+}
+
+export interface AbsorptionSettings {
+  volumeMultiplier: number;
+  minDeltaRatio: number;
+  zoneHeightPct: number;
+  lookbackCandles: number;
+  bullishColor: string;
+  bearishColor: string;
+  markerSize: number;
+  showLabels: boolean;
+  enableZones: boolean;
+  zoneBars: number; // 0 = extend sampai tertembus harga
+  zoneOpacity: number;
+  showTooltip?: boolean;
 }
 
 export interface ChartThemeSettings {

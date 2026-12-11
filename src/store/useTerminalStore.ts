@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { getSymbolBaseTick } from "../core/BinanceStream";
 import type {
+  AbsorptionSettings,
   BigTradesSettings,
   ChartThemeSettings,
   ConnectionStatus,
@@ -203,6 +204,13 @@ export const ALL_INDICATOR_CATALOG: Array<{
       "Large aggressive order bubbles & liquidity zones (multi-threshold supported)",
   },
   {
+    id: "absorption",
+    name: "Absorption Detector",
+    category: "orderflow",
+    description:
+      "High-volume passive limit absorption detector with rejection zones & strength score",
+  },
+  {
     id: "volume_profile",
     name: "Auto Volume Profile",
     category: "volumes",
@@ -329,6 +337,21 @@ export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
   zoneBars: 10,
 };
 
+export const DEFAULT_ABSORPTION_SETTINGS: AbsorptionSettings = {
+  volumeMultiplier: 1.8,
+  minDeltaRatio: 0.15,
+  zoneHeightPct: 35,
+  lookbackCandles: 20,
+  bullishColor: "#06b6d4",
+  bearishColor: "#f97316",
+  markerSize: 6,
+  showLabels: true,
+  enableZones: true,
+  zoneBars: 0,
+  zoneOpacity: 18,
+  showTooltip: true,
+};
+
 export const DEFAULT_DELTA_SETTINGS: DeltaSettings = {
   upColor: "#00e600",
   downColor: "#7e22ce",
@@ -391,6 +414,7 @@ export function formatIndicatorInstanceName(
     | "delta"
     | "volumeProfile"
     | "vwap"
+    | "absorption"
   >,
 ): string {
   if (inst.id === "footprint") {
@@ -418,6 +442,10 @@ export function formatIndicatorInstanceName(
     const bt = inst.bigTrades ?? DEFAULT_BIG_TRADES_SETTINGS;
     const unit = bt.inputMode === "quote_usd" ? "$" : "";
     return `Big Trades (≥ ${unit}${bt.filterMin})`;
+  }
+  if (inst.id === "absorption") {
+    const abs = inst.absorption ?? DEFAULT_ABSORPTION_SETTINGS;
+    return `Absorption (${abs.volumeMultiplier.toFixed(1)}x)`;
   }
   if (inst.id === "volume_profile") {
     const vp = inst.volumeProfile ?? DEFAULT_VOLUME_PROFILE_SETTINGS;
@@ -487,6 +515,18 @@ function createDefaultInstance(
       name: formatIndicatorInstanceName({ id, bigTrades }),
       visible: true,
       bigTrades,
+    };
+  }
+  if (id === "absorption") {
+    const absorption: AbsorptionSettings = {
+      ...DEFAULT_ABSORPTION_SETTINGS,
+    };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, absorption }),
+      visible: true,
+      absorption,
     };
   }
   if (id === "volume_profile") {
@@ -627,6 +667,7 @@ interface TerminalState {
       delta?: Partial<DeltaSettings>;
       volumeProfile?: Partial<VolumeProfileSettings>;
       vwap?: Partial<VwapSettings>;
+      absorption?: Partial<AbsorptionSettings>;
     },
   ) => void;
   replaceIndicatorInstance: (
@@ -730,6 +771,21 @@ function loadInitialIndicators(): IndicatorInstance[] {
           name: formatIndicatorInstanceName({
             id: "big_trades",
             bigTrades: bt,
+          }),
+        };
+      }
+      if (item.id === "absorption") {
+        const abs: AbsorptionSettings = {
+          ...DEFAULT_ABSORPTION_SETTINGS,
+          ...(item.absorption ?? {}),
+        };
+        return {
+          ...item,
+          instanceId,
+          absorption: abs,
+          name: formatIndicatorInstanceName({
+            id: "absorption",
+            absorption: abs,
           }),
         };
       }
@@ -1031,6 +1087,21 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
             name: formatIndicatorInstanceName({
               id: "big_trades",
               bigTrades: updatedBt,
+            }),
+          };
+        }
+
+        if (ind.id === "absorption" && payload.absorption) {
+          const updatedAbs: AbsorptionSettings = {
+            ...(ind.absorption ?? DEFAULT_ABSORPTION_SETTINGS),
+            ...payload.absorption,
+          };
+          return {
+            ...ind,
+            absorption: updatedAbs,
+            name: formatIndicatorInstanceName({
+              id: "absorption",
+              absorption: updatedAbs,
             }),
           };
         }

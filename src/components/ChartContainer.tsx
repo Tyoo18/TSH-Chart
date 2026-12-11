@@ -23,6 +23,7 @@ import {
   FootprintPrimitive,
 } from "../plugins/FootprintPrimitive";
 import {
+  DEFAULT_ABSORPTION_SETTINGS,
   DEFAULT_BIG_TRADES_SETTINGS,
   DEFAULT_DELTA_SETTINGS,
   DEFAULT_FOOTPRINT_SETTINGS,
@@ -218,6 +219,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       [indicators],
     );
 
+    const visibleAbsorptions = useMemo(
+      () =>
+        indicators
+          .filter((i) => i.id === "absorption" && i.visible)
+          .map((i) => i.absorption ?? DEFAULT_ABSORPTION_SETTINGS),
+      [indicators],
+    );
+
     const activeDeltaInstance = useMemo(
       () => indicators.find((i) => i.id === "delta" && i.visible),
       [indicators],
@@ -261,6 +270,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       bigTradesList: visibleBigTrades,
       volumeProfiles: visibleVolumeProfiles,
       vwaps: visibleVwaps,
+      absorptions: visibleAbsorptions,
       theme,
     });
     optionsRef.current = {
@@ -270,6 +280,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       bigTradesList: visibleBigTrades,
       volumeProfiles: visibleVolumeProfiles,
       vwaps: visibleVwaps,
+      absorptions: visibleAbsorptions,
       theme,
     };
 
@@ -1031,7 +1042,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       syncHud.current();
     }, [footprint.tickSize, aggregatorRef]);
 
-    // 3. Live sync Appearance, Footprint, Footprint Table, Big Trades, Volume Profile & VWAP
+    // 3. Live sync Appearance, Footprint, Footprint Table, Big Trades, Volume Profile, VWAP & Absorption
     useEffect(() => {
       const chart = chartRef.current;
       const candleSeries = candleSeriesRef.current;
@@ -1082,6 +1093,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       visibleBigTrades,
       visibleVolumeProfiles,
       visibleVwaps,
+      visibleAbsorptions,
       deltaStyle,
       aggregatorRef,
     ]);
