@@ -1182,7 +1182,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         color: openInterestStyle.lineColor,
       });
       syncOpenInterestSeries.current();
-
+      primitiveRef.current?.setOptions(optionsRef.current);
       primitiveDirtyRef.current = true;
       drawingDirtyRef.current = true;
       syncAxisBadgesDom.current();

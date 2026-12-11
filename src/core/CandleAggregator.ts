@@ -98,6 +98,14 @@ export class CandleAggregator {
     sig: string;
     events: LiquidationEvent[];
   } | null = null;
+  private bigTradesCache: {
+    sig: string;
+    trades: AggTrade[];
+  } | null = null;
+  private bubbleTradesCache: {
+    rev: number;
+    byCandle: Map<number, AggTrade[]>;
+  } | null = null;
 
   constructor(timeframe: Timeframe, tickSize: number, symbol?: PairSymbol) {
     this.timeframe = timeframe;
@@ -139,6 +147,8 @@ export class CandleAggregator {
     this.oiSortedCache = null;
     this.liqCache = null;
     this.dataRevision++;
+    this.bigTradesCache = null;
+    this.bubbleTradesCache = null;
   }
 
   public recalculateTickSize(newTickSize: number): void {
@@ -643,6 +653,47 @@ export class CandleAggregator {
     return Boolean(this.candleMeta.get(candleTimeSec)?.isPartialCoverage);
   }
 
+  public getCandleTradesForBubbles(candleTimeSec: number): AggTrade[] {
+    const candle = this.candleMap.get(candleTimeSec);
+    if (!candle) return [];
+
+    const meta = this.candleMeta.get(candleTimeSec);
+    if (!meta || meta.notableTrades.size === 0) {
+      if (candle.isHistoricalSeed || meta?.isPartialCoverage) {
+        return [];
+      }
+      return candle.rawTrades;
+    }
+
+    if (
+      !this.bubbleTradesCache ||
+      this.bubbleTradesCache.rev !== this.dataRevision
+    ) {
+      this.bubbleTradesCache = {
+        rev: this.dataRevision,
+        byCandle: new Map<number, AggTrade[]>(),
+      };
+    }
+
+    const cached = this.bubbleTradesCache.byCandle.get(candleTimeSec);
+    if (cached) return cached;
+
+    let merged: AggTrade[];
+    if (candle.rawTrades.length === 0) {
+      merged = Array.from(meta.notableTrades.values()).sort(
+        (a, b) => a.id - b.id,
+      );
+    } else {
+      const combined = new Map<number, AggTrade>();
+      for (const t of candle.rawTrades) combined.set(t.id, t);
+      for (const t of meta.notableTrades.values()) combined.set(t.id, t);
+      merged = Array.from(combined.values()).sort((a, b) => a.id - b.id);
+    }
+
+    this.bubbleTradesCache.byCandle.set(candleTimeSec, merged);
+    return merged;
+  }
+
   public getBigTrades(
     filterMin: number,
     filterMax: number,
@@ -650,25 +701,15 @@ export class CandleAggregator {
     limit = 60,
     mergeSweepMs = 0,
   ): AggTrade[] {
+    const sig = `${this.dataRevision}|${filterMin}|${filterMax}|${inputMode}|${limit}|${mergeSweepMs}`;
+    if (this.bigTradesCache && this.bigTradesCache.sig === sig) {
+      return this.bigTradesCache.trades;
+    }
+
     const result: AggTrade[] = [];
     for (let i = this.candles.length - 1; i >= 0; i--) {
       const candle = this.candles[i];
-      const meta = this.candleMeta.get(candle.time);
-      let raw = candle.rawTrades;
-
-      if (meta && meta.notableTrades.size > 0) {
-        if (raw.length === 0) {
-          raw = Array.from(meta.notableTrades.values()).sort(
-            (a, b) => a.id - b.id,
-          );
-        } else {
-          const combined = new Map<number, AggTrade>();
-          for (const t of raw) combined.set(t.id, t);
-          for (const t of meta.notableTrades.values()) combined.set(t.id, t);
-          raw = Array.from(combined.values()).sort((a, b) => a.id - b.id);
-        }
-      }
-
+      const raw = this.getCandleTradesForBubbles(candle.time);
       if (raw.length === 0) continue;
 
       if (mergeSweepMs <= 0) {
@@ -678,7 +719,10 @@ export class CandleAggregator {
           if (metric < filterMin) continue;
           if (filterMax > 0 && metric > filterMax) continue;
           result.push(t);
-          if (result.length >= limit) return result;
+          if (result.length >= limit) {
+            this.bigTradesCache = { sig, trades: result };
+            return result;
+          }
         }
         continue;
       }
@@ -714,9 +758,14 @@ export class CandleAggregator {
         if (metric < filterMin) continue;
         if (filterMax > 0 && metric > filterMax) continue;
         result.push(t);
-        if (result.length >= limit) return result;
+        if (result.length >= limit) {
+          this.bigTradesCache = { sig, trades: result };
+          return result;
+        }
       }
     }
+
+    this.bigTradesCache = { sig, trades: result };
     return result;
   }
 

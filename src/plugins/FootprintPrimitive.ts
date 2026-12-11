@@ -2163,12 +2163,11 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
             ) {
               continue;
             }
-            if (
-              candle.isHistoricalSeed ||
-              aggregator.isCandlePartial(candle.time) ||
-              !candle.rawTrades ||
-              candle.rawTrades.length === 0
-            ) {
+
+            const baseTrades = aggregator.getCandleTradesForBubbles(
+              candle.time,
+            );
+            if (baseTrades.length === 0) {
               continue;
             }
 
@@ -2176,11 +2175,9 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
             if (xCoord === null) continue;
             const xCenter = xCoord * hRatio;
 
-            let candidateTrades: AggTrade[] = candle.rawTrades;
-            if (mergeSweepMs > 0 && candle.rawTrades.length > 1) {
-              const sortedRaw = [...candle.rawTrades].sort(
-                (a, b) => a.time - b.time,
-              );
+            let candidateTrades: AggTrade[] = baseTrades;
+            if (mergeSweepMs > 0 && baseTrades.length > 1) {
+              const sortedRaw = [...baseTrades].sort((a, b) => a.time - b.time);
               const mergedList: AggTrade[] = [];
               const maxPriceDiff = aggregator.getTickSize() * 3;
               for (const t of sortedRaw) {
