@@ -2917,7 +2917,9 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   cellText =
                     buyCnt > 0 || sellCnt > 0 ? `${sellCnt}×${buyCnt}` : "";
                 } else if (row.id === "trades") {
-                  const cnt = c.rawTrades ? c.rawTrades.length : 0;
+                  const cnt = c.rawTrades
+                    ? (c.tradeCount ?? c.rawTrades.length)
+                    : 0;
                   if (cnt > 0) {
                     drawBg = true;
                     bgColor = "#a78bfa";
