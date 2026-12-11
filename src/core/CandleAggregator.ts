@@ -4,10 +4,18 @@ import type {
   AggTrade,
   FootprintCandle,
   FootprintCell,
+  LiquidationEvent,
+  OpenInterestPoint,
   PairSymbol,
   Timeframe,
 } from "../types/market";
-import { isRangeCoveredByTrades } from "./BinanceStream";
+import {
+  getSymbolNotableTrades,
+  getSymbolVpBuckets,
+  isRangeCoveredByTrades,
+} from "./BinanceStream";
+
+const NOTABLE_TRADE_MIN_USD = 2_500;
 
 export const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
   "1m": 60,
@@ -56,7 +64,9 @@ interface CandleTrackMeta {
   firstTradeId: number;
   lastTradeId: number;
   isPartialCoverage: boolean;
+  hasRealVpLevels: boolean;
   klineSeed?: HistoricalKline;
+  notableTrades: Map<number, AggTrade>;
 }
 
 const MAX_RECENT_TRADES = 1500;
@@ -76,6 +86,17 @@ export class CandleAggregator {
   private absorptionCache: {
     sig: string;
     events: AbsorptionEvent[];
+  } | null = null;
+  private openInterestMap = new Map<number, OpenInterestPoint>();
+  private liquidationsByCandle = new Map<number, LiquidationEvent[]>();
+  private seenLiquidationIds = new Set<string>();
+  private oiSortedCache: {
+    rev: number;
+    points: OpenInterestPoint[];
+  } | null = null;
+  private liqCache: {
+    sig: string;
+    events: LiquidationEvent[];
   } | null = null;
 
   constructor(timeframe: Timeframe, tickSize: number, symbol?: PairSymbol) {
@@ -112,6 +133,11 @@ export class CandleAggregator {
     this.recentTrades = [];
     this.seenTradeIds.clear();
     this.absorptionCache = null;
+    this.openInterestMap.clear();
+    this.liquidationsByCandle.clear();
+    this.seenLiquidationIds.clear();
+    this.oiSortedCache = null;
+    this.liqCache = null;
     this.dataRevision++;
   }
 
@@ -131,6 +157,8 @@ export class CandleAggregator {
         for (const t of candle.rawTrades) {
           this.accumulateLevel(candle, t.price, t.qty, !t.isBuyerMaker);
         }
+      } else if (meta && this.applyVpBucketsToCandle(candle, meta)) {
+        // Level direkonstruksi dari vp_minute_buckets (data trade asli).
       } else {
         this.buildSyntheticSeedLevels(candle);
       }
@@ -217,6 +245,68 @@ export class CandleAggregator {
     }
   }
 
+  private applyVpBucketsToCandle(
+    candle: FootprintCandle,
+    meta: CandleTrackMeta,
+  ): boolean {
+    if (!this.symbol) return false;
+    const bucketMap = getSymbolVpBuckets(this.symbol);
+    if (!bucketMap || bucketMap.size === 0) return false;
+
+    const tfSec = TIMEFRAME_SECONDS[this.timeframe];
+    const startMs = candle.time * 1000;
+    const endMs = (candle.time + tfSec) * 1000 - 60_000;
+
+    let foundAny = false;
+    for (let m = startMs; m <= endMs; m += 60_000) {
+      const bucket = bucketMap.get(m);
+      if (!bucket) continue;
+      const entries = Object.entries(bucket.bins);
+      if (entries.length === 0) continue;
+
+      if (!foundAny) {
+        candle.levels.clear();
+        foundAny = true;
+      }
+
+      for (const [binIdxStr, pair] of entries) {
+        const price = Number(binIdxStr) * bucket.baseTick;
+        if (pair[0] > 0) {
+          this.accumulateLevel(candle, price, pair[0], true);
+        }
+        if (pair[1] > 0) {
+          this.accumulateLevel(candle, price, pair[1], false);
+        }
+      }
+    }
+
+    if (foundAny) {
+      meta.hasRealVpLevels = true;
+    }
+    return foundAny;
+  }
+
+  private syncCachedOrderflowIntoCandles(): void {
+    if (!this.symbol) return;
+
+    const cachedNotables = getSymbolNotableTrades(this.symbol);
+    for (const t of cachedNotables) {
+      const bucketTime = getBucketTimestampSec(t.time, this.timeframe);
+      const meta = this.candleMeta.get(bucketTime);
+      if (meta) {
+        meta.notableTrades.set(t.id, t);
+      }
+    }
+
+    for (const candle of this.candles) {
+      const meta = this.candleMeta.get(candle.time);
+      if (!meta) continue;
+      if (candle.isHistoricalSeed || meta.isPartialCoverage) {
+        this.applyVpBucketsToCandle(candle, meta);
+      }
+    }
+  }
+
   private hasFullTradeCoverage(
     bucketTimeSec: number,
     isLiveCall: boolean,
@@ -284,6 +374,8 @@ export class CandleAggregator {
           firstTradeId: Infinity,
           lastTradeId: -1,
           isPartialCoverage: false,
+          hasRealVpLevels: false,
+          notableTrades: new Map<number, AggTrade>(),
         };
         meta.klineSeed = k;
         this.candleMeta.set(k.time, meta);
@@ -333,7 +425,9 @@ export class CandleAggregator {
         firstTradeId: Infinity,
         lastTradeId: -1,
         isPartialCoverage: false,
+        hasRealVpLevels: false,
         klineSeed: k,
+        notableTrades: new Map<number, AggTrade>(),
       });
 
       this.buildSyntheticSeedLevels(candle);
@@ -342,11 +436,16 @@ export class CandleAggregator {
     }
 
     this.candles.sort((a, b) => a.time - b.time);
+    this.syncCachedOrderflowIntoCandles();
     this.dataRevision++;
   }
 
   public seedRecentTrades(trades: AggTrade[]): void {
-    if (trades.length === 0) return;
+    if (trades.length === 0) {
+      this.syncCachedOrderflowIntoCandles();
+      this.dataRevision++;
+      return;
+    }
     const sorted = [...trades].sort((a, b) => a.id - b.id);
     let inserted = 0;
 
@@ -380,8 +479,10 @@ export class CandleAggregator {
         if (uniqueRecent.length >= MAX_RECENT_TRADES) break;
       }
       this.recentTrades = uniqueRecent;
-      this.dataRevision++;
     }
+
+    this.syncCachedOrderflowIntoCandles();
+    this.dataRevision++;
   }
 
   private ingestTradeInternal(
@@ -425,6 +526,8 @@ export class CandleAggregator {
         firstTradeId: trade.id,
         lastTradeId: trade.id,
         isPartialCoverage: !isCovered,
+        hasRealVpLevels: false,
+        notableTrades: new Map<number, AggTrade>(),
       };
       this.candleMap.set(bucketTime, candle);
       this.candleMeta.set(bucketTime, meta);
@@ -441,8 +544,14 @@ export class CandleAggregator {
         firstTradeId: Infinity,
         lastTradeId: -1,
         isPartialCoverage: false,
+        hasRealVpLevels: false,
+        notableTrades: new Map<number, AggTrade>(),
       };
       this.candleMeta.set(bucketTime, meta);
+    }
+
+    if (trade.quoteQty >= NOTABLE_TRADE_MIN_USD) {
+      meta.notableTrades.set(trade.id, trade);
     }
 
     candle.rawTrades.push(trade);
@@ -544,11 +653,24 @@ export class CandleAggregator {
     const result: AggTrade[] = [];
     for (let i = this.candles.length - 1; i >= 0; i--) {
       const candle = this.candles[i];
-      if (candle.isHistoricalSeed || this.isCandlePartial(candle.time)) {
-        continue;
+      const meta = this.candleMeta.get(candle.time);
+      let raw = candle.rawTrades;
+
+      if (meta && meta.notableTrades.size > 0) {
+        if (raw.length === 0) {
+          raw = Array.from(meta.notableTrades.values()).sort(
+            (a, b) => a.id - b.id,
+          );
+        } else {
+          const combined = new Map<number, AggTrade>();
+          for (const t of raw) combined.set(t.id, t);
+          for (const t of meta.notableTrades.values()) combined.set(t.id, t);
+          raw = Array.from(combined.values()).sort((a, b) => a.id - b.id);
+        }
       }
 
-      const raw = candle.rawTrades;
+      if (raw.length === 0) continue;
+
       if (mergeSweepMs <= 0) {
         for (let j = raw.length - 1; j >= 0; j--) {
           const t = raw[j];
@@ -619,11 +741,11 @@ export class CandleAggregator {
 
     for (let i = 0; i < this.candles.length; i++) {
       const candle = this.candles[i];
-      if (
-        candle.isHistoricalSeed ||
-        this.isCandlePartial(candle.time) ||
-        candle.levels.size < 2
-      ) {
+      const meta = this.candleMeta.get(candle.time);
+      const hasRealLevels =
+        (!candle.isHistoricalSeed && !this.isCandlePartial(candle.time)) ||
+        Boolean(meta?.hasRealVpLevels);
+      if (!hasRealLevels || candle.levels.size < 2) {
         continue;
       }
 
@@ -735,5 +857,120 @@ export class CandleAggregator {
 
     this.absorptionCache = { sig, events };
     return events;
+  }
+
+  public seedOpenInterest(points: OpenInterestPoint[]): void {
+    if (points.length === 0) return;
+    for (const pt of points) {
+      const bucketTime = getBucketTimestampSec(pt.time * 1000, this.timeframe);
+      this.openInterestMap.set(bucketTime, {
+        time: bucketTime,
+        openInterest: pt.openInterest,
+        oiDelta: pt.oiDelta,
+      });
+    }
+    this.oiSortedCache = null;
+    this.dataRevision++;
+  }
+
+  public processOpenInterest(point: OpenInterestPoint): void {
+    const bucketTime = getBucketTimestampSec(point.time * 1000, this.timeframe);
+    this.openInterestMap.set(bucketTime, {
+      time: bucketTime,
+      openInterest: point.openInterest,
+      oiDelta: point.oiDelta,
+    });
+    this.oiSortedCache = null;
+    this.dataRevision++;
+  }
+
+  public getOpenInterestPoints(): OpenInterestPoint[] {
+    if (this.oiSortedCache && this.oiSortedCache.rev === this.dataRevision) {
+      return this.oiSortedCache.points;
+    }
+    const points = Array.from(this.openInterestMap.values()).sort(
+      (a, b) => a.time - b.time,
+    );
+    this.oiSortedCache = { rev: this.dataRevision, points };
+    return points;
+  }
+
+  public getOpenInterestAt(
+    candleTimeSec: number,
+  ): OpenInterestPoint | undefined {
+    return this.openInterestMap.get(candleTimeSec);
+  }
+
+  private insertLiquidationInternal(event: LiquidationEvent): boolean {
+    if (this.seenLiquidationIds.has(event.id)) return false;
+    this.seenLiquidationIds.add(event.id);
+    if (this.seenLiquidationIds.size > 10000) {
+      const firstId = this.seenLiquidationIds.values().next().value;
+      if (firstId !== undefined) this.seenLiquidationIds.delete(firstId);
+    }
+
+    const bucketTime = getBucketTimestampSec(event.time, this.timeframe);
+    const normalized: LiquidationEvent =
+      event.candleTime === bucketTime
+        ? event
+        : { ...event, candleTime: bucketTime };
+
+    let list = this.liquidationsByCandle.get(bucketTime);
+    if (!list) {
+      list = [];
+      this.liquidationsByCandle.set(bucketTime, list);
+    }
+    list.push(normalized);
+    return true;
+  }
+
+  public seedLiquidations(events: LiquidationEvent[]): void {
+    if (events.length === 0) return;
+    let inserted = 0;
+    for (const ev of events) {
+      if (this.insertLiquidationInternal(ev)) {
+        inserted++;
+      }
+    }
+    if (inserted > 0) {
+      this.liqCache = null;
+      this.dataRevision++;
+    }
+  }
+
+  public processLiquidation(event: LiquidationEvent): void {
+    if (this.insertLiquidationInternal(event)) {
+      this.liqCache = null;
+      this.dataRevision++;
+    }
+  }
+
+  public getLiquidationEvents(
+    minNotionalUsd = 0,
+    limit = 500,
+  ): LiquidationEvent[] {
+    const sig = `${this.dataRevision}|${minNotionalUsd}|${limit}`;
+    if (this.liqCache && this.liqCache.sig === sig) {
+      return this.liqCache.events;
+    }
+
+    const collected: LiquidationEvent[] = [];
+    for (let i = this.candles.length - 1; i >= 0; i--) {
+      const candle = this.candles[i];
+      const bucketEvents = this.liquidationsByCandle.get(candle.time);
+      if (!bucketEvents || bucketEvents.length === 0) continue;
+
+      for (let j = bucketEvents.length - 1; j >= 0; j--) {
+        const ev = bucketEvents[j];
+        if (ev.notionalUsd < minNotionalUsd) continue;
+        collected.push(ev);
+        if (collected.length >= limit) break;
+      }
+      if (collected.length >= limit) break;
+    }
+
+    collected.sort((a, b) => a.time - b.time);
+    this.liqCache = { sig, events: collected };
+    return collected;
   }
 }

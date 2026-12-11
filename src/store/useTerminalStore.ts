@@ -13,6 +13,8 @@ import type {
   IndicatorCategory,
   IndicatorId,
   IndicatorInstance,
+  LiquidationsSettings,
+  OpenInterestSettings,
   PairSymbol,
   Timeframe,
   VolumeProfileSettings,
@@ -211,11 +213,25 @@ export const ALL_INDICATOR_CATALOG: Array<{
       "High-volume passive limit absorption detector with rejection zones & strength score",
   },
   {
+    id: "liquidations",
+    name: "Liquidations",
+    category: "orderflow",
+    description:
+      "Real-time forced liquidation markers & notional bubbles from Binance Futures",
+  },
+  {
     id: "volume_profile",
     name: "Auto Volume Profile",
     category: "volumes",
     description:
       "Daily/Weekly/Monthly session profile with POC, VAH/VAL & Delta side-by-side",
+  },
+  {
+    id: "open_interest",
+    name: "Open Interest",
+    category: "volumes",
+    description:
+      "Open Interest Delta histogram & total OI line per candle/session",
   },
   {
     id: "vwap",
@@ -404,6 +420,23 @@ export const DEFAULT_VWAP_SETTINGS: VwapSettings = {
   fillOpacity: 10,
 };
 
+export const DEFAULT_OPEN_INTEREST_SETTINGS: OpenInterestSettings = {
+  displayMode: "delta_histogram",
+  positiveColor: "#00e600",
+  negativeColor: "#7e22ce",
+  lineColor: "#facc15",
+  unit: "usdt",
+};
+
+export const DEFAULT_LIQUIDATIONS_SETTINGS: LiquidationsSettings = {
+  minNotionalUsd: 5000,
+  longLiqColor: "#f97316",
+  shortLiqColor: "#06b6d4",
+  markerShape: "diamond",
+  showLabels: true,
+  sizeByVolume: true,
+};
+
 export function formatIndicatorInstanceName(
   inst: Pick<
     IndicatorInstance,
@@ -415,6 +448,8 @@ export function formatIndicatorInstanceName(
     | "volumeProfile"
     | "vwap"
     | "absorption"
+    | "openInterest"
+    | "liquidations"
   >,
 ): string {
   if (inst.id === "footprint") {
@@ -466,6 +501,26 @@ export function formatIndicatorInstanceName(
     const periodLabel =
       vw.period === "daily" ? "D" : vw.period === "weekly" ? "W" : "M";
     return `Auto VWAP [${periodLabel}]`;
+  }
+  if (inst.id === "open_interest") {
+    const oi = inst.openInterest ?? DEFAULT_OPEN_INTEREST_SETTINGS;
+    const modeLabel =
+      oi.displayMode === "delta_histogram"
+        ? "Delta"
+        : oi.displayMode === "oi_line"
+          ? "Line"
+          : "Delta + Line";
+    return `Open Interest (${modeLabel})`;
+  }
+  if (inst.id === "liquidations") {
+    const liq = inst.liquidations ?? DEFAULT_LIQUIDATIONS_SETTINGS;
+    const minLabel =
+      liq.minNotionalUsd >= 1000
+        ? `$${(liq.minNotionalUsd / 1000).toFixed(
+            liq.minNotionalUsd % 1000 === 0 ? 0 : 1,
+          )}k`
+        : `$${liq.minNotionalUsd}`;
+    return `Liquidations (≥ ${minLabel})`;
   }
   return "Volume Delta";
 }
@@ -553,6 +608,30 @@ function createDefaultInstance(
       name: formatIndicatorInstanceName({ id, vwap }),
       visible: true,
       vwap,
+    };
+  }
+  if (id === "open_interest") {
+    const openInterest: OpenInterestSettings = {
+      ...DEFAULT_OPEN_INTEREST_SETTINGS,
+    };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, openInterest }),
+      visible: true,
+      openInterest,
+    };
+  }
+  if (id === "liquidations") {
+    const liquidations: LiquidationsSettings = {
+      ...DEFAULT_LIQUIDATIONS_SETTINGS,
+    };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, liquidations }),
+      visible: true,
+      liquidations,
     };
   }
   const delta: DeltaSettings = { ...DEFAULT_DELTA_SETTINGS };
@@ -668,6 +747,8 @@ interface TerminalState {
       volumeProfile?: Partial<VolumeProfileSettings>;
       vwap?: Partial<VwapSettings>;
       absorption?: Partial<AbsorptionSettings>;
+      openInterest?: Partial<OpenInterestSettings>;
+      liquidations?: Partial<LiquidationsSettings>;
     },
   ) => void;
   replaceIndicatorInstance: (
@@ -824,6 +905,36 @@ function loadInitialIndicators(): IndicatorInstance[] {
           instanceId,
           vwap: vw,
           name: formatIndicatorInstanceName({ id: "vwap", vwap: vw }),
+        };
+      }
+      if (item.id === "open_interest") {
+        const oi: OpenInterestSettings = {
+          ...DEFAULT_OPEN_INTEREST_SETTINGS,
+          ...(item.openInterest ?? {}),
+        };
+        return {
+          ...item,
+          instanceId,
+          openInterest: oi,
+          name: formatIndicatorInstanceName({
+            id: "open_interest",
+            openInterest: oi,
+          }),
+        };
+      }
+      if (item.id === "liquidations") {
+        const liq: LiquidationsSettings = {
+          ...DEFAULT_LIQUIDATIONS_SETTINGS,
+          ...(item.liquidations ?? {}),
+        };
+        return {
+          ...item,
+          instanceId,
+          liquidations: liq,
+          name: formatIndicatorInstanceName({
+            id: "liquidations",
+            liquidations: liq,
+          }),
         };
       }
       const dl: DeltaSettings = {
@@ -1165,6 +1276,36 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
           return {
             ...ind,
             delta: updatedDelta,
+          };
+        }
+
+        if (ind.id === "open_interest" && payload.openInterest) {
+          const updatedOi: OpenInterestSettings = {
+            ...(ind.openInterest ?? DEFAULT_OPEN_INTEREST_SETTINGS),
+            ...payload.openInterest,
+          };
+          return {
+            ...ind,
+            openInterest: updatedOi,
+            name: formatIndicatorInstanceName({
+              id: "open_interest",
+              openInterest: updatedOi,
+            }),
+          };
+        }
+
+        if (ind.id === "liquidations" && payload.liquidations) {
+          const updatedLiq: LiquidationsSettings = {
+            ...(ind.liquidations ?? DEFAULT_LIQUIDATIONS_SETTINGS),
+            ...payload.liquidations,
+          };
+          return {
+            ...ind,
+            liquidations: updatedLiq,
+            name: formatIndicatorInstanceName({
+              id: "liquidations",
+              liquidations: updatedLiq,
+            }),
           };
         }
 

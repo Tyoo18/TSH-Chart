@@ -4,6 +4,7 @@ import {
   ColorType,
   CrosshairMode,
   HistogramSeries,
+  LineSeries,
   type IChartApi,
   type ISeriesApi,
   LineStyle,
@@ -28,6 +29,8 @@ import {
   DEFAULT_DELTA_SETTINGS,
   DEFAULT_FOOTPRINT_SETTINGS,
   DEFAULT_FOOTPRINT_TABLE_SETTINGS,
+  DEFAULT_LIQUIDATIONS_SETTINGS,
+  DEFAULT_OPEN_INTEREST_SETTINGS,
   DEFAULT_VOLUME_PROFILE_SETTINGS,
   DEFAULT_VWAP_SETTINGS,
   EMPTY_DRAWINGS,
@@ -137,6 +140,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const chartRef = useRef<IChartApi | null>(null);
     const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
     const deltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+    const oiDeltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+    const oiLineSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
     const primitiveRef = useRef<FootprintPrimitive | null>(null);
     const drawingPrimitiveRef = useRef<DrawingPrimitive | null>(null);
 
@@ -227,12 +232,29 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       [indicators],
     );
 
+    const visibleLiquidations = useMemo(
+      () =>
+        indicators
+          .filter((i) => i.id === "liquidations" && i.visible)
+          .map((i) => i.liquidations ?? DEFAULT_LIQUIDATIONS_SETTINGS),
+      [indicators],
+    );
+
     const activeDeltaInstance = useMemo(
       () => indicators.find((i) => i.id === "delta" && i.visible),
       [indicators],
     );
     const showDeltaHistogram = Boolean(activeDeltaInstance);
     const deltaStyle = activeDeltaInstance?.delta ?? DEFAULT_DELTA_SETTINGS;
+
+    const activeOpenInterestInstance = useMemo(
+      () => indicators.find((i) => i.id === "open_interest" && i.visible),
+      [indicators],
+    );
+    const showOpenInterest = Boolean(activeOpenInterestInstance);
+    const openInterestStyle =
+      activeOpenInterestInstance?.openInterest ??
+      DEFAULT_OPEN_INTEREST_SETTINGS;
 
     const activeTableRows = useMemo(() => {
       if (visibleFootprintTables.length === 0) return 0;
@@ -257,6 +279,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const deltaStyleRef = useRef(deltaStyle);
     deltaStyleRef.current = deltaStyle;
 
+    const openInterestStyleRef = useRef(openInterestStyle);
+    openInterestStyleRef.current = openInterestStyle;
+
     const symbolRef = useRef(symbol);
     symbolRef.current = symbol;
 
@@ -271,6 +296,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       volumeProfiles: visibleVolumeProfiles,
       vwaps: visibleVwaps,
       absorptions: visibleAbsorptions,
+      liquidations: visibleLiquidations,
       theme,
     });
     optionsRef.current = {
@@ -281,6 +307,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       volumeProfiles: visibleVolumeProfiles,
       vwaps: visibleVwaps,
       absorptions: visibleAbsorptions,
+      liquidations: visibleLiquidations,
       theme,
     };
 
@@ -388,6 +415,55 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         delta: targetCandle.delta,
         cvd,
       });
+    });
+
+    const syncOpenInterestSeries = useRef(() => {
+      const oiDeltaSeries = oiDeltaSeriesRef.current;
+      const oiLineSeries = oiLineSeriesRef.current;
+      if (!oiDeltaSeries || !oiLineSeries) return;
+
+      const oiStyle = openInterestStyleRef.current;
+      const points = aggregatorRef.current.getOpenInterestPoints();
+      if (points.length === 0) {
+        oiDeltaSeries.setData([]);
+        oiLineSeries.setData([]);
+        return;
+      }
+
+      const candles = aggregatorRef.current.getCandles();
+      const closeByTime = new Map<number, number>();
+      for (const c of candles) {
+        closeByTime.set(c.time, c.close);
+      }
+      const fallbackPrice = candles[candles.length - 1]?.close ?? 1;
+
+      const histData: Array<{ time: Time; value: number; color: string }> = [];
+      const lineData: Array<{ time: Time; value: number }> = [];
+
+      for (const pt of points) {
+        const mult =
+          oiStyle.unit === "usdt"
+            ? (closeByTime.get(pt.time) ?? fallbackPrice)
+            : 1;
+        const deltaVal = pt.oiDelta * mult;
+        const totalVal = pt.openInterest * mult;
+
+        histData.push({
+          time: pt.time as Time,
+          value: deltaVal,
+          color:
+            deltaVal >= 0
+              ? hexToRgba(oiStyle.positiveColor, 0.78)
+              : hexToRgba(oiStyle.negativeColor, 0.78),
+        });
+        lineData.push({
+          time: pt.time as Time,
+          value: totalVal,
+        });
+      }
+
+      oiDeltaSeries.setData(histData);
+      oiLineSeries.setData(lineData);
     });
 
     const syncAxisBadgesDom = useRef(() => {
@@ -647,9 +723,25 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         scaleMargins: { top: 0.83, bottom: 0.01 },
       });
 
+      const oiDeltaSeries = chart.addSeries(HistogramSeries, {
+        priceScaleId: "oi",
+        priceFormat: { type: "volume" },
+        lastValueVisible: false,
+        priceLineVisible: false,
+      });
+
+      const oiLineSeries = chart.addSeries(LineSeries, {
+        priceScaleId: "oi_line",
+        color: DEFAULT_OPEN_INTEREST_SETTINGS.lineColor,
+        lineWidth: 2,
+        priceFormat: { type: "volume" },
+        lastValueVisible: false,
+        priceLineVisible: false,
+      });
+
       const primitive = new FootprintPrimitive(
-        () => aggregatorRef.current,
-        () => optionsRef.current,
+        aggregatorRef.current,
+        optionsRef.current,
         () => internalDepthRef.current,
       );
       candleSeries.attachPrimitive(primitive);
@@ -1013,6 +1105,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       chartRef.current = chart;
       candleSeriesRef.current = candleSeries;
       deltaSeriesRef.current = deltaSeries;
+      oiDeltaSeriesRef.current = oiDeltaSeries;
+      oiLineSeriesRef.current = oiLineSeries;
       primitiveRef.current = primitive;
       drawingPrimitiveRef.current = drawingPrimitive;
 
@@ -1030,6 +1124,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         chartRef.current = null;
         candleSeriesRef.current = null;
         deltaSeriesRef.current = null;
+        oiDeltaSeriesRef.current = null;
+        oiLineSeriesRef.current = null;
         primitiveRef.current = null;
         drawingPrimitiveRef.current = null;
       };
@@ -1082,6 +1178,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         );
       }
 
+      oiLineSeriesRef.current?.applyOptions({
+        color: openInterestStyle.lineColor,
+      });
+      syncOpenInterestSeries.current();
+
       primitiveDirtyRef.current = true;
       drawingDirtyRef.current = true;
       syncAxisBadgesDom.current();
@@ -1094,7 +1195,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       visibleVolumeProfiles,
       visibleVwaps,
       visibleAbsorptions,
+      visibleLiquidations,
       deltaStyle,
+      showOpenInterest,
+      openInterestStyle,
       aggregatorRef,
     ]);
 
@@ -1111,33 +1215,56 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       activeTool,
     ]);
 
-    // 4. Toggle visibilitas Volume Delta Histogram & margin bawah untuk Footprint Table
+    // 4. Toggle visibilitas sub-pane (Delta Histogram, Open Interest, Footprint Table margin)
     useEffect(() => {
       const chart = chartRef.current;
       const deltaSeries = deltaSeriesRef.current;
-      if (!chart || !deltaSeries) return;
+      const oiDeltaSeries = oiDeltaSeriesRef.current;
+      const oiLineSeries = oiLineSeriesRef.current;
+      if (!chart || !deltaSeries || !oiDeltaSeries || !oiLineSeries) return;
 
       const tableHeightPx = activeTableRows * 17;
       const safeHeight = Math.max(300, containerHeight);
       const tableMarginRatio =
         tableHeightPx > 0 ? Math.min(0.42, tableHeightPx / safeHeight) : 0;
 
-      const deltaBottom = tableMarginRatio > 0 ? tableMarginRatio + 0.01 : 0.01;
-      const deltaTop = Math.max(0.52, 0.83 - tableMarginRatio);
+      const subPaneHeight =
+        showDeltaHistogram && showOpenInterest ? 0.13 : 0.16;
+      let cursorBottom = tableMarginRatio > 0 ? tableMarginRatio + 0.01 : 0.01;
+
+      const showOiHist =
+        showOpenInterest &&
+        (openInterestStyle.displayMode === "delta_histogram" ||
+          openInterestStyle.displayMode === "both");
+      const showOiLine =
+        showOpenInterest &&
+        (openInterestStyle.displayMode === "oi_line" ||
+          openInterestStyle.displayMode === "both");
+
+      oiDeltaSeries.applyOptions({ visible: showOiHist });
+      oiLineSeries.applyOptions({ visible: showOiLine });
+
+      if (showOpenInterest) {
+        const oiTop = Math.max(0.45, 1 - cursorBottom - subPaneHeight);
+        const oiMargins = { top: oiTop, bottom: cursorBottom };
+        chart.priceScale("oi").applyOptions({ scaleMargins: oiMargins });
+        chart.priceScale("oi_line").applyOptions({ scaleMargins: oiMargins });
+        cursorBottom += subPaneHeight + 0.01;
+      }
 
       deltaSeries.applyOptions({ visible: showDeltaHistogram });
-      chart.priceScale("delta").applyOptions({
-        scaleMargins: {
-          top: deltaTop,
-          bottom: deltaBottom,
-        },
-      });
+      if (showDeltaHistogram) {
+        const deltaTop = Math.max(0.45, 1 - cursorBottom - subPaneHeight);
+        chart.priceScale("delta").applyOptions({
+          scaleMargins: {
+            top: deltaTop,
+            bottom: cursorBottom,
+          },
+        });
+        cursorBottom += subPaneHeight + 0.01;
+      }
 
-      const rightBottom = Math.min(
-        0.65,
-        (showDeltaHistogram ? 0.22 : 0.06) + tableMarginRatio,
-      );
-
+      const rightBottom = Math.min(0.68, Math.max(0.06, cursorBottom + 0.02));
       chart.priceScale("right").applyOptions({
         scaleMargins: {
           top: 0.08,
@@ -1146,7 +1273,13 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       });
 
       syncAxisBadgesDom.current();
-    }, [showDeltaHistogram, activeTableRows, containerHeight]);
+    }, [
+      showDeltaHistogram,
+      showOpenInterest,
+      openInterestStyle.displayMode,
+      activeTableRows,
+      containerHeight,
+    ]);
 
     // 5. Connect BinanceStream + Reset Y-Axis AutoScale saat ganti pair/TF
     useEffect(() => {
@@ -1158,6 +1291,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       aggregatorRef.current.reset(timeframe, currentTick, symbol);
       candleSeries.setData([]);
       deltaSeries.setData([]);
+      oiDeltaSeriesRef.current?.setData([]);
+      oiLineSeriesRef.current?.setData([]);
       internalDepthRef.current = null;
       hoveredTimeRef.current = null;
       draftDrawingRef.current = null;
@@ -1345,6 +1480,22 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         },
         onStatusChange: (status) => {
           setConnectionStatus(status);
+        },
+        onHistoricalOpenInterest: (points) => {
+          aggregatorRef.current.seedOpenInterest(points);
+          syncOpenInterestSeries.current();
+        },
+        onOpenInterest: (point) => {
+          aggregatorRef.current.processOpenInterest(point);
+          syncOpenInterestSeries.current();
+        },
+        onHistoricalLiquidations: (events) => {
+          aggregatorRef.current.seedLiquidations(events);
+          primitiveDirtyRef.current = true;
+        },
+        onLiquidation: (event) => {
+          aggregatorRef.current.processLiquidation(event);
+          primitiveDirtyRef.current = true;
         },
       });
 

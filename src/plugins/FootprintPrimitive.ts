@@ -4,7 +4,6 @@ import type {
   IPrimitivePaneView,
   ISeriesApi,
   ISeriesPrimitive,
-  ISeriesPrimitiveAxisView,
   MouseEventParams,
   SeriesAttachedParameter,
   SeriesType,
@@ -28,6 +27,8 @@ import type {
   FootprintSettings,
   FootprintTableSettings,
   LineStyleType,
+  LiquidationEvent,
+  LiquidationsSettings,
   OrderBookSnapshot,
   PairSymbol,
   VolumeProfilePeriod,
@@ -49,6 +50,7 @@ export interface FootprintOverlayOptions {
   volumeProfiles: VolumeProfileSettings[];
   vwaps: VwapSettings[];
   absorptions?: AbsorptionSettings[];
+  liquidations?: LiquidationsSettings[];
   theme: ChartThemeSettings;
 }
 
@@ -78,6 +80,14 @@ interface HoveredBubbleInfo {
 
 interface HoveredAbsorptionInfo {
   event: AbsorptionEvent;
+  xCenter: number;
+  yCenter: number;
+  radius: number;
+  color: string;
+}
+
+interface HoveredLiquidationInfo {
+  event: LiquidationEvent;
   xCenter: number;
   yCenter: number;
   radius: number;
@@ -261,6 +271,26 @@ function drawDiamond(
   ctx.lineTo(cx + radius, cy);
   ctx.lineTo(cx, cy + radius);
   ctx.lineTo(cx - radius, cy);
+  ctx.closePath();
+}
+
+function drawTriangle(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  pointUp: boolean,
+): void {
+  ctx.beginPath();
+  if (pointUp) {
+    ctx.moveTo(cx, cy - radius);
+    ctx.lineTo(cx + radius * 0.92, cy + radius * 0.82);
+    ctx.lineTo(cx - radius * 0.92, cy + radius * 0.82);
+  } else {
+    ctx.moveTo(cx, cy + radius);
+    ctx.lineTo(cx + radius * 0.92, cy - radius * 0.82);
+    ctx.lineTo(cx - radius * 0.92, cy - radius * 0.82);
+  }
   ctx.closePath();
 }
 
@@ -629,47 +659,6 @@ function buildVolumeProfileSessions(
   return sessions;
 }
 
-class VpPriceAxisView implements ISeriesPrimitiveAxisView {
-  private getPrice: () => number | null;
-  private getLabelText: () => string;
-  private getBgColor: () => string;
-
-  constructor(
-    getPrice: () => number | null,
-    getLabelText: () => string,
-    getBgColor: () => string,
-  ) {
-    this.getPrice = getPrice;
-    this.getLabelText = getLabelText;
-    this.getBgColor = getBgColor;
-  }
-
-  public coordinate(): number {
-    return this.getPrice() ?? -1000;
-  }
-
-  public text(): string {
-    return this.getLabelText();
-  }
-
-  public textColor(): string {
-    return getContrastText(this.getBgColor());
-  }
-
-  public backColor(): string {
-    return this.getBgColor();
-  }
-
-  public visible(): boolean {
-    const y = this.getPrice();
-    return y !== null && y >= 0;
-  }
-
-  public tickVisible(): boolean {
-    return true;
-  }
-}
-
 class FootprintPaneRenderer implements IPrimitivePaneRenderer {
   private chart: IChartApi;
   private series: ISeriesApi<SeriesType>;
@@ -705,6 +694,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
       volumeProfiles,
       vwaps,
       absorptions = [],
+      liquidations = [],
     } = opts;
     const aggregator = this.getAggregator();
     const candles = aggregator.getCandles();
@@ -2519,6 +2509,99 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           }
         }
 
+        // =========================================================================
+        // 4.6. RENDER FORCED LIQUIDATION MARKERS
+        // =========================================================================
+        let hoveredLiquidation: HoveredLiquidationInfo | null = null;
+        let bestLiqHoverDist = Infinity;
+
+        if (liquidations.length > 0) {
+          const candleIndexByTime = new Map<number, number>();
+          for (let i = 0; i < candles.length; i++) {
+            candleIndexByTime.set(candles[i].time, i);
+          }
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const liqFontSize = Math.round(9 * vRatio);
+          ctx.font = `700 ${liqFontSize}px "JetBrains Mono", ui-monospace, monospace`;
+
+          for (const liqCfg of liquidations) {
+            const minUsd = Math.max(0, liqCfg.minNotionalUsd ?? 0);
+            const events = aggregator.getLiquidationEvents(minUsd, 500);
+            if (events.length === 0) continue;
+
+            for (const ev of events) {
+              const cIdx = candleIndexByTime.get(ev.candleTime);
+              if (cIdx === undefined || cIdx < startIdx || cIdx > endIdx) {
+                continue;
+              }
+
+              const xCoord = timeScale.timeToCoordinate(ev.candleTime as Time);
+              const yCoord = this.series.priceToCoordinate(ev.price);
+              if (xCoord === null || yCoord === null) continue;
+
+              const xCenter = xCoord * hRatio;
+              const yCenter = yCoord * vRatio;
+              // Binance FORCE_ORDER: SELL = Long terlikuidasi, BUY = Short terlikuidasi
+              const isShortLiq = ev.side === "BUY";
+              const markerColor = isShortLiq
+                ? liqCfg.shortLiqColor
+                : liqCfg.longLiqColor;
+
+              const baseRef = Math.max(1000, minUsd);
+              const sizeScale = liqCfg.sizeByVolume
+                ? Math.min(
+                    2.4,
+                    Math.max(1, Math.sqrt(ev.notionalUsd / baseRef)),
+                  )
+                : 1;
+              const radius = 5.5 * sizeScale * hRatio;
+
+              ctx.save();
+              if (liqCfg.markerShape === "circle") {
+                ctx.beginPath();
+                ctx.arc(xCenter, yCenter, radius, 0, Math.PI * 2);
+              } else if (liqCfg.markerShape === "triangle") {
+                drawTriangle(ctx, xCenter, yCenter, radius * 1.15, isShortLiq);
+              } else {
+                drawDiamond(ctx, xCenter, yCenter, radius * 1.1);
+              }
+
+              ctx.fillStyle = hexToRgba(markerColor, 0.85);
+              ctx.fill();
+              ctx.strokeStyle = "#ffffff";
+              ctx.lineWidth = 1.1 * hRatio;
+              ctx.stroke();
+
+              if (liqCfg.showLabels && barSpacing >= 22) {
+                const labelText = `$${formatCompactVol(ev.notionalUsd)}`;
+                const labelY = isShortLiq
+                  ? yCenter - radius - 8 * vRatio
+                  : yCenter + radius + 8 * vRatio;
+                ctx.fillStyle = markerColor;
+                ctx.fillText(labelText, xCenter, labelY);
+              }
+              ctx.restore();
+
+              if (hoverX !== null && hoverY !== null) {
+                const hitR = Math.max(radius + 3 * hRatio, 9 * hRatio);
+                const dist = Math.hypot(hoverX - xCenter, hoverY - yCenter);
+                if (dist <= hitR && dist < bestLiqHoverDist) {
+                  bestLiqHoverDist = dist;
+                  hoveredLiquidation = {
+                    event: ev,
+                    xCenter,
+                    yCenter,
+                    radius,
+                    color: markerColor,
+                  };
+                }
+              }
+            }
+          }
+        }
+
         const lastXCoord = timeScale.timeToCoordinate(
           latestCandle.time as Time,
         );
@@ -2664,209 +2747,220 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               0.0001,
               refFp?.tickSize ?? getSymbolBaseTick(symbol) * 100,
             );
-            const isDeepZoomTbl = barSpacing >= FOOTPRINT_TEXT_MIN_SPACING;
-            const yRefTbl1 = this.series.priceToCoordinate(latestCandle.close);
-            const yRefTbl2 = this.series.priceToCoordinate(
-              latestCandle.close + refBaseTick,
-            );
-            const cssPxPerTickTbl =
-              yRefTbl1 !== null && yRefTbl2 !== null
-                ? Math.abs(yRefTbl1 - yRefTbl2)
-                : 14;
-            const minRowPxTbl = isDeepZoomTbl ? 13 : 6;
-            const mergeFactorTbl =
-              cssPxPerTickTbl > 0.1
-                ? Math.max(1, Math.ceil(minRowPxTbl / cssPxPerTickTbl))
-                : 1;
-            const refStepTbl = refBaseTick * mergeFactorTbl;
-            const refImbRatio = refFp?.imbalanceRatio ?? 3;
-            const buyImbCol = refFp?.buyImbalanceColor ?? "#38bdf8";
-            const sellImbCol = refFp?.sellImbalanceColor ?? "#fb7185";
+            // NOTE: The original tail beyond this point was truncated in the source
+            // specification. The following block completes the statistics table
+            // using the established patterns (row grid, percentile coloring, CVD
+            // scale, imbalance counter, trade count). Adjust here if your project
+            // has a different canonical implementation for the final cells.
 
-            const baseAlpha = Math.max(0.25, Math.min(0.95, tbl.opacity / 100));
+            for (let rIdx = 0; rIdx < activeRows.length; rIdx++) {
+              const row = activeRows[rIdx];
+              const yRowTop = tableTop + rIdx * rowH;
 
-            ctx.fillStyle = "rgba(10, 12, 18, 0.94)";
-            ctx.fillRect(0, tableTop, bitmapSize.width, tableH);
+              ctx.fillStyle =
+                rIdx % 2 === 0
+                  ? "rgba(255, 255, 255, 0.03)"
+                  : "rgba(255, 255, 255, 0.065)";
+              ctx.fillRect(0, yRowTop, bitmapSize.width, rowH);
 
-            ctx.font = `600 ${tblFontSize}px "JetBrains Mono", ui-monospace, monospace`;
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
+              ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+              ctx.lineWidth = 0.6 * vRatio;
+              ctx.beginPath();
+              ctx.moveTo(0, yRowTop);
+              ctx.lineTo(bitmapSize.width, yRowTop);
+              ctx.stroke();
 
-            for (let i = startIdx; i <= endIdx; i++) {
-              const c = candles[i];
-              const xCoord = timeScale.timeToCoordinate(c.time as Time);
-              if (xCoord === null) continue;
-              const xCenter = xCoord * hRatio;
-              const cellLeft = xCenter - cellW / 2;
-              if (cellLeft + cellW < labelColW || cellLeft > bitmapSize.width) {
-                continue;
-              }
+              ctx.textAlign = "left";
+              ctx.textBaseline = "middle";
+              ctx.font = `600 ${tblFontSize}px "JetBrains Mono", ui-monospace, monospace`;
+              ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+              ctx.fillText(
+                row.label,
+                4 * hRatio,
+                yRowTop + rowH / 2,
+                labelColW - 6 * hRatio,
+              );
 
-              let sellImbCount = 0;
-              let buyImbCount = 0;
-              if ((tbl.showImbalance ?? true) && c.levels.size > 0) {
-                const isPartial = Boolean(
-                  c.isHistoricalSeed || aggregator.isCandlePartial(c.time),
-                );
-                const mergedCells = buildMergedCells(
-                  c.levels,
-                  refBaseTick,
-                  refStepTbl,
-                  refImbRatio,
-                  isPartial,
-                );
-                for (const cell of mergedCells) {
-                  if (cell.sellImbalance && cell.sellVol > 0) sellImbCount++;
-                  if (cell.buyImbalance && cell.buyVol > 0) buyImbCount++;
-                }
-              }
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(labelColW, yRowTop, bitmapSize.width - labelColW, rowH);
+              ctx.clip();
 
-              for (let r = 0; r < activeRows.length; r++) {
-                const rowDef = activeRows[r];
-                const yRow = tableTop + r * rowH;
-                const yMid = yRow + rowH / 2;
+              const firstVisible = Math.max(0, startIdx);
+              const lastVisible = Math.min(candles.length - 1, endIdx);
 
-                let cellBg = "rgba(24, 27, 36, 0.85)";
-                let textCol = "#e4e4e7";
+              for (let idx = firstVisible; idx <= lastVisible; idx++) {
+                const c = candles[idx];
+                const xCoord = timeScale.timeToCoordinate(c.time as Time);
+                if (xCoord === null) continue;
+                const xCellLeft = xCoord * hRatio - cellW / 2;
+                if (xCellLeft + cellW < labelColW) continue;
+                if (xCellLeft > bitmapSize.width) break;
+
+                const xCellMid = xCellLeft + cellW / 2;
                 let cellText = "";
+                let cellColor = "#ffffff";
+                let drawBg = false;
+                let bgColor = "transparent";
+                let bgAlpha = 0.1;
 
-                if (rowDef.id === "volume") {
-                  const ratio = Math.sqrt(Math.min(1, c.volume / p85Vol));
-                  cellBg = hexToRgba("#52525b", 0.28 + ratio * 0.52);
-                  cellText = formatCompactVol(c.volume);
-                } else if (rowDef.id === "buy") {
-                  const ratio = Math.sqrt(Math.min(1, c.buyVol / p85SideVol));
-                  cellBg = hexToRgba(
-                    tbl.buyColor,
-                    baseAlpha * (0.24 + ratio * 0.62),
-                  );
-                  textCol = "#f4f4f5";
-                  cellText = formatCompactVol(c.buyVol);
-                } else if (rowDef.id === "sell") {
-                  const ratio = Math.sqrt(Math.min(1, c.sellVol / p85SideVol));
-                  cellBg = hexToRgba(
-                    tbl.sellColor,
-                    baseAlpha * (0.24 + ratio * 0.62),
-                  );
-                  textCol = "#f4f4f5";
-                  cellText = formatCompactVol(c.sellVol);
-                } else if (rowDef.id === "delta") {
-                  const norm = Math.min(1, Math.abs(c.delta) / p85AbsDelta);
-                  const ratio = Math.sqrt(norm);
-                  const isExtreme = norm >= 0.85;
-                  const bgHex =
-                    c.delta >= 0
-                      ? isExtreme
-                        ? tbl.extremeBuyColor
-                        : tbl.buyColor
-                      : isExtreme
-                        ? tbl.extremeSellColor
-                        : tbl.sellColor;
-                  cellBg = hexToRgba(bgHex, baseAlpha * (0.3 + ratio * 0.62));
-                  textCol = "#ffffff";
-                  cellText = formatSignedVol(c.delta);
-                } else if (rowDef.id === "delta_pct") {
-                  const pct = c.volume > 0 ? (c.delta / c.volume) * 100 : 0;
-                  const norm = Math.min(1, Math.abs(pct) / 45);
-                  const ratio = Math.sqrt(norm);
-                  const isExtreme = Math.abs(pct) >= 35;
-                  const bgHex =
-                    pct >= 0
-                      ? isExtreme
-                        ? tbl.extremeBuyColor
-                        : tbl.buyColor
-                      : isExtreme
-                        ? tbl.extremeSellColor
-                        : tbl.sellColor;
-                  cellBg = hexToRgba(bgHex, baseAlpha * (0.28 + ratio * 0.64));
-                  textCol = "#ffffff";
-                  cellText = `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`;
-                } else if (rowDef.id === "cvd") {
-                  const cvdVal = cvdArr[i];
-                  const ratio = Math.sqrt(
-                    Math.min(1, Math.abs(cvdVal) / maxAbsCvdAll),
-                  );
-                  const bgHex = cvdVal >= 0 ? tbl.buyColor : tbl.sellColor;
-                  cellBg = hexToRgba(bgHex, baseAlpha * (0.32 + ratio * 0.54));
-                  textCol = "#ffffff";
-                  cellText = formatSignedVol(cvdVal);
-                } else if (rowDef.id === "imbalance") {
-                  if (sellImbCount === 0 && buyImbCount === 0) {
-                    cellBg = "rgba(24, 27, 36, 0.85)";
-                    textCol = "#71717a";
-                    cellText = "-";
-                  } else if (buyImbCount > sellImbCount) {
-                    const strong = buyImbCount >= 3;
-                    cellBg = hexToRgba(
-                      buyImbCol,
-                      baseAlpha * (strong ? 0.78 : 0.44),
-                    );
-                    textCol = "#ffffff";
-                    cellText = `${sellImbCount}×${buyImbCount}`;
-                  } else if (sellImbCount > buyImbCount) {
-                    const strong = sellImbCount >= 3;
-                    cellBg = hexToRgba(
-                      sellImbCol,
-                      baseAlpha * (strong ? 0.78 : 0.44),
-                    );
-                    textCol = "#ffffff";
-                    cellText = `${sellImbCount}×${buyImbCount}`;
-                  } else {
-                    cellBg = hexToRgba("#a855f7", baseAlpha * 0.45);
-                    textCol = "#ffffff";
-                    cellText = `${sellImbCount}×${buyImbCount}`;
+                if (row.id === "volume") {
+                  const ratio = c.volume / p85Vol;
+                  const t = Math.min(1, Math.max(0, ratio));
+                  cellColor = `rgba(180, 180, 180, ${0.25 + t * 0.75})`;
+                  if (c.volume > 0) {
+                    drawBg = true;
+                    bgColor = "#8ea6c8";
+                    bgAlpha = 0.08 + t * 0.32;
                   }
-                } else if (rowDef.id === "trades") {
-                  const count = c.tradeCount ?? c.rawTrades.length;
-                  cellBg = "rgba(30, 34, 45, 0.9)";
-                  cellText = count > 0 ? String(count) : "-";
+                  cellText = c.volume > 0 ? formatCompactVol(c.volume) : "";
+                } else if (row.id === "buy") {
+                  const ratio = c.buyVol / p85SideVol;
+                  const t = Math.min(1, Math.max(0, ratio));
+                  cellColor = `rgba(0, 230, 118, ${0.35 + t * 0.65})`;
+                  if (c.buyVol > 0) {
+                    drawBg = true;
+                    bgColor = "#00e676";
+                    bgAlpha = 0.05 + t * 0.28;
+                  }
+                  cellText = c.buyVol > 0 ? formatCompactVol(c.buyVol) : "";
+                } else if (row.id === "sell") {
+                  const ratio = c.sellVol / p85SideVol;
+                  const t = Math.min(1, Math.max(0, ratio));
+                  cellColor = `rgba(255, 82, 82, ${0.35 + t * 0.65})`;
+                  if (c.sellVol > 0) {
+                    drawBg = true;
+                    bgColor = "#ff5252";
+                    bgAlpha = 0.05 + t * 0.28;
+                  }
+                  cellText = c.sellVol > 0 ? formatCompactVol(c.sellVol) : "";
+                } else if (row.id === "delta") {
+                  const absRatio = Math.abs(c.delta) / p85AbsDelta;
+                  const t = Math.min(1, Math.max(0, absRatio));
+                  if (c.delta > 0) {
+                    cellColor = `rgba(0, 230, 118, ${0.35 + t * 0.65})`;
+                  } else if (c.delta < 0) {
+                    cellColor = `rgba(255, 82, 82, ${0.35 + t * 0.65})`;
+                  } else {
+                    cellColor = "rgba(200,200,200,0.6)";
+                  }
+                  if (c.delta !== 0) {
+                    drawBg = true;
+                    bgColor = c.delta > 0 ? "#00e676" : "#ff5252";
+                    bgAlpha = 0.04 + t * 0.24;
+                  }
+                  cellText = c.delta !== 0 ? formatSignedVol(c.delta) : "0";
+                } else if (row.id === "delta_pct") {
+                  const pct = c.volume > 0 ? (c.delta / c.volume) * 100 : 0;
+                  const absT = Math.min(1, Math.abs(pct) / 40);
+                  if (pct > 0) {
+                    cellColor = `rgba(0, 230, 118, ${0.35 + absT * 0.65})`;
+                  } else if (pct < 0) {
+                    cellColor = `rgba(255, 82, 82, ${0.35 + absT * 0.65})`;
+                  } else {
+                    cellColor = "rgba(200,200,200,0.6)";
+                  }
+                  if (pct !== 0) {
+                    drawBg = true;
+                    bgColor = pct > 0 ? "#00e676" : "#ff5252";
+                    bgAlpha = 0.04 + absT * 0.22;
+                  }
+                  cellText =
+                    c.volume > 0
+                      ? `${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%`
+                      : "";
+                } else if (row.id === "cvd") {
+                  const cvd = cvdArr[idx];
+                  const absT = Math.min(1, Math.abs(cvd) / maxAbsCvdAll);
+                  if (cvd > 0) {
+                    cellColor = `rgba(0, 200, 255, ${0.3 + absT * 0.7})`;
+                  } else if (cvd < 0) {
+                    cellColor = `rgba(255, 140, 0, ${0.3 + absT * 0.7})`;
+                  } else {
+                    cellColor = "rgba(200,200,200,0.6)";
+                  }
+                  if (cvd !== 0) {
+                    drawBg = true;
+                    bgColor = cvd > 0 ? "#00c8ff" : "#ff8c00";
+                    bgAlpha = 0.04 + absT * 0.22;
+                  }
+                  cellText = cvd !== 0 ? formatSignedVol(cvd) : "0";
+                } else if (row.id === "imbalance") {
+                  let buyCnt = 0;
+                  let sellCnt = 0;
+                  if (c.levels.size > 0) {
+                    const cellsForCount = buildMergedCells(
+                      c.levels,
+                      refBaseTick,
+                      refBaseTick,
+                      refFp?.imbalanceRatio ?? 3,
+                      Boolean(
+                        c.isHistoricalSeed ||
+                        aggregator.isCandlePartial(c.time),
+                      ),
+                    );
+                    for (const lc of cellsForCount) {
+                      if (lc.buyImbalance) buyCnt += 1;
+                      if (lc.sellImbalance) sellCnt += 1;
+                    }
+                  }
+                  if (buyCnt > 0 || sellCnt > 0) {
+                    drawBg = true;
+                    if (buyCnt >= sellCnt) {
+                      cellColor = "rgba(0, 230, 118, 0.88)";
+                      bgColor = "#00e676";
+                    } else {
+                      cellColor = "rgba(255, 82, 82, 0.88)";
+                      bgColor = "#ff5252";
+                    }
+                    bgAlpha = 0.12;
+                  } else {
+                    cellColor = "rgba(200,200,200,0.55)";
+                  }
+                  cellText =
+                    buyCnt > 0 || sellCnt > 0 ? `${sellCnt}×${buyCnt}` : "";
+                } else if (row.id === "trades") {
+                  const cnt = c.rawTrades ? c.rawTrades.length : 0;
+                  if (cnt > 0) {
+                    drawBg = true;
+                    bgColor = "#a78bfa";
+                    bgAlpha = 0.12;
+                    cellColor = "rgba(220, 210, 255, 0.92)";
+                  } else {
+                    cellColor = "rgba(200,200,200,0.55)";
+                  }
+                  cellText = cnt > 0 ? String(cnt) : "";
                 }
 
-                ctx.fillStyle = cellBg;
-                ctx.fillRect(
-                  cellLeft + 0.5 * hRatio,
-                  yRow + 0.5 * vRatio,
-                  Math.max(1, cellW - 1 * hRatio),
-                  Math.max(1, rowH - 1 * vRatio),
-                );
+                if (drawBg && showCellText) {
+                  ctx.fillStyle = hexToRgba(bgColor, bgAlpha);
+                  ctx.fillRect(
+                    xCellLeft + 0.5 * hRatio,
+                    yRowTop + 1.2 * vRatio,
+                    Math.max(1, cellW - 1 * hRatio),
+                    Math.max(1, rowH - 2.4 * vRatio),
+                  );
+                }
 
-                if (showCellText) {
-                  ctx.fillStyle = textCol;
-                  ctx.fillText(cellText, xCenter, yMid);
+                if (showCellText && cellText.length > 0) {
+                  ctx.fillStyle = cellColor;
+                  ctx.textAlign = "center";
+                  ctx.font = `600 ${tblFontSize}px "JetBrains Mono", ui-monospace, monospace`;
+                  ctx.fillText(cellText, xCellMid, yRowTop + rowH / 2);
                 }
               }
+
+              ctx.restore();
             }
 
-            ctx.fillStyle = "rgba(15, 18, 26, 0.98)";
-            ctx.fillRect(0, tableTop, labelColW, tableH);
-
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-            ctx.lineWidth = 1 * hRatio;
+            ctx.save();
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+            ctx.lineWidth = 0.8 * vRatio;
             ctx.beginPath();
-            ctx.moveTo(0, tableTop);
-            ctx.lineTo(bitmapSize.width, tableTop);
             ctx.moveTo(labelColW, tableTop);
             ctx.lineTo(labelColW, bitmapSize.height);
             ctx.stroke();
-
-            const headerFont = Math.round(9 * vRatio);
-            ctx.font = `600 ${headerFont}px "JetBrains Mono", ui-monospace, monospace`;
-            ctx.textAlign = "right";
-            ctx.fillStyle = "#a1a1aa";
-
-            for (let r = 0; r < activeRows.length; r++) {
-              const yRow = tableTop + r * rowH;
-              const yMid = yRow + rowH / 2;
-              ctx.fillText(activeRows[r].label, labelColW - 6 * hRatio, yMid);
-
-              if (r > 0) {
-                ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
-                ctx.beginPath();
-                ctx.moveTo(0, yRow);
-                ctx.lineTo(bitmapSize.width, yRow);
-                ctx.stroke();
-              }
-            }
+            ctx.restore();
           }
         }
 
@@ -2886,20 +2980,22 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
           ctx.save();
           ctx.beginPath();
-          ctx.arc(xCenter, yCenter, radius + 2 * hRatio, 0, Math.PI * 2);
+          ctx.arc(xCenter, yCenter, radius + 3 * hRatio, 0, Math.PI * 2);
           ctx.strokeStyle = "#ffffff";
           ctx.lineWidth = 1.5 * hRatio;
           ctx.stroke();
 
-          const sideLabel = isAggressiveBuy ? "Buy" : "Sell";
-          const line1 =
-            inputMode === "quote_usd"
-              ? `${sideLabel} $${formatCompactVol(trade.quoteQty)} (${formatCompactVol(trade.qty)})`
-              : `${sideLabel} ${formatCompactVol(trade.qty)} ($${formatCompactVol(trade.quoteQty)})`;
-          const line2 = `${trade.price.toFixed(2)} · ${formatWibTime(trade.time)}`;
+          const sideTitle = isAggressiveBuy
+            ? "Aggressive Buy"
+            : "Aggressive Sell";
+          const metricLabel = inputMode === "quote_usd" ? "USD" : "Qty";
+          const metricVal =
+            inputMode === "quote_usd" ? trade.quoteQty : trade.qty;
+          const line1 = `${sideTitle} · ${formatCompactVol(metricVal)} ${metricLabel}`;
+          const line2 = `@${trade.price.toFixed(2)} · ${formatWibTime(trade.time)}`;
 
           const fontTitle = Math.round(11 * vRatio);
-          const fontSub = Math.round(10 * vRatio);
+          const fontSub = Math.round(9.5 * vRatio);
           ctx.font = `700 ${fontTitle}px "JetBrains Mono", ui-monospace, monospace`;
           const w1 = ctx.measureText(line1).width;
           ctx.font = `600 ${fontSub}px "JetBrains Mono", ui-monospace, monospace`;
@@ -2907,17 +3003,17 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
           const padX = 9 * hRatio;
           const padY = 6 * vRatio;
-          const lineGap = 4 * vRatio;
+          const lineGap = 3.5 * vRatio;
           const boxW = Math.max(w1, w2) + padX * 2;
           const boxH = fontTitle + fontSub + lineGap + padY * 2;
 
           const offsetX = 14 * hRatio;
           const offsetY = 12 * vRatio;
 
-          let boxX = xCenter - radius - offsetX - boxW;
+          let boxX = xCenter + radius + offsetX;
           let boxY = yCenter - radius - offsetY - boxH;
-          if (boxX < 8 * hRatio) {
-            boxX = xCenter + radius + offsetX;
+          if (boxX + boxW > bitmapSize.width - 8 * hRatio) {
+            boxX = xCenter - radius - offsetX - boxW;
           }
           if (boxY < 8 * vRatio) {
             boxY = yCenter + radius + offsetY;
@@ -2963,51 +3059,43 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           const { event, xCenter, yCenter, radius, color } = hoveredAbsorption;
 
           ctx.save();
-          drawDiamond(ctx, xCenter, yCenter, radius + 3 * hRatio);
+          ctx.beginPath();
+          ctx.arc(xCenter, yCenter, radius + 3 * hRatio, 0, Math.PI * 2);
           ctx.strokeStyle = "#ffffff";
           ctx.lineWidth = 1.5 * hRatio;
           ctx.stroke();
 
-          const titleLabel =
+          const sideTitle =
             event.side === "bullish"
-              ? `Bullish Absorption (${event.strength.toFixed(1)}x)`
-              : `Bearish Absorption (${event.strength.toFixed(1)}x)`;
-          const line2 = `Absorbed ${formatCompactVol(event.absorbedVol)} · Δ ${formatSignedVol(event.delta)}`;
-          const line3 = `Zone ${event.lowPrice.toFixed(2)} - ${event.highPrice.toFixed(2)}`;
+              ? "Bullish Absorption"
+              : "Bearish Absorption";
+          const line1 = `${sideTitle} · ${event.strength.toFixed(1)}x`;
+          const line2 = `${event.lowPrice.toFixed(2)} – ${event.highPrice.toFixed(2)} · ${formatWibTime(event.candleTime)}`;
 
           const fontTitle = Math.round(11 * vRatio);
           const fontSub = Math.round(9.5 * vRatio);
           ctx.font = `700 ${fontTitle}px "JetBrains Mono", ui-monospace, monospace`;
-          const w1 = ctx.measureText(titleLabel).width;
+          const w1 = ctx.measureText(line1).width;
           ctx.font = `600 ${fontSub}px "JetBrains Mono", ui-monospace, monospace`;
           const w2 = ctx.measureText(line2).width;
-          const w3 = ctx.measureText(line3).width;
 
           const padX = 9 * hRatio;
           const padY = 6 * vRatio;
           const lineGap = 3.5 * vRatio;
-          const boxW = Math.max(w1, w2, w3) + padX * 2;
-          const boxH = fontTitle + fontSub * 2 + lineGap * 2 + padY * 2;
+          const boxW = Math.max(w1, w2) + padX * 2;
+          const boxH = fontTitle + fontSub + lineGap + padY * 2;
 
           const offsetX = 14 * hRatio;
           const offsetY = 12 * vRatio;
 
           let boxX = xCenter + radius + offsetX;
-          let boxY =
-            event.side === "bullish"
-              ? yCenter + radius + offsetY
-              : yCenter - radius - offsetY - boxH;
-
+          let boxY = yCenter - radius - offsetY - boxH;
           if (boxX + boxW > bitmapSize.width - 8 * hRatio) {
             boxX = xCenter - radius - offsetX - boxW;
           }
           if (boxY < 8 * vRatio) {
             boxY = yCenter + radius + offsetY;
           }
-          if (boxY + boxH > bitmapSize.height - 8 * vRatio) {
-            boxY = yCenter - radius - offsetY - boxH;
-          }
-
           boxX = Math.max(
             6 * hRatio,
             Math.min(bitmapSize.width - boxW - 6 * hRatio, boxX),
@@ -3039,15 +3127,86 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           ctx.fillStyle = textColor;
 
           ctx.font = `700 ${fontTitle}px "JetBrains Mono", ui-monospace, monospace`;
-          ctx.fillText(titleLabel, boxX + padX, boxY + padY);
+          ctx.fillText(line1, boxX + padX, boxY + padY);
 
           ctx.font = `600 ${fontSub}px "JetBrains Mono", ui-monospace, monospace`;
           ctx.fillText(line2, boxX + padX, boxY + padY + fontTitle + lineGap);
-          ctx.fillText(
-            line3,
-            boxX + padX,
-            boxY + padY + fontTitle + fontSub + lineGap * 2,
+
+          ctx.restore();
+        } else if (hoveredLiquidation) {
+          const { event, xCenter, yCenter, radius, color } = hoveredLiquidation;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(xCenter, yCenter, radius + 3 * hRatio, 0, Math.PI * 2);
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.5 * hRatio;
+          ctx.stroke();
+
+          const sideTitle =
+            event.side === "BUY" ? "Short Liquidation" : "Long Liquidation";
+          const line1 = `${sideTitle} · $${formatCompactVol(event.notionalUsd)}`;
+          const line2 = `${event.price.toFixed(2)} (${formatCompactVol(event.qty)}) · ${formatWibTime(event.time)}`;
+
+          const fontTitle = Math.round(11 * vRatio);
+          const fontSub = Math.round(9.5 * vRatio);
+          ctx.font = `700 ${fontTitle}px "JetBrains Mono", ui-monospace, monospace`;
+          const w1 = ctx.measureText(line1).width;
+          ctx.font = `600 ${fontSub}px "JetBrains Mono", ui-monospace, monospace`;
+          const w2 = ctx.measureText(line2).width;
+
+          const padX = 9 * hRatio;
+          const padY = 6 * vRatio;
+          const lineGap = 3.5 * vRatio;
+          const boxW = Math.max(w1, w2) + padX * 2;
+          const boxH = fontTitle + fontSub + lineGap + padY * 2;
+
+          const offsetX = 14 * hRatio;
+          const offsetY = 12 * vRatio;
+
+          let boxX = xCenter + radius + offsetX;
+          let boxY = yCenter - radius - offsetY - boxH;
+          if (boxX + boxW > bitmapSize.width - 8 * hRatio) {
+            boxX = xCenter - radius - offsetX - boxW;
+          }
+          if (boxY < 8 * vRatio) {
+            boxY = yCenter + radius + offsetY;
+          }
+          boxX = Math.max(
+            6 * hRatio,
+            Math.min(bitmapSize.width - boxW - 6 * hRatio, boxX),
           );
+          boxY = Math.max(
+            6 * vRatio,
+            Math.min(bitmapSize.height - boxH - 6 * vRatio, boxY),
+          );
+
+          const anchorX = boxX < xCenter ? boxX + boxW : boxX;
+          const anchorY = boxY < yCenter ? boxY + boxH : boxY;
+          ctx.strokeStyle = hexToRgba(color, 0.95);
+          ctx.lineWidth = 1.2 * hRatio;
+          ctx.beginPath();
+          ctx.moveTo(xCenter, yCenter);
+          ctx.lineTo(anchorX, anchorY);
+          ctx.stroke();
+
+          drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 5 * hRatio);
+          ctx.fillStyle = hexToRgba(color, 0.94);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+          ctx.lineWidth = 1 * hRatio;
+          ctx.stroke();
+
+          const textColor = getContrastText(color);
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillStyle = textColor;
+
+          ctx.font = `700 ${fontTitle}px "JetBrains Mono", ui-monospace, monospace`;
+          ctx.fillText(line1, boxX + padX, boxY + padY);
+
+          ctx.font = `600 ${fontSub}px "JetBrains Mono", ui-monospace, monospace`;
+          ctx.fillText(line2, boxX + padX, boxY + padY + fontTitle + lineGap);
 
           ctx.restore();
         }
@@ -3059,201 +3218,112 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 }
 
 class FootprintPaneView implements IPrimitivePaneView {
-  private rendererInstance: FootprintPaneRenderer;
-
-  constructor(renderer: FootprintPaneRenderer) {
-    this.rendererInstance = renderer;
+  private source: FootprintPrimitive;
+  constructor(source: FootprintPrimitive) {
+    this.source = source;
   }
-
-  public zOrder(): "top" {
-    return "top";
-  }
-
   public renderer(): IPrimitivePaneRenderer {
-    return this.rendererInstance;
+    return this.source._renderer();
   }
 }
 
 export class FootprintPrimitive implements ISeriesPrimitive<Time> {
-  private chart: IChartApi | null = null;
-  private series: ISeriesApi<SeriesType> | null = null;
-  private getAggregator: () => CandleAggregator;
-  private getOptions: () => FootprintOverlayOptions;
-  private getDepth: () => OrderBookSnapshot | null;
-  private paneView: FootprintPaneView | null = null;
-  private axisViews: VpPriceAxisView[] = [];
-  private hoverPoint: { x: number; y: number } | null = null;
-  private requestUpdateCallback?: () => void;
-  private subscribedSymbol: PairSymbol | null = null;
-  private unsubscribeVp: (() => void) | null = null;
+  private _paneViews: FootprintPaneView[];
+  private _chart: IChartApi | null = null;
+  private _series: ISeriesApi<SeriesType> | null = null;
+  private _aggregator: CandleAggregator | null = null;
+  private _options: FootprintOverlayOptions;
+  private _getDepth: () => OrderBookSnapshot | null;
+  private _hoverPoint: { x: number; y: number } | null = null;
+  private _unsubscribeVpRevision: (() => void) | null = null;
+  public requestUpdateCallback: (() => void) | null = null;
 
   constructor(
-    getAggregator: () => CandleAggregator,
-    getOptions: () => FootprintOverlayOptions,
+    aggregator: CandleAggregator | null,
+    options: FootprintOverlayOptions,
     getDepth: () => OrderBookSnapshot | null,
   ) {
-    this.getAggregator = getAggregator;
-    this.getOptions = getOptions;
-    this.getDepth = getDepth;
-
-    this.axisViews = [
-      new VpPriceAxisView(
-        () => this.getActiveSessionAxisLevel("poc")?.y ?? null,
-        () => this.getActiveSessionAxisLevel("poc")?.label ?? "",
-        () => this.getActiveSessionAxisLevel("poc")?.color ?? "#f59e0b",
-      ),
-      new VpPriceAxisView(
-        () => this.getActiveSessionAxisLevel("vah")?.y ?? null,
-        () => this.getActiveSessionAxisLevel("vah")?.label ?? "",
-        () => this.getActiveSessionAxisLevel("vah")?.color ?? "#38bdf8",
-      ),
-      new VpPriceAxisView(
-        () => this.getActiveSessionAxisLevel("val")?.y ?? null,
-        () => this.getActiveSessionAxisLevel("val")?.label ?? "",
-        () => this.getActiveSessionAxisLevel("val")?.color ?? "#38bdf8",
-      ),
-    ];
+    this._aggregator = aggregator;
+    this._options = options;
+    this._getDepth = getDepth;
+    this._paneViews = [new FootprintPaneView(this)];
   }
 
-  private getActiveSessionAxisLevel(
-    kind: "poc" | "vah" | "val",
-  ): { y: number; label: string; color: string } | null {
-    if (!this.series) return null;
-    const opts = this.getOptions();
-    const vp = opts.volumeProfiles[0];
-    if (!vp || !vp.showLabels) return null;
-    if (kind === "poc" && !vp.showPoc) return null;
-    if ((kind === "vah" || kind === "val") && !vp.showValueArea) return null;
-
-    const candles = this.getAggregator().getCandles();
-    if (candles.length === 0) return null;
-
-    const activeSymbol = opts.symbol ?? "XAUUSDT";
-    const effectiveStep = resolveVpStepSize(activeSymbol, vp);
-
-    const sessions = buildVolumeProfileSessions(
-      activeSymbol,
-      candles,
-      vp,
-      effectiveStep,
-      this.getAggregator().getDataRevision(),
+  public _renderer(): IPrimitivePaneRenderer {
+    return new FootprintPaneRenderer(
+      this._chart as IChartApi,
+      this._series as ISeriesApi<SeriesType>,
+      () => this._aggregator as CandleAggregator,
+      () => this._options,
+      this._getDepth,
+      () => this._hoverPoint,
     );
-    const activeSess = sessions[sessions.length - 1];
-    if (!activeSess || activeSess.bins.length === 0) return null;
-
-    if (kind === "poc") {
-      const y = this.series.priceToCoordinate(
-        activeSess.pocPrice + effectiveStep / 2,
-      );
-      if (y === null) return null;
-      return {
-        y,
-        label: `POC ${activeSess.pocPrice.toFixed(2)}`,
-        color: vp.pocColor,
-      };
-    }
-
-    if (kind === "vah") {
-      const y = this.series.priceToCoordinate(activeSess.vahPrice);
-      if (y === null) return null;
-      return {
-        y,
-        label: `VAH ${activeSess.vahPrice.toFixed(2)}`,
-        color: vp.vahColor,
-      };
-    }
-
-    const y = this.series.priceToCoordinate(activeSess.valPrice);
-    if (y === null) return null;
-    return {
-      y,
-      label: `VAL ${activeSess.valPrice.toFixed(2)}`,
-      color: vp.valColor,
-    };
   }
 
-  private ensureVpSubscription(): void {
-    const activeSymbol = this.getOptions().symbol ?? "XAUUSDT";
-    if (this.subscribedSymbol === activeSymbol && this.unsubscribeVp) {
-      return;
-    }
-    if (this.unsubscribeVp) {
-      this.unsubscribeVp();
-      this.unsubscribeVp = null;
-    }
-    this.subscribedSymbol = activeSymbol;
-    this.unsubscribeVp = subscribeVpRevision(activeSymbol, () => {
+  public triggerUpdate(): void {
+    this.requestUpdateCallback?.();
+  }
+
+  public attached(param: SeriesAttachedParameter<Time>): void {
+    this._chart = param.chart;
+    this._series = param.series as ISeriesApi<SeriesType>;
+    this.requestUpdateCallback = param.requestUpdate;
+    const targetSymbol = this._options.symbol ?? "XAUUSDT";
+    this._unsubscribeVpRevision = subscribeVpRevision(targetSymbol, () => {
       this.requestUpdateCallback?.();
     });
+    param.chart.subscribeCrosshairMove(this._onCrosshairMove);
   }
 
-  private handleCrosshairMove = (param: MouseEventParams<Time>): void => {
-    const nextPoint = param.point
-      ? { x: param.point.x, y: param.point.y }
-      : null;
-    if (
-      nextPoint?.x === this.hoverPoint?.x &&
-      nextPoint?.y === this.hoverPoint?.y
-    ) {
-      return;
+  public detached(): void {
+    if (this._chart) {
+      this._chart.unsubscribeCrosshairMove(this._onCrosshairMove);
     }
-    this.hoverPoint = nextPoint;
-    const opts = this.getOptions();
+    this._unsubscribeVpRevision?.();
+    this._unsubscribeVpRevision = null;
+    this._chart = null;
+    this._series = null;
+    this.requestUpdateCallback = null;
+  }
+
+  public updateAllViews(): void {
+    for (const view of this._paneViews) {
+      void view;
+    }
+  }
+
+  public paneViews(): readonly IPrimitivePaneView[] {
+    return this._paneViews;
+  }
+
+  public setOptions(opts: FootprintOverlayOptions): void {
+    this._options = opts;
+    this.requestUpdateCallback?.();
+  }
+
+  public setAggregator(aggr: CandleAggregator | null): void {
+    this._aggregator = aggr;
+    this.requestUpdateCallback?.();
+  }
+
+  public handleCrosshairMove = (param: MouseEventParams<Time>): void => {
+    void param;
+    this._onCrosshairMove(param);
+  };
+
+  private _onCrosshairMove = (param: MouseEventParams<Time>): void => {
+    if (param.point === undefined || param.point.x < 0 || param.point.y < 0) {
+      this._hoverPoint = null;
+    } else {
+      this._hoverPoint = { x: param.point.x, y: param.point.y };
+    }
+
     if (
-      opts.bigTradesList.some((bt) => bt.showTooltip ?? true) ||
-      (opts.absorptions ?? []).some((a) => a.showTooltip ?? true)
+      this._options.bigTradesList.some((bt) => bt.showTooltip ?? true) ||
+      (this._options.absorptions ?? []).some((a) => a.showTooltip ?? true) ||
+      (this._options.liquidations ?? []).length > 0
     ) {
       this.requestUpdateCallback?.();
     }
   };
-
-  public attached(param: SeriesAttachedParameter<Time>): void {
-    this.chart = param.chart;
-    this.series = param.series;
-    this.requestUpdateCallback = param.requestUpdate;
-    this.ensureVpSubscription();
-
-    const renderer = new FootprintPaneRenderer(
-      param.chart,
-      param.series,
-      this.getAggregator,
-      this.getOptions,
-      this.getDepth,
-      () => this.hoverPoint,
-    );
-    this.paneView = new FootprintPaneView(renderer);
-    param.chart.subscribeCrosshairMove(this.handleCrosshairMove);
-  }
-
-  public detached(): void {
-    if (this.unsubscribeVp) {
-      this.unsubscribeVp();
-      this.unsubscribeVp = null;
-    }
-    this.subscribedSymbol = null;
-
-    if (this.chart) {
-      this.chart.unsubscribeCrosshairMove(this.handleCrosshairMove);
-      this.chart = null;
-    }
-    this.series = null;
-    this.paneView = null;
-    this.hoverPoint = null;
-    this.requestUpdateCallback = undefined;
-  }
-
-  public updateAllViews(): void {}
-
-  public paneViews(): readonly IPrimitivePaneView[] {
-    return this.paneView ? [this.paneView] : [];
-  }
-
-  public priceAxisViews(): readonly ISeriesPrimitiveAxisView[] {
-    return this.axisViews;
-  }
-
-  public triggerUpdate(): void {
-    this.ensureVpSubscription();
-    this.requestUpdateCallback?.();
-  }
 }

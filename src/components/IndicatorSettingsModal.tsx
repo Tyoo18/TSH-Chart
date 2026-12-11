@@ -7,6 +7,8 @@ import {
   DEFAULT_DELTA_SETTINGS,
   DEFAULT_FOOTPRINT_SETTINGS,
   DEFAULT_FOOTPRINT_TABLE_SETTINGS,
+  DEFAULT_LIQUIDATIONS_SETTINGS,
+  DEFAULT_OPEN_INTEREST_SETTINGS,
   DEFAULT_VOLUME_PROFILE_SETTINGS,
   DEFAULT_VWAP_SETTINGS,
   type ExtendedFootprintSettings,
@@ -25,6 +27,8 @@ import type {
   FootprintSummaryPosition,
   IndicatorInstance,
   LineStyleType,
+  LiquidationsSettings,
+  OpenInterestSettings,
   VolumeProfileAlign,
   VolumeProfileDisplayMode,
   VolumeProfilePeriod,
@@ -267,6 +271,16 @@ export const IndicatorSettingsModal: React.FC = () => {
   const delta = {
     ...DEFAULT_DELTA_SETTINGS,
     ...(activeInstance.delta ?? {}),
+  };
+
+  const openInterest: OpenInterestSettings = {
+    ...DEFAULT_OPEN_INTEREST_SETTINGS,
+    ...(activeInstance.openInterest ?? {}),
+  };
+
+  const liquidations: LiquidationsSettings = {
+    ...DEFAULT_LIQUIDATIONS_SETTINGS,
+    ...(activeInstance.liquidations ?? {}),
   };
 
   const normalizedFpMode: FootprintDisplayMode =
@@ -2313,6 +2327,243 @@ export const IndicatorSettingsModal: React.FC = () => {
                   }
                   className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
                   style={inputStyle}
+                />
+              </div>
+            </>
+          )}
+
+          {/* =============================================================== */}
+          {/* 6. OPEN INTEREST & OI DELTA SETTINGS                            */}
+          {/* =============================================================== */}
+          {activeInstance.id === "open_interest" && (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Display Mode</span>
+                <select
+                  value={openInterest.displayMode}
+                  onChange={(e) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      openInterest: {
+                        displayMode: e.target
+                          .value as OpenInterestSettings["displayMode"],
+                      },
+                    })
+                  }
+                  className="w-52 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                >
+                  <option value="delta_histogram">OI Delta Histogram</option>
+                  <option value="oi_line">Total Open Interest Line</option>
+                  <option value="both">Both (Delta + Total Line)</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Value Unit</span>
+                <select
+                  value={openInterest.unit}
+                  onChange={(e) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      openInterest: {
+                        unit: e.target.value as OpenInterestSettings["unit"],
+                      },
+                    })
+                  }
+                  className="w-52 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                >
+                  <option
+                    value={
+                      DEFAULT_OPEN_INTEREST_SETTINGS.unit !== "usdt"
+                        ? DEFAULT_OPEN_INTEREST_SETTINGS.unit
+                        : "contracts"
+                    }
+                  >
+                    Contracts ({symbol.replace("USDT", "")})
+                  </option>
+                  <option value="usdt">Notional Value (USDT $)</option>
+                </select>
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              {openInterest.displayMode !== "oi_line" && (
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Positive (+Δ) / Negative (-Δ) OI
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-zinc-400">+OI</span>
+                    <TvColorPicker
+                      value={openInterest.positiveColor}
+                      onChange={(positiveColor) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          openInterest: { positiveColor },
+                        })
+                      }
+                    />
+                    <span className="text-[10px] text-zinc-400">-OI</span>
+                    <TvColorPicker
+                      value={openInterest.negativeColor}
+                      onChange={(negativeColor) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          openInterest: { negativeColor },
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              {openInterest.displayMode !== "delta_histogram" && (
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">Total OI Line Color</span>
+                  <TvColorPicker
+                    value={openInterest.lineColor}
+                    onChange={(lineColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        openInterest: { lineColor },
+                      })
+                    }
+                  />
+                </div>
+              )}
+            </>
+          )}
+
+          {/* =============================================================== */}
+          {/* 7. FORCED LIQUIDATIONS (!forceOrder@arr) SETTINGS               */}
+          {/* =============================================================== */}
+          {activeInstance.id === "liquidations" && (
+            <>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Min Liquidation Size (USDT $)
+                  </span>
+                  <NumericInput
+                    value={liquidations.minNotionalUsd}
+                    min={0}
+                    onCommit={(val) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        liquidations: { minNotionalUsd: val },
+                      })
+                    }
+                    className="w-32 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                    style={inputStyle}
+                  />
+                </div>
+                <div className="flex justify-end gap-1.5">
+                  {[10000, 25000, 50000, 100000, 250000].map((preset) => {
+                    const isSelected =
+                      Math.abs(liquidations.minNotionalUsd - preset) < 1e-6;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            liquidations: { minNotionalUsd: preset },
+                          })
+                        }
+                        className="rounded border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors"
+                        style={{
+                          backgroundColor: isSelected
+                            ? theme.uiAccent
+                            : theme.uiElevated,
+                          borderColor: isSelected
+                            ? theme.uiAccent
+                            : theme.uiBorder,
+                          color: isSelected ? "#ffffff" : "#d4d4d8",
+                        }}
+                      >
+                        ${preset / 1000}k
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Marker Shape</span>
+                <select
+                  value={liquidations.markerShape}
+                  onChange={(e) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      liquidations: {
+                        markerShape: e.target
+                          .value as LiquidationsSettings["markerShape"],
+                      },
+                    })
+                  }
+                  className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                >
+                  <option value="diamond">Diamond</option>
+                  <option value="triangle">Triangle (Directional)</option>
+                  <option value="circle">Circle</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Long Liq / Short Liq colors
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-zinc-400">Long</span>
+                  <TvColorPicker
+                    value={liquidations.longLiqColor}
+                    onChange={(longLiqColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        liquidations: { longLiqColor },
+                      })
+                    }
+                  />
+                  <span className="text-[10px] text-zinc-400">Short</span>
+                  <TvColorPicker
+                    value={liquidations.shortLiqColor}
+                    onChange={(shortLiqColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        liquidations: { shortLiqColor },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Scale marker by liquidation size
+                </span>
+                <ToggleSwitch
+                  checked={liquidations.sizeByVolume}
+                  onChange={(sizeByVolume) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      liquidations: { sizeByVolume },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Show Notional Labels ($)</span>
+                <ToggleSwitch
+                  checked={liquidations.showLabels}
+                  onChange={(showLabels) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      liquidations: { showLabels },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
                 />
               </div>
             </>

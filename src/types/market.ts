@@ -62,7 +62,9 @@ export type IndicatorId =
   | "delta"
   | "volume_profile"
   | "vwap"
-  | "absorption";
+  | "absorption"
+  | "open_interest"
+  | "liquidations";
 
 export type IndicatorCategory = "orderflow" | "volumes";
 
@@ -224,20 +226,6 @@ export interface VwapSettings {
   fillOpacity: number;
 }
 
-export interface IndicatorInstance {
-  instanceId: string;
-  id: IndicatorId;
-  name: string;
-  visible: boolean;
-  footprint?: FootprintSettings;
-  footprintTable?: FootprintTableSettings;
-  bigTrades?: BigTradesSettings;
-  delta?: DeltaSettings;
-  volumeProfile?: VolumeProfileSettings;
-  vwap?: VwapSettings;
-  absorption?: AbsorptionSettings;
-}
-
 export interface AggTrade {
   id: number;
   price: number;
@@ -374,6 +362,57 @@ export interface AbsorptionSettings {
   zoneBars: number; // 0 = extend sampai tertembus harga
   zoneOpacity: number;
   showTooltip?: boolean;
+}
+
+export type LiquidationSide = "BUY" | "SELL";
+
+export interface LiquidationEvent {
+  id: string;
+  time: number;
+  candleTime: number;
+  side: LiquidationSide;
+  price: number;
+  qty: number;
+  notionalUsd: number;
+}
+
+export interface OpenInterestPoint {
+  time: number;
+  openInterest: number;
+  oiDelta: number;
+}
+
+export interface LiquidationsSettings {
+  minNotionalUsd: number;
+  longLiqColor: string;
+  shortLiqColor: string;
+  markerShape: "diamond" | "triangle" | "circle";
+  showLabels: boolean;
+  sizeByVolume: boolean;
+}
+
+export interface OpenInterestSettings {
+  displayMode: "delta_histogram" | "oi_line" | "both";
+  positiveColor: string;
+  negativeColor: string;
+  lineColor: string;
+  unit: "contracts" | "usdt";
+}
+
+export interface IndicatorInstance {
+  instanceId: string;
+  id: IndicatorId;
+  name: string;
+  visible: boolean;
+  footprint?: FootprintSettings;
+  footprintTable?: FootprintTableSettings;
+  bigTrades?: BigTradesSettings;
+  delta?: DeltaSettings;
+  volumeProfile?: VolumeProfileSettings;
+  vwap?: VwapSettings;
+  absorption?: AbsorptionSettings;
+  openInterest?: OpenInterestSettings;
+  liquidations?: LiquidationsSettings;
 }
 
 export interface ChartThemeSettings {

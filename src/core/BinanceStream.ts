@@ -1,6 +1,9 @@
 import type {
   AggTrade,
   ConnectionStatus,
+  LiquidationEvent,
+  LiquidationSide,
+  OpenInterestPoint,
   OrderBookLevel,
   OrderBookSnapshot,
   PairSymbol,
@@ -14,6 +17,10 @@ interface StreamCallbacks {
   onTrade: (trade: AggTrade) => void;
   onDepth: (depth: OrderBookSnapshot) => void;
   onStatusChange: (status: ConnectionStatus) => void;
+  onHistoricalOpenInterest?: (points: OpenInterestPoint[]) => void;
+  onOpenInterest?: (point: OpenInterestPoint) => void;
+  onHistoricalLiquidations?: (events: LiquidationEvent[]) => void;
+  onLiquidation?: (event: LiquidationEvent) => void;
 }
 
 interface RawAggTrade {
@@ -70,14 +77,16 @@ export interface IndependentVpResult {
 }
 
 const FAPI_BASE = "https://fapi.binance.com/fapi/v1";
+const FAPI_DATA_BASE = "https://fapi.binance.com/futures/data";
 const FSTREAM_WS_BASE = "wss://fstream.binance.com/ws";
 
 const IDB_NAME = "tsh_orderflow_db_v2";
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
 const STORE_TRADES = "raw_trades";
 const STORE_VP_BUCKETS = "vp_minute_buckets";
 const STORE_COVERAGE = "coverage_ranges";
 const STORE_KLINES_1M = "kline_1m_cache";
+const STORE_NOTABLE_TRADES = "notable_trades";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
@@ -86,9 +95,14 @@ const RAW_TRADE_RETENTION_MS = 12 * HOUR_MS;
 const MIN_TRADE_BACKFILL_WINDOW_MS = 4 * HOUR_MS;
 const VP_RETENTION_MS = 7 * DAY_MS;
 const KLINE_1M_RETENTION_MS = 6 * DAY_MS;
+const NOTABLE_TRADE_MIN_USD = 2_500;
+const NOTABLE_TRADE_RETENTION_MS = 7 * DAY_MS;
 const MAX_MEM_TRADES_PER_SYMBOL = 250_000;
-const LIVE_FLUSH_INTERVAL_MS = 2000;
-const LIVE_FLUSH_BATCH_SIZE = 250;
+const MAX_MEM_NOTABLE_TRADES_PER_SYMBOL = 50_000;
+const LIVE_FLUSH_INTERVAL_MS = 1000;
+const LIVE_FLUSH_BATCH_SIZE = 100;
+const OI_POLL_INTERVAL_MS = 5000;
+const MAX_MEM_LIQUIDATIONS_PER_SYMBOL = 2000;
 
 const klineMemoryCache = new Map<string, HistoricalKline[]>();
 const kline1mMapCache = new Map<string, Map<number, HistoricalKline>>();
@@ -98,6 +112,85 @@ const vpMinuteMemoryCache = new Map<string, Map<number, VpMinuteBucket>>();
 const vpRevisionMap = new Map<string, number>();
 const vpListeners = new Map<string, Set<() => void>>();
 const liveAnchorTimeMap = new Map<string, number>();
+
+const oiMemoryCache = new Map<string, OpenInterestPoint[]>();
+const liquidationMemoryCache = new Map<string, LiquidationEvent[]>();
+
+const notableTradeMemoryCache = new Map<string, AggTrade[]>();
+
+function mergeIntoNotableTradeMemoryCache(
+  symbol: string,
+  incoming: AggTrade[],
+): AggTrade[] {
+  const filtered = incoming.filter((t) => t.quoteQty >= NOTABLE_TRADE_MIN_USD);
+  if (filtered.length === 0) return [];
+
+  const existing = notableTradeMemoryCache.get(symbol) ?? [];
+  const map = new Map<number, AggTrade>();
+  for (const t of existing) map.set(t.id, t);
+
+  const newlyAdded: AggTrade[] = [];
+  for (const t of filtered) {
+    if (!map.has(t.id)) {
+      newlyAdded.push(t);
+    }
+    map.set(t.id, t);
+  }
+
+  const merged = Array.from(map.values()).sort((a, b) => a.id - b.id);
+  const trimmed =
+    merged.length > MAX_MEM_NOTABLE_TRADES_PER_SYMBOL
+      ? merged.slice(merged.length - MAX_MEM_NOTABLE_TRADES_PER_SYMBOL)
+      : merged;
+  notableTradeMemoryCache.set(symbol, trimmed);
+  return newlyAdded;
+}
+
+export function getSymbolVpBuckets(
+  symbol: PairSymbol,
+): Map<number, VpMinuteBucket> | undefined {
+  return vpMinuteMemoryCache.get(symbol);
+}
+
+export function getSymbolNotableTrades(symbol: PairSymbol): AggTrade[] {
+  return notableTradeMemoryCache.get(symbol) ?? [];
+}
+
+const TIMEFRAME_SECONDS: Record<string, number> = {
+  "1m": 60,
+  "3m": 180,
+  "5m": 300,
+  "15m": 900,
+  "30m": 1800,
+  "1h": 3600,
+  "2h": 7200,
+  "4h": 14400,
+  "6h": 21600,
+  "8h": 28800,
+  "12h": 43200,
+  "1d": 86400,
+  "3d": 259200,
+  "1w": 604800,
+};
+
+function getTimeframeSeconds(timeframe: Timeframe): number {
+  return TIMEFRAME_SECONDS[timeframe] ?? 60;
+}
+
+function mapTimeframeToOiPeriod(timeframe: Timeframe): string | null {
+  const supported = new Set([
+    "5m",
+    "15m",
+    "30m",
+    "1h",
+    "2h",
+    "4h",
+    "6h",
+    "12h",
+    "1d",
+  ]);
+  return supported.has(timeframe) ? timeframe : null;
+}
 
 export function getSymbolBaseTick(symbol: string): number {
   if (symbol === "XAUUSDT") return 0.01;
@@ -562,6 +655,14 @@ function openOrderflowDb(): Promise<IDBDatabase | null> {
             unique: false,
           });
         }
+        if (!db.objectStoreNames.contains(STORE_NOTABLE_TRADES)) {
+          const s = db.createObjectStore(STORE_NOTABLE_TRADES, {
+            keyPath: ["symbol", "id"],
+          });
+          s.createIndex("by_symbol_time", ["symbol", "time"], {
+            unique: false,
+          });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => {
@@ -591,13 +692,20 @@ async function hydrateSymbolFromIdb(
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(
-        [STORE_COVERAGE, STORE_VP_BUCKETS, STORE_TRADES, STORE_KLINES_1M],
+        [
+          STORE_COVERAGE,
+          STORE_VP_BUCKETS,
+          STORE_TRADES,
+          STORE_KLINES_1M,
+          STORE_NOTABLE_TRADES,
+        ],
         "readonly",
       );
 
       let intervals: CoverageInterval[] = [];
       const trades: AggTrade[] = [];
       const klines1m: HistoricalKline[] = [];
+      const notableTrades: AggTrade[] = [];
 
       const covReq = tx.objectStore(STORE_COVERAGE).get(symbol);
       covReq.onsuccess = () => {
@@ -681,9 +789,37 @@ async function hydrateSymbolFromIdb(
         }
       };
 
+      const notableIndex = tx
+        .objectStore(STORE_NOTABLE_TRADES)
+        .index("by_symbol_time");
+      const notableRange = IDBKeyRange.bound(
+        [symbol, vpMinTimeMs],
+        [symbol, Number.MAX_SAFE_INTEGER],
+      );
+      const notableReq = notableIndex.openCursor(notableRange);
+      notableReq.onsuccess = () => {
+        const cursor = notableReq.result;
+        if (cursor) {
+          const val = cursor.value as CachedTradeRecord;
+          notableTrades.push({
+            id: val.id,
+            price: val.price,
+            qty: val.qty,
+            quoteQty: val.quoteQty,
+            time: val.time,
+            isBuyerMaker: val.isBuyerMaker,
+          });
+          cursor.continue();
+        }
+      };
+
       tx.oncomplete = () => {
         trades.sort((a, b) => a.id - b.id);
         klines1m.sort((a, b) => a.time - b.time);
+        notableTrades.sort((a, b) => a.id - b.id);
+        if (notableTrades.length > 0) {
+          mergeIntoNotableTradeMemoryCache(symbol, notableTrades);
+        }
         markCoveredMinutesComplete(symbol);
         bumpVpRevision(symbol);
         resolve({ intervals, trades, klines1m });
@@ -728,24 +864,43 @@ async function persistToIdb(params: {
         storeNames.push(STORE_KLINES_1M);
       if (prune && !storeNames.includes(STORE_TRADES))
         storeNames.push(STORE_TRADES);
+      if (
+        (trades && trades.some((t) => t.quoteQty >= NOTABLE_TRADE_MIN_USD)) ||
+        prune
+      ) {
+        storeNames.push(STORE_NOTABLE_TRADES);
+      }
 
       const tx = db.transaction(storeNames, "readwrite");
       const now = Date.now();
 
       if (trades && trades.length > 0) {
         const tradeStore = tx.objectStore(STORE_TRADES);
+        const notableStore = tx.objectStore(STORE_NOTABLE_TRADES);
         const minKeepTime = now - RAW_TRADE_RETENTION_MS;
         for (const t of trades) {
-          if (t.time < minKeepTime) continue;
-          tradeStore.put({
-            symbol,
-            id: t.id,
-            price: t.price,
-            qty: t.qty,
-            quoteQty: t.quoteQty,
-            time: t.time,
-            isBuyerMaker: t.isBuyerMaker,
-          });
+          if (t.time >= minKeepTime) {
+            tradeStore.put({
+              symbol,
+              id: t.id,
+              price: t.price,
+              qty: t.qty,
+              quoteQty: t.quoteQty,
+              time: t.time,
+              isBuyerMaker: t.isBuyerMaker,
+            });
+          }
+          if (t.quoteQty >= NOTABLE_TRADE_MIN_USD) {
+            notableStore.put({
+              symbol,
+              id: t.id,
+              price: t.price,
+              qty: t.qty,
+              quoteQty: t.quoteQty,
+              time: t.time,
+              isBuyerMaker: t.isBuyerMaker,
+            });
+          }
         }
       }
 
@@ -793,6 +948,7 @@ async function persistToIdb(params: {
           STORE_KLINES_1M,
           Math.floor((now - KLINE_1M_RETENTION_MS) / 1000),
         );
+        pruneIndex(STORE_NOTABLE_TRADES, now - NOTABLE_TRADE_RETENTION_MS);
       }
 
       tx.oncomplete = () => resolve();
@@ -867,6 +1023,17 @@ export class BinanceStream {
   private liveFlushTimer: number | null = null;
   private restAbortController: AbortController | null = null;
   private visibilityHandler: (() => void) | null = null;
+  private pageHideHandler: (() => void) | null = null;
+
+  private liqWs: WebSocket | null = null;
+  private liqReconnectTimer: number | null = null;
+  private oiPollTimer: number | null = null;
+  private liqReconnectAttempts = 0;
+  private liqSeq = 0;
+  private activeTimeframe: Timeframe = "1m";
+  private lastKnownOi: number | null = null;
+  private activeOiCandleTime = 0;
+  private activeOiCandleBase: number | null = null;
 
   private activeSymbol: PairSymbol | null = null;
   private lastTradeAt = 0;
@@ -925,6 +1092,7 @@ export class BinanceStream {
     this.disconnect();
     this.isDestroyed = false;
     this.activeSymbol = symbol;
+    this.activeTimeframe = timeframe;
     this.lastTradeAt = Date.now();
     const currentSession = ++this.sessionId;
     const abortController = new AbortController();
@@ -957,6 +1125,9 @@ export class BinanceStream {
         if (!this.depthWs || this.depthWs.readyState !== WebSocket.OPEN) {
           this.openDepthSocket(symbol, currentSession);
         }
+        if (!this.liqWs || this.liqWs.readyState !== WebSocket.OPEN) {
+          this.openLiquidationSocket(symbol, currentSession);
+        }
         if (this.lastTradeId > 0) {
           void this.patchForwardGap(
             symbol,
@@ -969,6 +1140,14 @@ export class BinanceStream {
     };
     document.addEventListener("visibilitychange", this.visibilityHandler);
 
+    this.pageHideHandler = () => {
+      if (this.activeSymbol && this.liveTradeFlushBuffer.length > 0) {
+        this.flushLiveTradesBuffer(this.activeSymbol);
+      }
+    };
+    window.addEventListener("pagehide", this.pageHideHandler);
+    window.addEventListener("beforeunload", this.pageHideHandler);
+
     this.liveFlushTimer = window.setInterval(() => {
       if (this.activeSymbol && this.liveTradeFlushBuffer.length > 0) {
         this.flushLiveTradesBuffer(this.activeSymbol);
@@ -979,6 +1158,8 @@ export class BinanceStream {
     this.openTradeSocket(symbol, currentSession, abortController.signal);
     this.openDepthSocket(symbol, currentSession);
     this.startFallbackPoller(symbol, currentSession, abortController.signal);
+
+    this.openLiquidationSocket(symbol, currentSession);
 
     // 2. Render instan dari memory cache saat ganti timeframe
     const cacheKey = `${symbol}_${timeframe}`;
@@ -991,6 +1172,25 @@ export class BinanceStream {
     if (memTrades && memTrades.length > 0) {
       this.lastTradeId = memTrades[memTrades.length - 1].id;
       this.callbacks.onHistoricalTrades(memTrades);
+    }
+
+    const tfSec = getTimeframeSeconds(timeframe);
+    const cachedLiqs = liquidationMemoryCache.get(symbol);
+    if (cachedLiqs && cachedLiqs.length > 0) {
+      const rebucketed = cachedLiqs.map((ev) => ({
+        ...ev,
+        candleTime: Math.floor(ev.time / 1000 / tfSec) * tfSec,
+      }));
+      this.callbacks.onHistoricalLiquidations?.(rebucketed);
+    }
+
+    const cachedOi = oiMemoryCache.get(cacheKey);
+    if (cachedOi && cachedOi.length > 0) {
+      const lastPt = cachedOi[cachedOi.length - 1];
+      this.lastKnownOi = lastPt.openInterest;
+      this.activeOiCandleTime = lastPt.time;
+      this.activeOiCandleBase = lastPt.openInterest - lastPt.oiDelta;
+      this.callbacks.onHistoricalOpenInterest?.(cachedOi);
     }
 
     const nowMs = Date.now();
@@ -1020,6 +1220,21 @@ export class BinanceStream {
       currentSession,
       abortController.signal,
     );
+
+    void this.loadOpenInterestPipeline(
+      symbol,
+      timeframe,
+      cacheKey,
+      currentSession,
+      abortController.signal,
+    );
+    this.startOpenInterestPoller(
+      symbol,
+      timeframe,
+      cacheKey,
+      currentSession,
+      abortController.signal,
+    );
   }
 
   private flushLiveTradesBuffer(symbol: string): void {
@@ -1044,6 +1259,7 @@ export class BinanceStream {
     coverageMemoryCache.set(symbol, updatedIntervals);
 
     const buckets = ingestTradesIntoVpMemory(symbol, batch, false);
+    mergeIntoNotableTradeMemoryCache(symbol, batch);
     void persistToIdb({
       symbol,
       trades: batch,
@@ -1195,8 +1411,11 @@ export class BinanceStream {
         if (latestCachedId > this.lastTradeId) {
           this.lastTradeId = latestCachedId;
         }
-        this.callbacks.onHistoricalTrades(hydrated.trades);
       }
+      // Selalu callback onHistoricalTrades agar CandleAggregator turut
+      // menarik vp_minute_buckets & notable_trades hasil hydrasi, meski
+      // raw_trades sudah lewat 12 jam (kosong).
+      this.callbacks.onHistoricalTrades(hydrated.trades);
     }
 
     const latestRawTrades = await this.fetchJson<RawAggTrade[]>(
@@ -1222,6 +1441,7 @@ export class BinanceStream {
       }
 
       mergeIntoTradeMemoryCache(symbol, mappedLatest);
+      mergeIntoNotableTradeMemoryCache(symbol, mappedLatest);
       const updatedIntervals = mergeCoverageIntervals(
         coverageMemoryCache.get(symbol) ?? [],
         [
@@ -1335,6 +1555,7 @@ export class BinanceStream {
         collected.sort((a, b) => a.id - b.id);
         this.lastTradeAt = Date.now();
         mergeIntoTradeMemoryCache(symbol, collected);
+        mergeIntoNotableTradeMemoryCache(symbol, collected);
         const updatedIntervals = mergeCoverageIntervals(
           coverageMemoryCache.get(symbol) ?? [],
           [
@@ -1546,6 +1767,18 @@ export class BinanceStream {
           pendingTradesToPersist.push(...recentWindowTrades);
         }
 
+        // Simpan juga trade besar di luar window RAW_TRADE_RETENTION_MS agar
+        // masuk ke STORE_NOTABLE_TRADES (persistToIdb memfilter STORE_TRADES
+        // dengan RAW_TRADE_RETENTION_MS, tapi tetap menulis notable).
+        const notableWindowTrades = windowTrades.filter(
+          (t) => t.time < rawCutoffMs && t.quoteQty >= NOTABLE_TRADE_MIN_USD,
+        );
+        if (notableWindowTrades.length > 0) {
+          pendingTradesToPersist.push(...notableWindowTrades);
+        }
+
+        mergeIntoNotableTradeMemoryCache(symbol, windowTrades);
+
         pendingBucketsToPersist.push(...updatedBuckets);
         windowsSinceFlush++;
         if (windowsSinceFlush >= 3) {
@@ -1664,6 +1897,7 @@ export class BinanceStream {
         };
 
         appendLiveTradeToMemoryCache(symbol, tradeObj);
+        mergeIntoNotableTradeMemoryCache(symbol, [tradeObj]);
         ingestTradesIntoVpMemory(symbol, [tradeObj], false);
         this.liveTradeFlushBuffer.push(tradeObj);
         if (this.liveTradeFlushBuffer.length >= LIVE_FLUSH_BATCH_SIZE) {
@@ -1762,6 +1996,268 @@ export class BinanceStream {
     };
   }
 
+  private openLiquidationSocket(symbol: PairSymbol, session: number): void {
+    if (this.liqReconnectTimer !== null) {
+      clearTimeout(this.liqReconnectTimer);
+      this.liqReconnectTimer = null;
+    }
+    if (this.liqWs) {
+      this.liqWs.onclose = null;
+      this.liqWs.onerror = null;
+      this.liqWs.onmessage = null;
+      this.liqWs.close();
+      this.liqWs = null;
+    }
+
+    const ws = new WebSocket(`${FSTREAM_WS_BASE}/!forceOrder@arr`);
+    this.liqWs = ws;
+
+    ws.onopen = () => {
+      if (session !== this.sessionId || this.isDestroyed) {
+        ws.close();
+        return;
+      }
+      this.liqReconnectAttempts = 0;
+    };
+
+    ws.onmessage = (event: MessageEvent<string>) => {
+      if (session !== this.sessionId || this.isDestroyed) return;
+
+      try {
+        const parsed = JSON.parse(event.data) as
+          | { data?: unknown; o?: Record<string, unknown>; E?: number }
+          | Array<{ o?: Record<string, unknown>; E?: number }>;
+
+        const items = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray((parsed as { data?: unknown }).data)
+            ? ((parsed as { data: unknown[] }).data as Array<{
+                o?: Record<string, unknown>;
+                E?: number;
+              }>)
+            : [
+                (
+                  parsed as {
+                    data?: { o?: Record<string, unknown>; E?: number };
+                  }
+                ).data ?? parsed,
+              ];
+
+        const tfSec = getTimeframeSeconds(this.activeTimeframe);
+
+        for (const item of items) {
+          const order = (item as { o?: Record<string, unknown> })?.o;
+          if (!order) continue;
+
+          const eventSymbol = String(order.s ?? "").toUpperCase();
+          if (eventSymbol !== symbol) continue;
+
+          const rawSide = String(order.S ?? "").toUpperCase();
+          if (rawSide !== "BUY" && rawSide !== "SELL") continue;
+
+          const avgPrice = parseFloat(String(order.ap ?? "0"));
+          const orderPrice = parseFloat(String(order.p ?? "0"));
+          const price = avgPrice > 0 ? avgPrice : orderPrice;
+
+          const filledQty = parseFloat(String(order.z ?? "0"));
+          const orderQty = parseFloat(String(order.q ?? "0"));
+          const qty = filledQty > 0 ? filledQty : orderQty;
+
+          if (
+            !Number.isFinite(price) ||
+            price <= 0 ||
+            !Number.isFinite(qty) ||
+            qty <= 0
+          ) {
+            continue;
+          }
+
+          const time = Number(
+            order.T ?? (item as { E?: number }).E ?? Date.now(),
+          );
+          const candleTime = Math.floor(time / 1000 / tfSec) * tfSec;
+          const side: LiquidationSide = rawSide;
+
+          const liqEvent: LiquidationEvent = {
+            id: `${symbol}-${time}-${side}-${++this.liqSeq}`,
+            time,
+            candleTime,
+            side,
+            price,
+            qty,
+            notionalUsd: price * qty,
+          };
+
+          let list = liquidationMemoryCache.get(symbol);
+          if (!list) {
+            list = [];
+            liquidationMemoryCache.set(symbol, list);
+          }
+          list.push(liqEvent);
+          if (list.length > MAX_MEM_LIQUIDATIONS_PER_SYMBOL) {
+            list.splice(0, list.length - MAX_MEM_LIQUIDATIONS_PER_SYMBOL);
+          }
+
+          this.callbacks.onLiquidation?.(liqEvent);
+        }
+      } catch {
+        // Abaikan frame forceOrder corrupt
+      }
+    };
+
+    ws.onerror = () => {};
+
+    ws.onclose = () => {
+      if (session !== this.sessionId || this.isDestroyed) return;
+      const delay = Math.min(1000 * 2 ** this.liqReconnectAttempts, 8000);
+      this.liqReconnectAttempts++;
+      this.liqReconnectTimer = window.setTimeout(() => {
+        if (session === this.sessionId && !this.isDestroyed) {
+          this.openLiquidationSocket(symbol, session);
+        }
+      }, delay);
+    };
+  }
+
+  private async loadOpenInterestPipeline(
+    symbol: PairSymbol,
+    timeframe: Timeframe,
+    cacheKey: string,
+    session: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const period = mapTimeframeToOiPeriod(timeframe);
+    if (!period) return;
+
+    const rawHist = await this.fetchJson<
+      Array<{
+        symbol: string;
+        sumOpenInterest: string;
+        sumOpenInterestValue: string;
+        timestamp: number;
+      }>
+    >(
+      `${FAPI_DATA_BASE}/openInterestHist?symbol=${symbol}&period=${period}&limit=500`,
+      signal,
+      6000,
+      false,
+    );
+
+    if (
+      session !== this.sessionId ||
+      this.isDestroyed ||
+      signal.aborted ||
+      !Array.isArray(rawHist) ||
+      rawHist.length === 0
+    ) {
+      return;
+    }
+
+    const sorted = [...rawHist].sort((a, b) => a.timestamp - b.timestamp);
+    const tfSec = getTimeframeSeconds(timeframe);
+    const points: OpenInterestPoint[] = [];
+
+    for (let i = 0; i < sorted.length; i++) {
+      const oi = parseFloat(sorted[i].sumOpenInterest);
+      if (!Number.isFinite(oi)) continue;
+      const prevOi = i > 0 ? parseFloat(sorted[i - 1].sumOpenInterest) : oi;
+      const time = Math.floor(sorted[i].timestamp / 1000 / tfSec) * tfSec;
+      points.push({
+        time,
+        openInterest: oi,
+        oiDelta: Number.isFinite(prevOi) ? oi - prevOi : 0,
+      });
+    }
+
+    if (points.length > 0) {
+      oiMemoryCache.set(cacheKey, points);
+      const latest = points[points.length - 1];
+      this.lastKnownOi = latest.openInterest;
+      if (this.activeOiCandleTime === 0) {
+        this.activeOiCandleTime = latest.time;
+        this.activeOiCandleBase = latest.openInterest - latest.oiDelta;
+      }
+      this.callbacks.onHistoricalOpenInterest?.(points);
+    }
+  }
+
+  private startOpenInterestPoller(
+    symbol: PairSymbol,
+    timeframe: Timeframe,
+    cacheKey: string,
+    session: number,
+    signal: AbortSignal,
+  ): void {
+    if (this.oiPollTimer !== null) {
+      clearInterval(this.oiPollTimer);
+    }
+
+    const pollOnce = async () => {
+      if (session !== this.sessionId || this.isDestroyed || signal.aborted) {
+        return;
+      }
+
+      const res = await this.fetchJson<{
+        openInterest: string;
+        symbol: string;
+        time: number;
+      }>(`${FAPI_BASE}/openInterest?symbol=${symbol}`, signal, 4500, false);
+
+      if (
+        session !== this.sessionId ||
+        this.isDestroyed ||
+        signal.aborted ||
+        !res
+      ) {
+        return;
+      }
+
+      const currentOi = parseFloat(res.openInterest);
+      if (!Number.isFinite(currentOi) || currentOi <= 0) return;
+
+      const tfSec = getTimeframeSeconds(timeframe);
+      const eventTimeSec = Math.floor((res.time || Date.now()) / 1000);
+      const candleTime = Math.floor(eventTimeSec / tfSec) * tfSec;
+
+      if (candleTime !== this.activeOiCandleTime) {
+        this.activeOiCandleBase = this.lastKnownOi ?? currentOi;
+        this.activeOiCandleTime = candleTime;
+      } else if (this.activeOiCandleBase === null) {
+        this.activeOiCandleBase = this.lastKnownOi ?? currentOi;
+      }
+
+      const oiDelta = currentOi - this.activeOiCandleBase;
+      this.lastKnownOi = currentOi;
+
+      const point: OpenInterestPoint = {
+        time: candleTime,
+        openInterest: currentOi,
+        oiDelta,
+      };
+
+      const existing = oiMemoryCache.get(cacheKey) ?? [];
+      if (
+        existing.length > 0 &&
+        existing[existing.length - 1].time === candleTime
+      ) {
+        existing[existing.length - 1] = point;
+      } else {
+        existing.push(point);
+        if (existing.length > 1500) {
+          existing.splice(0, existing.length - 1500);
+        }
+      }
+      oiMemoryCache.set(cacheKey, existing);
+
+      this.callbacks.onOpenInterest?.(point);
+    };
+
+    void pollOnce();
+    this.oiPollTimer = window.setInterval(() => {
+      void pollOnce();
+    }, OI_POLL_INTERVAL_MS);
+  }
+
   private startFallbackPoller(
     symbol: PairSymbol,
     session: number,
@@ -1831,6 +2327,7 @@ export class BinanceStream {
           this.lastTradeAt = Date.now();
           const tradeObj = mapRawTrade(raw);
           appendLiveTradeToMemoryCache(symbol, tradeObj);
+          mergeIntoNotableTradeMemoryCache(symbol, [tradeObj]);
           ingestTradesIntoVpMemory(symbol, [tradeObj], false);
           this.liveTradeFlushBuffer.push(tradeObj);
           this.callbacks.onTrade(tradeObj);
@@ -1853,9 +2350,34 @@ export class BinanceStream {
     this.tradeWsHasReceivedFirstTrade = false;
     this.activeSymbol = null;
 
+    this.lastKnownOi = null;
+    this.activeOiCandleTime = 0;
+    this.activeOiCandleBase = null;
+
+    if (this.liqReconnectTimer !== null) {
+      clearTimeout(this.liqReconnectTimer);
+      this.liqReconnectTimer = null;
+    }
+    if (this.oiPollTimer !== null) {
+      clearInterval(this.oiPollTimer);
+      this.oiPollTimer = null;
+    }
+    if (this.liqWs) {
+      this.liqWs.onclose = null;
+      this.liqWs.onerror = null;
+      this.liqWs.onmessage = null;
+      this.liqWs.close();
+      this.liqWs = null;
+    }
+
     if (this.visibilityHandler) {
       document.removeEventListener("visibilitychange", this.visibilityHandler);
       this.visibilityHandler = null;
+    }
+    if (this.pageHideHandler) {
+      window.removeEventListener("pagehide", this.pageHideHandler);
+      window.removeEventListener("beforeunload", this.pageHideHandler);
+      this.pageHideHandler = null;
     }
     if (this.restAbortController) {
       this.restAbortController.abort();
