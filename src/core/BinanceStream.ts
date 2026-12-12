@@ -82,22 +82,24 @@ const FAPI_DATA_BASE = "https://fapi.binance.com/futures/data";
 const FSTREAM_WS_BASE = "wss://fstream.binance.com/ws";
 
 const IDB_NAME = "tsh_orderflow_db_v2";
-const IDB_VERSION = 2;
+const IDB_VERSION = 3;
 const STORE_TRADES = "raw_trades";
 const STORE_VP_BUCKETS = "vp_minute_buckets";
 const STORE_COVERAGE = "coverage_ranges";
 const STORE_KLINES_1M = "kline_1m_cache";
 const STORE_NOTABLE_TRADES = "notable_trades";
+const STORE_LIQUIDATIONS = "liquidations";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 const RAW_TRADE_RETENTION_MS = 12 * HOUR_MS;
 const MIN_TRADE_BACKFILL_WINDOW_MS = 4 * HOUR_MS;
-const VP_RETENTION_MS = 7 * DAY_MS;
-const KLINE_1M_RETENTION_MS = 6 * DAY_MS;
+const VP_RETENTION_MS = 30 * DAY_MS;
+const KLINE_1M_RETENTION_MS = 14 * DAY_MS;
 const NOTABLE_TRADE_MIN_USD = 2_500;
-const NOTABLE_TRADE_RETENTION_MS = 7 * DAY_MS;
+const NOTABLE_TRADE_RETENTION_MS = 30 * DAY_MS;
+const LIQUIDATION_RETENTION_MS = 30 * DAY_MS;
 const MAX_MEM_TRADES_PER_SYMBOL = 250_000;
 const MAX_MEM_NOTABLE_TRADES_PER_SYMBOL = 50_000;
 const LIVE_FLUSH_INTERVAL_MS = 1000;
@@ -664,6 +666,14 @@ function openOrderflowDb(): Promise<IDBDatabase | null> {
             unique: false,
           });
         }
+        if (!db.objectStoreNames.contains(STORE_LIQUIDATIONS)) {
+          const s = db.createObjectStore(STORE_LIQUIDATIONS, {
+            keyPath: ["symbol", "id"],
+          });
+          s.createIndex("by_symbol_time", ["symbol", "time"], {
+            unique: false,
+          });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => {
@@ -686,27 +696,30 @@ async function hydrateSymbolFromIdb(
   intervals: CoverageInterval[];
   trades: AggTrade[];
   klines1m: HistoricalKline[];
+  liquidations: LiquidationEvent[];
 }> {
   const db = await openOrderflowDb();
-  if (!db) return { intervals: [], trades: [], klines1m: [] };
+  if (!db) return { intervals: [], trades: [], klines1m: [], liquidations: [] };
 
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(
-        [
-          STORE_COVERAGE,
-          STORE_VP_BUCKETS,
-          STORE_TRADES,
-          STORE_KLINES_1M,
-          STORE_NOTABLE_TRADES,
-        ],
-        "readonly",
-      );
+      const storeList = [
+        STORE_COVERAGE,
+        STORE_VP_BUCKETS,
+        STORE_TRADES,
+        STORE_KLINES_1M,
+        STORE_NOTABLE_TRADES,
+      ];
+      if (db.objectStoreNames.contains(STORE_LIQUIDATIONS)) {
+        storeList.push(STORE_LIQUIDATIONS);
+      }
+      const tx = db.transaction(storeList, "readonly");
 
       let intervals: CoverageInterval[] = [];
       const trades: AggTrade[] = [];
       const klines1m: HistoricalKline[] = [];
       const notableTrades: AggTrade[] = [];
+      const liquidations: LiquidationEvent[] = [];
 
       const covReq = tx.objectStore(STORE_COVERAGE).get(symbol);
       covReq.onsuccess = () => {
@@ -814,20 +827,55 @@ async function hydrateSymbolFromIdb(
         }
       };
 
+      if (db.objectStoreNames.contains(STORE_LIQUIDATIONS)) {
+        const liqIndex = tx
+          .objectStore(STORE_LIQUIDATIONS)
+          .index("by_symbol_time");
+        const liqRange = IDBKeyRange.bound(
+          [symbol, vpMinTimeMs],
+          [symbol, Number.MAX_SAFE_INTEGER],
+        );
+        const liqReq = liqIndex.openCursor(liqRange);
+        liqReq.onsuccess = () => {
+          const cursor = liqReq.result;
+          if (cursor) {
+            const val = cursor.value as LiquidationEvent & { symbol?: string };
+            liquidations.push({
+              id: val.id,
+              time: val.time,
+              candleTime: val.candleTime,
+              side: val.side,
+              price: val.price,
+              qty: val.qty,
+              notionalUsd: val.notionalUsd,
+            });
+            cursor.continue();
+          }
+        };
+      }
+
       tx.oncomplete = () => {
         trades.sort((a, b) => a.id - b.id);
         klines1m.sort((a, b) => a.time - b.time);
         notableTrades.sort((a, b) => a.id - b.id);
+        liquidations.sort((a, b) => a.time - b.time);
         if (notableTrades.length > 0) {
           mergeIntoNotableTradeMemoryCache(symbol, notableTrades);
         }
+        if (liquidations.length > 0) {
+          liquidationMemoryCache.set(
+            symbol,
+            liquidations.slice(-MAX_MEM_LIQUIDATIONS_PER_SYMBOL),
+          );
+        }
         markCoveredMinutesComplete(symbol);
         bumpVpRevision(symbol);
-        resolve({ intervals, trades, klines1m });
+        resolve({ intervals, trades, klines1m, liquidations });
       };
-      tx.onerror = () => resolve({ intervals: [], trades: [], klines1m: [] });
+      tx.onerror = () =>
+        resolve({ intervals: [], trades: [], klines1m: [], liquidations: [] });
     } catch {
-      resolve({ intervals: [], trades: [], klines1m: [] });
+      resolve({ intervals: [], trades: [], klines1m: [], liquidations: [] });
     }
   });
 }
@@ -838,14 +886,24 @@ async function persistToIdb(params: {
   vpBuckets?: VpMinuteBucket[];
   intervals?: CoverageInterval[];
   klines1m?: HistoricalKline[];
+  liquidations?: LiquidationEvent[];
   prune?: boolean;
 }): Promise<void> {
-  const { symbol, trades, vpBuckets, intervals, klines1m, prune } = params;
+  const {
+    symbol,
+    trades,
+    vpBuckets,
+    intervals,
+    klines1m,
+    liquidations,
+    prune,
+  } = params;
   if (
     (!trades || trades.length === 0) &&
     (!vpBuckets || vpBuckets.length === 0) &&
     (!intervals || intervals.length === 0) &&
     (!klines1m || klines1m.length === 0) &&
+    (!liquidations || liquidations.length === 0) &&
     !prune
   ) {
     return;
@@ -870,6 +928,12 @@ async function persistToIdb(params: {
         prune
       ) {
         storeNames.push(STORE_NOTABLE_TRADES);
+      }
+      if (
+        ((liquidations && liquidations.length > 0) || prune) &&
+        db.objectStoreNames.contains(STORE_LIQUIDATIONS)
+      ) {
+        storeNames.push(STORE_LIQUIDATIONS);
       }
 
       const tx = db.transaction(storeNames, "readwrite");
@@ -928,6 +992,17 @@ async function persistToIdb(params: {
         }
       }
 
+      if (
+        liquidations &&
+        liquidations.length > 0 &&
+        db.objectStoreNames.contains(STORE_LIQUIDATIONS)
+      ) {
+        const liqStore = tx.objectStore(STORE_LIQUIDATIONS);
+        for (const ev of liquidations) {
+          liqStore.put({ symbol, ...ev });
+        }
+      }
+
       if (prune) {
         const pruneIndex = (storeName: string, upperBound: number) => {
           const store = tx.objectStore(storeName);
@@ -950,6 +1025,9 @@ async function persistToIdb(params: {
           Math.floor((now - KLINE_1M_RETENTION_MS) / 1000),
         );
         pruneIndex(STORE_NOTABLE_TRADES, now - NOTABLE_TRADE_RETENTION_MS);
+        if (db.objectStoreNames.contains(STORE_LIQUIDATIONS)) {
+          pruneIndex(STORE_LIQUIDATIONS, now - LIQUIDATION_RETENTION_MS);
+        }
       }
 
       tx.oncomplete = () => resolve();
@@ -1049,6 +1127,7 @@ export class BinanceStream {
   private isPatchingGap = false;
   private restBackoffUntil = 0;
   private liveTradeFlushBuffer: AggTrade[] = [];
+  private liveLiquidationFlushBuffer: LiquidationEvent[] = [];
   private callbacks: StreamCallbacks;
 
   private isFetchingOlderKlines = false;
@@ -1117,7 +1196,8 @@ export class BinanceStream {
       if (
         document.visibilityState === "hidden" &&
         this.activeSymbol &&
-        this.liveTradeFlushBuffer.length > 0
+        (this.liveTradeFlushBuffer.length > 0 ||
+          this.liveLiquidationFlushBuffer.length > 0)
       ) {
         this.flushLiveTradesBuffer(this.activeSymbol);
         return;
@@ -1154,7 +1234,11 @@ export class BinanceStream {
     document.addEventListener("visibilitychange", this.visibilityHandler);
 
     this.pageHideHandler = () => {
-      if (this.activeSymbol && this.liveTradeFlushBuffer.length > 0) {
+      if (
+        this.activeSymbol &&
+        (this.liveTradeFlushBuffer.length > 0 ||
+          this.liveLiquidationFlushBuffer.length > 0)
+      ) {
         this.flushLiveTradesBuffer(this.activeSymbol);
       }
     };
@@ -1162,7 +1246,11 @@ export class BinanceStream {
     window.addEventListener("beforeunload", this.pageHideHandler);
 
     this.liveFlushTimer = window.setInterval(() => {
-      if (this.activeSymbol && this.liveTradeFlushBuffer.length > 0) {
+      if (
+        this.activeSymbol &&
+        (this.liveTradeFlushBuffer.length > 0 ||
+          this.liveLiquidationFlushBuffer.length > 0)
+      ) {
         this.flushLiveTradesBuffer(this.activeSymbol);
       }
     }, LIVE_FLUSH_INTERVAL_MS);
@@ -1306,7 +1394,22 @@ export class BinanceStream {
   }
 
   private flushLiveTradesBuffer(symbol: string): void {
-    if (this.liveTradeFlushBuffer.length === 0) return;
+    const hasTrades = this.liveTradeFlushBuffer.length > 0;
+    const hasLiqs = this.liveLiquidationFlushBuffer.length > 0;
+    if (!hasTrades && !hasLiqs) return;
+
+    const liqBatch = hasLiqs
+      ? this.liveLiquidationFlushBuffer.splice(
+          0,
+          this.liveLiquidationFlushBuffer.length,
+        )
+      : undefined;
+
+    if (!hasTrades) {
+      void persistToIdb({ symbol, liquidations: liqBatch });
+      return;
+    }
+
     const batch = this.liveTradeFlushBuffer.splice(
       0,
       this.liveTradeFlushBuffer.length,
@@ -1333,6 +1436,7 @@ export class BinanceStream {
       trades: batch,
       vpBuckets: buckets,
       intervals: updatedIntervals,
+      liquidations: liqBatch,
     });
   }
 
@@ -1454,7 +1558,7 @@ export class BinanceStream {
 
   private async loadTradesAndVpPipeline(
     symbol: PairSymbol,
-    vpHydrateStartMs: number,
+    _vpHydrateStartMs: number,
     tradeBackfillStartMs: number,
     hasMemoryTrades: boolean,
     session: number,
@@ -1463,7 +1567,7 @@ export class BinanceStream {
     if (!hasMemoryTrades || !coverageMemoryCache.has(symbol)) {
       const hydrated = await hydrateSymbolFromIdb(
         symbol,
-        vpHydrateStartMs,
+        Date.now() - VP_RETENTION_MS,
         Date.now() - RAW_TRADE_RETENTION_MS,
       );
       if (session !== this.sessionId || this.isDestroyed || signal.aborted) {
@@ -1479,6 +1583,15 @@ export class BinanceStream {
         if (latestCachedId > this.lastTradeId) {
           this.lastTradeId = latestCachedId;
         }
+      }
+      if (hydrated.liquidations.length > 0) {
+        const tfSec = getTimeframeSeconds(this.activeTimeframe);
+        this.callbacks.onHistoricalLiquidations?.(
+          hydrated.liquidations.map((ev) => ({
+            ...ev,
+            candleTime: Math.floor(ev.time / 1000 / tfSec) * tfSec,
+          })),
+        );
       }
       // Selalu callback onHistoricalTrades agar CandleAggregator turut
       // menarik vp_minute_buckets & notable_trades hasil hydrasi, meski
@@ -2179,6 +2292,7 @@ export class BinanceStream {
             list.splice(0, list.length - MAX_MEM_LIQUIDATIONS_PER_SYMBOL);
           }
 
+          this.liveLiquidationFlushBuffer.push(liqEvent);
           this.callbacks.onLiquidation?.(liqEvent);
         }
       } catch {
@@ -2420,7 +2534,11 @@ export class BinanceStream {
   }
 
   public disconnect(): void {
-    if (this.activeSymbol && this.liveTradeFlushBuffer.length > 0) {
+    if (
+      this.activeSymbol &&
+      (this.liveTradeFlushBuffer.length > 0 ||
+        this.liveLiquidationFlushBuffer.length > 0)
+    ) {
       this.flushLiveTradesBuffer(this.activeSymbol);
     }
 
