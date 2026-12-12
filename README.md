@@ -44,10 +44,11 @@ src/
 ├── store/
 │   └── useTerminalStore.ts              # Persisted UI, indicator & chart settings (Zustand)
 ├── core/
-│   ├── BinanceStream.ts                 # REST historical loader & auto-reconnecting WebSocket client
-│   └── CandleAggregator.ts              # Off-React tick-to-candle, footprint bin & imbalance engine
+│   ├── BinanceStream.ts                 # REST historical loader, IDB cache & WebSocket client
+│   ├── CandleAggregator.ts              # Off-React tick-to-candle, footprint bin & absorption engine
+│   └── vpAnalytics.ts                   # Session VWAP, HVN/LVN node detection & level touch helpers
 ├── plugins/
-│   ├── FootprintPrimitive.ts            # Footprint clusters, Big Trades, VWAP & Volume Profile canvas primitive
+│   ├── FootprintPrimitive.ts            # Footprint, Absorption, Big Trades, VWAP & VP canvas primitive
 │   └── DrawingPrimitive.ts              # Interactive chart drawings & FRVP/AVP histogram primitive
 └── components/
     ├── Header.tsx                       # Pair selector, timeframe, indicators & global settings bar
@@ -56,7 +57,7 @@ src/
     ├── LeftDrawingToolbar.tsx           # Drawing tool selector, magnet, lock & visibility controls
     ├── FloatingDrawingBar.tsx           # Quick toolbar for selected drawing styles & actions
     ├── DrawingSettingsModal.tsx         # Detailed drawing geometry, style & visibility modal
-    ├── IndicatorSettingsModal.tsx       # Configuration modal for Footprint, VWAP, VP & Big Trades
+    ├── IndicatorSettingsModal.tsx       # Configuration modal for Footprint, Absorption, VWAP & VP
     ├── SettingsModal.tsx                # Chart appearance, candles, scales & trading theme settings
     ├── SymbolSearchModal.tsx            # Futures pair search & switcher modal
     └── TvColorPicker.tsx                # Figma/TradingView-style color picker

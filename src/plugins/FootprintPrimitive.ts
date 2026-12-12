@@ -108,6 +108,7 @@ interface VpBin {
   sellVol: number;
   totalVol: number;
   delta: number;
+  isSynthetic?: boolean;
 }
 
 interface VpSession {
@@ -647,6 +648,7 @@ function buildVolumeProfileSessions(
       sellVol: b.sellVol,
       totalVol: b.totalVol,
       delta: b.delta,
+      isSynthetic: b.isSynthetic,
     }));
 
     let pocIdx = 0;
@@ -829,35 +831,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           for (const sess of sessions) {
             if (sess.bins.length === 0) continue;
 
-            const hvnSet = vp.showHvn
-              ? new Set(sess.hvns.map((n) => n.price))
-              : null;
-            const lvnSet = vp.showLvn
-              ? new Set(sess.lvns.map((n) => n.price))
-              : null;
-
-            const drawNodeBarHighlight = (
-              bx: number,
-              by: number,
-              bw: number,
-              bh: number,
-              nodeColor: string,
-            ) => {
-              if (bw <= 0 || bh <= 0) return;
-              ctx.save();
-              ctx.fillStyle = hexToRgba(nodeColor, 0.32);
-              ctx.fillRect(bx, by, bw, bh);
-              ctx.strokeStyle = hexToRgba(nodeColor, 0.95);
-              ctx.lineWidth = 1 * hRatio;
-              ctx.strokeRect(
-                bx + 0.5 * hRatio,
-                by + 0.5 * vRatio,
-                Math.max(1, bw - 1 * hRatio),
-                Math.max(1, bh - 1 * vRatio),
-              );
-              ctx.restore();
-            };
-
             const isVisibleInViewport =
               sess.endIdx >= startIdx && sess.startIdx <= endIdx;
             if (
@@ -908,6 +881,9 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               : xEnd;
             const leftAnchorX = xStart;
 
+            const deltaMaxW = Math.max(18 * hRatio, maxProfileW * 0.45);
+            const volMaxW = Math.max(18 * hRatio, maxProfileW * 0.55);
+
             if (isVisibleInViewport && xEnd > 0 && xStart < bitmapSize.width) {
               if (xStart >= 0 && xStart <= bitmapSize.width) {
                 ctx.save();
@@ -921,8 +897,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 ctx.restore();
               }
 
-              const deltaMaxW = Math.max(18 * hRatio, maxProfileW * 0.45);
-              const volMaxW = Math.max(18 * hRatio, maxProfileW * 0.55);
               const mirrorAxisX = isRightAligned
                 ? rightAnchorX - deltaMaxW
                 : leftAnchorX;
@@ -954,6 +928,35 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   ctx.restore();
                 }
               }
+
+              const hvnSet = vp.showHvn
+                ? new Set(sess.hvns.map((n) => n.price))
+                : null;
+              const lvnSet = vp.showLvn
+                ? new Set(sess.lvns.map((n) => n.price))
+                : null;
+
+              const drawNodeBarHighlight = (
+                bx: number,
+                by: number,
+                bw: number,
+                bh: number,
+                nodeColor: string,
+              ) => {
+                if (bw <= 0 || bh <= 0) return;
+                ctx.save();
+                ctx.fillStyle = hexToRgba(nodeColor, 0.32);
+                ctx.fillRect(bx, by, bw, bh);
+                ctx.strokeStyle = hexToRgba(nodeColor, 0.95);
+                ctx.lineWidth = 1 * hRatio;
+                ctx.strokeRect(
+                  bx + 0.5 * hRatio,
+                  by + 0.5 * vRatio,
+                  Math.max(1, bw - 1 * hRatio),
+                  Math.max(1, bh - 1 * vRatio),
+                );
+                ctx.restore();
+              };
 
               for (const bin of sess.bins) {
                 const yTopCoord = this.series.priceToCoordinate(
@@ -991,7 +994,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     ? rightAnchorX - barW
                     : leftAnchorX;
 
-                  if (colorMode === "net_delta") {
+                  if (colorMode === "net_delta" && !bin.isSynthetic) {
                     ctx.fillStyle = hexToRgba(
                       bin.delta >= 0 ? vp.buyColor : vp.sellColor,
                       netDeltaAlpha,
@@ -1034,10 +1037,12 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     );
                     ctx.fillRect(barX, yTop, barW, rowH);
                   }
+
                   if (nodeColor) {
                     drawNodeBarHighlight(barX, yTop, barW, rowH, nodeColor);
                   }
                 } else if (vp.displayMode === "delta") {
+                  if (bin.isSynthetic) continue;
                   const deltaRatio =
                     sess.maxAbsDelta > 0
                       ? Math.abs(bin.delta) / sess.maxAbsDelta
@@ -1100,27 +1105,29 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     );
                   }
                 } else {
-                  const deltaRatio =
-                    sess.maxAbsDelta > 0
-                      ? Math.abs(bin.delta) / sess.maxAbsDelta
-                      : 0;
-                  const imbPct =
-                    bin.totalVol > 0 ? Math.abs(bin.delta) / bin.totalVol : 0;
+                  if (!bin.isSynthetic) {
+                    const deltaRatio =
+                      sess.maxAbsDelta > 0
+                        ? Math.abs(bin.delta) / sess.maxAbsDelta
+                        : 0;
+                    const imbPct =
+                      bin.totalVol > 0 ? Math.abs(bin.delta) / bin.totalVol : 0;
 
-                  if (deltaRatio >= 0.015 && imbPct >= 0.03) {
-                    const curvedRatio = Math.pow(deltaRatio, 0.68);
-                    const deltaW = Math.max(
-                      2 * hRatio,
-                      deltaMaxW * curvedRatio,
-                    );
-                    ctx.fillStyle = hexToRgba(
-                      bin.delta >= 0 ? vp.buyColor : vp.sellColor,
-                      baseRowAlpha,
-                    );
-                    const deltaX = isRightAligned
-                      ? mirrorAxisX + 0.5 * hRatio
-                      : mirrorAxisX - deltaW;
-                    ctx.fillRect(deltaX, yTop, deltaW, rowH);
+                    if (deltaRatio >= 0.015 && imbPct >= 0.03) {
+                      const curvedRatio = Math.pow(deltaRatio, 0.68);
+                      const deltaW = Math.max(
+                        2 * hRatio,
+                        deltaMaxW * curvedRatio,
+                      );
+                      ctx.fillStyle = hexToRgba(
+                        bin.delta >= 0 ? vp.buyColor : vp.sellColor,
+                        baseRowAlpha,
+                      );
+                      const deltaX = isRightAligned
+                        ? mirrorAxisX + 0.5 * hRatio
+                        : mirrorAxisX - deltaW;
+                      ctx.fillRect(deltaX, yTop, deltaW, rowH);
+                    }
                   }
 
                   const volRatio =
@@ -1131,7 +1138,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     : mirrorAxisX + 0.5 * hRatio;
 
                   ctx.fillStyle =
-                    colorMode === "net_delta"
+                    colorMode === "net_delta" && !bin.isSynthetic
                       ? hexToRgba(
                           bin.delta >= 0 ? vp.buyColor : vp.sellColor,
                           netDeltaAlpha,
@@ -1141,77 +1148,80 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                           baseRowAlpha,
                         );
                   ctx.fillRect(volX, yTop, volW, rowH);
+
                   if (nodeColor) {
                     drawNodeBarHighlight(volX, yTop, volW, rowH, nodeColor);
                   }
                 }
               }
-            }
 
-            if (vp.showValueArea) {
-              const yVahCoord = this.series.priceToCoordinate(sess.vahPrice);
-              const yValCoord = this.series.priceToCoordinate(sess.valPrice);
-              const lineStartX = Math.max(0, xStart);
-              const lineEndX = sess.isActiveSession
-                ? bitmapSize.width
-                : Math.min(bitmapSize.width, xEnd);
+              if (vp.showValueArea) {
+                const yVahCoord = this.series.priceToCoordinate(sess.vahPrice);
+                const yValCoord = this.series.priceToCoordinate(sess.valPrice);
+                const lineStartX = Math.max(0, xStart);
+                const lineEndX = sess.isActiveSession
+                  ? bitmapSize.width
+                  : Math.min(bitmapSize.width, xEnd);
 
-              if (yVahCoord !== null && lineEndX > lineStartX) {
-                const yVah = Math.round(yVahCoord * vRatio) + 0.5;
-                ctx.save();
-                ctx.strokeStyle = hexToRgba(vp.vahColor, 0.85);
-                ctx.lineWidth = Math.max(1, vp.vahLineWidth ?? 1) * vRatio;
-                applyCanvasLineDash(ctx, vp.vahLineStyle ?? "dashed", hRatio);
-                ctx.beginPath();
-                ctx.moveTo(lineStartX, yVah);
-                ctx.lineTo(lineEndX, yVah);
-                ctx.stroke();
-                ctx.restore();
+                if (yVahCoord !== null && lineEndX > lineStartX) {
+                  const yVah = Math.round(yVahCoord * vRatio) + 0.5;
+                  ctx.save();
+                  ctx.strokeStyle = hexToRgba(vp.vahColor, 0.85);
+                  ctx.lineWidth = Math.max(1, vp.vahLineWidth ?? 1) * vRatio;
+                  applyCanvasLineDash(ctx, vp.vahLineStyle ?? "dashed", hRatio);
+                  ctx.beginPath();
+                  ctx.moveTo(lineStartX, yVah);
+                  ctx.lineTo(lineEndX, yVah);
+                  ctx.stroke();
+                  ctx.restore();
 
-                if (vp.showLabels && !sess.isActiveSession) {
-                  drawVpCenterRectLabel(
-                    ctx,
-                    `VAH ${sess.vahPrice.toFixed(2)}`,
-                    vp.vahColor,
-                    xStart,
-                    xEnd,
-                    yVah,
-                    bitmapSize.width,
-                    hRatio,
-                    vRatio,
-                    false,
-                  );
+                  if (vp.showLabels && !sess.isActiveSession) {
+                    drawVpCenterRectLabel(
+                      ctx,
+                      `VAH ${sess.vahPrice.toFixed(2)}`,
+                      vp.vahColor,
+                      xStart,
+                      xEnd,
+                      yVah,
+                      bitmapSize.width,
+                      hRatio,
+                      vRatio,
+                      false,
+                    );
+                  }
+                }
+
+                if (yValCoord !== null && lineEndX > lineStartX) {
+                  const yVal = Math.round(yValCoord * vRatio) + 0.5;
+                  ctx.save();
+                  ctx.strokeStyle = hexToRgba(vp.valColor, 0.85);
+                  ctx.lineWidth = Math.max(1, vp.valLineWidth ?? 1) * vRatio;
+                  applyCanvasLineDash(ctx, vp.valLineStyle ?? "dashed", hRatio);
+                  ctx.beginPath();
+                  ctx.moveTo(lineStartX, yVal);
+                  ctx.lineTo(lineEndX, yVal);
+                  ctx.stroke();
+                  ctx.restore();
+
+                  if (vp.showLabels && !sess.isActiveSession) {
+                    drawVpCenterRectLabel(
+                      ctx,
+                      `VAL ${sess.valPrice.toFixed(2)}`,
+                      vp.valColor,
+                      xStart,
+                      xEnd,
+                      yVal,
+                      bitmapSize.width,
+                      hRatio,
+                      vRatio,
+                      false,
+                    );
+                  }
                 }
               }
-
-              if (yValCoord !== null && lineEndX > lineStartX) {
-                const yVal = Math.round(yValCoord * vRatio) + 0.5;
-                ctx.save();
-                ctx.strokeStyle = hexToRgba(vp.valColor, 0.85);
-                ctx.lineWidth = Math.max(1, vp.valLineWidth ?? 1) * vRatio;
-                applyCanvasLineDash(ctx, vp.valLineStyle ?? "dashed", hRatio);
-                ctx.beginPath();
-                ctx.moveTo(lineStartX, yVal);
-                ctx.lineTo(lineEndX, yVal);
-                ctx.stroke();
-                ctx.restore();
-
-                if (vp.showLabels && !sess.isActiveSession) {
-                  drawVpCenterRectLabel(
-                    ctx,
-                    `VAL ${sess.valPrice.toFixed(2)}`,
-                    vp.valColor,
-                    xStart,
-                    xEnd,
-                    yVal,
-                    bitmapSize.width,
-                    hRatio,
-                    vRatio,
-                    false,
-                  );
-                }
-              }
             }
+
+            const lineStartX = Math.max(0, xStart);
 
             if (vp.showPoc) {
               const yPocCoord = this.series.priceToCoordinate(
@@ -1247,7 +1257,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   }
                 }
 
-                const lineStartX = Math.max(0, xStart);
                 if (lineEndX > lineStartX) {
                   ctx.save();
                   ctx.strokeStyle = vp.pocColor;
@@ -1288,8 +1297,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               }
             }
 
-            const lineStartX = Math.max(0, xStart);
-
             if (vp.showVwap && sess.vwapPrice > 0) {
               const yVwapCoord = this.series.priceToCoordinate(sess.vwapPrice);
               if (yVwapCoord !== null) {
@@ -1303,15 +1310,6 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 let isNaked = false;
 
                 if (histOnly) {
-                  const isActiveRightAnchored =
-                    sess.isActiveSession && Boolean(vp.anchorActiveRight);
-                  const isRightAligned =
-                    isActiveRightAnchored || vp.align === "right";
-                  const rightAnchorX = isActiveRightAnchored
-                    ? bitmapSize.width
-                    : xEnd;
-                  const volMaxW = Math.max(18 * hRatio, maxProfileW * 0.55);
-
                   vwapStartX = Math.max(
                     0,
                     isRightAligned ? rightAnchorX - maxProfileW : xStart,
@@ -3631,6 +3629,24 @@ export class FootprintPrimitive implements ISeriesPrimitive<Time> {
           `VWAP ${active.vwapPrice.toFixed(2)}`,
           vp.vwapColor ?? "#a855f7",
         );
+      }
+      if (vp.showHvn) {
+        for (const hvn of active.hvns) {
+          pushBadge(
+            hvn.price + effectiveStep / 2,
+            `HVN ${hvn.price.toFixed(2)}`,
+            vp.hvnColor ?? "#22c55e",
+          );
+        }
+      }
+      if (vp.showLvn) {
+        for (const lvn of active.lvns) {
+          pushBadge(
+            lvn.price + effectiveStep / 2,
+            `LVN ${lvn.price.toFixed(2)}`,
+            vp.lvnColor ?? "#ef4444",
+          );
+        }
       }
     }
   }

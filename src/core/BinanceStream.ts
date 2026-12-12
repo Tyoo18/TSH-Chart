@@ -13,6 +13,7 @@ import type { HistoricalKline } from "./CandleAggregator";
 
 interface StreamCallbacks {
   onHistoricalKlines: (klines: HistoricalKline[]) => void;
+  onOlderKlinesLoaded?: (klines: HistoricalKline[]) => void;
   onHistoricalTrades: (trades: AggTrade[]) => void;
   onTrade: (trade: AggTrade) => void;
   onDepth: (depth: OrderBookSnapshot) => void;
@@ -1050,8 +1051,17 @@ export class BinanceStream {
   private liveTradeFlushBuffer: AggTrade[] = [];
   private callbacks: StreamCallbacks;
 
+  private isFetchingOlderKlines = false;
+  private hasMoreOlderKlines = true;
+  private serverClockOffsetMs = 0;
+  private hasClockSample = false;
+
   constructor(callbacks: StreamCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  public getServerNowMs(): number {
+    return Date.now() + this.serverClockOffsetMs;
   }
 
   private async fetchJson<T>(
@@ -1097,6 +1107,9 @@ export class BinanceStream {
     const currentSession = ++this.sessionId;
     const abortController = new AbortController();
     this.restAbortController = abortController;
+
+    this.isFetchingOlderKlines = false;
+    this.hasMoreOlderKlines = true;
 
     this.callbacks.onStatusChange("connecting");
 
@@ -1235,6 +1248,61 @@ export class BinanceStream {
       currentSession,
       abortController.signal,
     );
+  }
+
+  public async loadOlderKlines(oldestCandleTimeSec: number): Promise<void> {
+    if (
+      this.isFetchingOlderKlines ||
+      !this.hasMoreOlderKlines ||
+      this.isDestroyed ||
+      !this.restAbortController ||
+      !this.activeSymbol ||
+      !Number.isFinite(oldestCandleTimeSec)
+    ) {
+      return;
+    }
+
+    const session = this.sessionId;
+    const signal = this.restAbortController.signal;
+    const symbol = this.activeSymbol;
+    const timeframe = this.activeTimeframe;
+    const endTimeMs = oldestCandleTimeSec * 1000 - 1;
+
+    this.isFetchingOlderKlines = true;
+    try {
+      const url = `${FAPI_BASE}/klines?symbol=${symbol}&interval=${timeframe}&endTime=${endTimeMs}&limit=1500`;
+      const raw = await this.fetchJson<unknown[][]>(url, signal, 6000, true);
+
+      if (session !== this.sessionId || this.isDestroyed || signal.aborted) {
+        return;
+      }
+
+      if (!Array.isArray(raw) || raw.length === 0) {
+        this.hasMoreOlderKlines = false;
+        return;
+      }
+
+      if (raw.length < 1500) {
+        this.hasMoreOlderKlines = false;
+      }
+
+      const parsed = parseRawKlines(raw);
+      if (parsed.length === 0) return;
+
+      const cacheKey = `${symbol}_${timeframe}`;
+      const existing = klineMemoryCache.get(cacheKey) ?? [];
+      const mergedMap = new Map<number, HistoricalKline>();
+      for (const k of parsed) mergedMap.set(k.time, k);
+      for (const k of existing) mergedMap.set(k.time, k);
+      const merged = Array.from(mergedMap.values()).sort(
+        (a, b) => a.time - b.time,
+      );
+      klineMemoryCache.set(cacheKey, merged);
+
+      this.callbacks.onOlderKlinesLoaded?.(parsed);
+    } finally {
+      this.isFetchingOlderKlines = false;
+    }
   }
 
   private flushLiveTradesBuffer(symbol: string): void {
@@ -1858,6 +1926,19 @@ export class BinanceStream {
         }
 
         const tradeTime = Number(payload.T ?? Date.now());
+
+        // Sample server clock offset dari timestamp trade Binance
+        const localNow = Date.now();
+        const sampleOffset = tradeTime - localNow;
+        if (!this.hasClockSample) {
+          this.serverClockOffsetMs = sampleOffset;
+          this.hasClockSample = true;
+        } else {
+          // Smooth exponential average agar tidak terpengaruh spike jaringan
+          this.serverClockOffsetMs =
+            this.serverClockOffsetMs * 0.9 + sampleOffset * 0.1;
+        }
+
         this.lastTradeAt = Date.now();
 
         if (!this.tradeWsHasReceivedFirstTrade) {
@@ -2349,6 +2430,9 @@ export class BinanceStream {
     this.lastTradeId = 0;
     this.tradeWsHasReceivedFirstTrade = false;
     this.activeSymbol = null;
+
+    this.isFetchingOlderKlines = false;
+    this.hasMoreOlderKlines = true;
 
     this.lastKnownOi = null;
     this.activeOiCandleTime = 0;

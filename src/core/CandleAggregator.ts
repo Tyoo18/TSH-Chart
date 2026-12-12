@@ -549,15 +549,23 @@ export class CandleAggregator {
       ) {
         this.candles.sort((a, b) => a.time - b.time);
       }
-    } else if (!meta) {
-      meta = {
-        firstTradeId: Infinity,
-        lastTradeId: -1,
-        isPartialCoverage: false,
-        hasRealVpLevels: false,
-        notableTrades: new Map<number, AggTrade>(),
-      };
-      this.candleMeta.set(bucketTime, meta);
+    } else {
+      if (candle.volume === 0 && candle.rawTrades.length === 0) {
+        candle.open = trade.price;
+        candle.high = trade.price;
+        candle.low = trade.price;
+        candle.close = trade.price;
+      }
+      if (!meta) {
+        meta = {
+          firstTradeId: Infinity,
+          lastTradeId: -1,
+          isPartialCoverage: false,
+          hasRealVpLevels: false,
+          notableTrades: new Map<number, AggTrade>(),
+        };
+        this.candleMeta.set(bucketTime, meta);
+      }
     }
 
     if (trade.quoteQty >= NOTABLE_TRADE_MIN_USD) {
@@ -635,6 +643,42 @@ export class CandleAggregator {
 
   public processTrade(trade: AggTrade): FootprintCandle {
     return this.ingestTradeInternal(trade, true);
+  }
+
+  public ensureCurrentBucket(nowMs: number): FootprintCandle | null {
+    const latest = this.getLatestCandle();
+    if (!latest) return null;
+
+    const currentBucket = getBucketTimestampSec(nowMs, this.timeframe);
+    if (currentBucket <= latest.time) return null;
+
+    const emptyCandle: FootprintCandle = {
+      time: currentBucket,
+      open: latest.close,
+      high: latest.close,
+      low: latest.close,
+      close: latest.close,
+      volume: 0,
+      buyVol: 0,
+      sellVol: 0,
+      delta: 0,
+      tradeCount: 0,
+      isHistoricalSeed: false,
+      rawTrades: [],
+      levels: new Map<number, FootprintCell>(),
+    };
+
+    this.candleMap.set(currentBucket, emptyCandle);
+    this.candleMeta.set(currentBucket, {
+      firstTradeId: Infinity,
+      lastTradeId: -1,
+      isPartialCoverage: false,
+      hasRealVpLevels: false,
+      notableTrades: new Map<number, AggTrade>(),
+    });
+    this.candles.push(emptyCandle);
+    this.dataRevision++;
+    return emptyCandle;
   }
 
   public getCandles(): FootprintCandle[] {

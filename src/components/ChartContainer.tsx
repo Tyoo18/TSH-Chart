@@ -144,6 +144,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const oiLineSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
     const primitiveRef = useRef<FootprintPrimitive | null>(null);
     const drawingPrimitiveRef = useRef<DrawingPrimitive | null>(null);
+    const streamRef = useRef<BinanceStream | null>(null);
 
     const internalDepthRef = useRef<OrderBookSnapshot | null>(null);
     const hoveredTimeRef = useRef<number | null>(null);
@@ -496,7 +497,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       const yLast = series.priceToCoordinate(latest.close);
       if (yLast !== null) {
         const tfSec = TIMEFRAME_SECONDS[timeframeRef.current];
-        const nowSec = Math.floor(Date.now() / 1000);
+        const serverNowMs = streamRef.current?.getServerNowMs() ?? Date.now();
+        const nowSec = Math.floor(serverNowMs / 1000);
         const remaining = latest.time + tfSec - nowSec;
         const height = t.showCountdown ? 31 : 19;
 
@@ -762,9 +764,16 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         syncAxisBadgesDom.current();
       });
 
-      chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      chart.timeScale().subscribeVisibleLogicalRangeChange((logicalRange) => {
         applyCandleAppearance.current();
         syncAxisBadgesDom.current();
+
+        if (logicalRange && logicalRange.from < 20) {
+          const candles = aggregatorRef.current.getCandles();
+          if (candles.length > 0) {
+            void streamRef.current?.loadOlderKlines(candles[0].time);
+          }
+        }
       });
 
       const resolveChartPoint = (
@@ -1320,6 +1329,28 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           hudDirty = false;
           syncHud.current();
         }
+
+        // Roll candle baru tepat di boundary server time (00:00 candle baru
+        // langsung muncul tanpa menunggu trade pertama).
+        const serverNowMs = streamRef.current?.getServerNowMs() ?? Date.now();
+        const rolled = aggregatorRef.current.ensureCurrentBucket(serverNowMs);
+        if (rolled) {
+          candleSeries.update({
+            time: rolled.time as Time,
+            open: rolled.open,
+            high: rolled.high,
+            low: rolled.low,
+            close: rolled.close,
+          });
+          deltaSeries.update({
+            time: rolled.time as Time,
+            value: 0,
+            color: hexToRgba(deltaStyleRef.current.upColor, 0.5),
+          });
+          primitiveDirtyRef.current = true;
+          hudDirty = true;
+        }
+
         syncAxisBadgesDom.current();
         rafId = requestAnimationFrame(frameLoop);
       };
@@ -1373,6 +1404,51 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           setIsAutoScale(true);
           applyCandleAppearance.current();
 
+          primitiveDirtyRef.current = true;
+          drawingDirtyRef.current = true;
+          hudDirty = true;
+        },
+        onOlderKlinesLoaded: (klines) => {
+          if (klines.length === 0) return;
+          const timeScale = chartRef.current?.timeScale();
+          const prevRange = timeScale?.getVisibleLogicalRange() ?? null;
+          const prevCount = aggregatorRef.current.getCandles().length;
+
+          aggregatorRef.current.seedHistoricalCandles(klines);
+          const allCandles = aggregatorRef.current.getCandles();
+          const addedCount = allCandles.length - prevCount;
+          const dl = deltaStyleRef.current;
+          const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
+
+          candleSeries.setData(
+            allCandles.map((c) => ({
+              time: c.time as Time,
+              open: c.open,
+              high: c.high,
+              low: c.low,
+              close: c.close,
+            })),
+          );
+
+          deltaSeries.setData(
+            allCandles.map((c) => ({
+              time: c.time as Time,
+              value: c.delta,
+              color:
+                c.delta >= 0
+                  ? hexToRgba(dl.upColor, alpha)
+                  : hexToRgba(dl.downColor, alpha),
+            })),
+          );
+
+          if (prevRange && addedCount > 0 && timeScale) {
+            timeScale.setVisibleLogicalRange({
+              from: prevRange.from + addedCount,
+              to: prevRange.to + addedCount,
+            });
+          }
+
+          applyCandleAppearance.current();
           primitiveDirtyRef.current = true;
           drawingDirtyRef.current = true;
           hudDirty = true;
@@ -1499,10 +1575,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         },
       });
 
+      streamRef.current = stream;
       stream.connect(symbol, timeframe);
 
       return () => {
         cancelAnimationFrame(rafId);
+        streamRef.current = null;
         stream.disconnect();
       };
     }, [symbol, timeframe, aggregatorRef, onDepthUpdate, setConnectionStatus]);
