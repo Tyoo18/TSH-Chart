@@ -18,6 +18,7 @@ import {
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type {
+  AbsorptionLabelStyle,
   BigTradesDisplayRange,
   BigTradesInputMode,
   BigTradesMarkerShape,
@@ -30,6 +31,7 @@ import type {
   LiquidationsSettings,
   OpenInterestSettings,
   VolumeProfileAlign,
+  VolumeProfileColorMode,
   VolumeProfileDisplayMode,
   VolumeProfilePeriod,
   VwapPeriod,
@@ -1497,11 +1499,38 @@ export const IndicatorSettingsModal: React.FC = () => {
               />
 
               <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Label Terminology</span>
+                <select
+                  value={absorption.labelStyle ?? "participant"}
+                  onChange={(e) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      absorption: {
+                        labelStyle: e.target.value as AbsorptionLabelStyle,
+                      },
+                    })
+                  }
+                  className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                >
+                  <option value="participant">Buyer / Seller Absorption</option>
+                  <option value="direction">
+                    Bullish / Bearish Absorption
+                  </option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between">
                 <span className="text-zinc-300">
-                  Bullish / Bearish Absorption colors
+                  {(absorption.labelStyle ?? "participant") === "participant"
+                    ? "Buyer / Seller Absorption colors"
+                    : "Bullish / Bearish Absorption colors"}
                 </span>
                 <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-zinc-400">Bull</span>
+                  <span className="text-[10px] text-zinc-400">
+                    {(absorption.labelStyle ?? "participant") === "participant"
+                      ? "Buyer"
+                      : "Bull"}
+                  </span>
                   <TvColorPicker
                     value={absorption.bullishColor}
                     onChange={(bullishColor) =>
@@ -1510,7 +1539,11 @@ export const IndicatorSettingsModal: React.FC = () => {
                       })
                     }
                   />
-                  <span className="text-[10px] text-zinc-400">Bear</span>
+                  <span className="text-[10px] text-zinc-400">
+                    {(absorption.labelStyle ?? "participant") === "participant"
+                      ? "Seller"
+                      : "Bear"}
+                  </span>
                   <TvColorPicker
                     value={absorption.bearishColor}
                     onChange={(bearishColor) =>
@@ -1543,10 +1576,13 @@ export const IndicatorSettingsModal: React.FC = () => {
                   Show Strength Score Labels
                 </span>
                 <ToggleSwitch
-                  checked={absorption.showLabels}
-                  onChange={(showLabels) =>
+                  checked={absorption.showScoreLabels ?? absorption.showLabels}
+                  onChange={(showScoreLabels) =>
                     updateIndicatorInstance(activeInstanceId, {
-                      absorption: { showLabels },
+                      absorption: {
+                        showScoreLabels,
+                        showLabels: showScoreLabels,
+                      },
                     })
                   }
                   accentColor={theme.uiAccent}
@@ -1687,6 +1723,21 @@ export const IndicatorSettingsModal: React.FC = () => {
                   <option value="left">Left of Session</option>
                   <option value="right">Right of Session</option>
                 </select>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Anchor Active Session to Right Edge
+                </span>
+                <ToggleSwitch
+                  checked={volumeProfile.anchorActiveRight ?? false}
+                  onChange={(anchorActiveRight) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      volumeProfile: { anchorActiveRight },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
               </div>
 
               {(() => {
@@ -1867,6 +1918,162 @@ export const IndicatorSettingsModal: React.FC = () => {
                   accentColor={theme.uiAccent}
                 />
               </div>
+
+              {/* Session VWAP Line Settings */}
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Session VWAP Line</span>
+                <div className="flex items-center gap-1.5">
+                  <TvColorPicker
+                    value={volumeProfile.vwapColor ?? "#a855f7"}
+                    onChange={(vwapColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { vwapColor },
+                      })
+                    }
+                  />
+                  <select
+                    disabled={!(volumeProfile.showVwap ?? true)}
+                    value={volumeProfile.vwapLineStyle ?? "solid"}
+                    onChange={(e) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: {
+                          vwapLineStyle: e.target.value as LineStyleType,
+                        },
+                      })
+                    }
+                    className="rounded border px-1.5 py-1 text-[11px] text-zinc-100 outline-none disabled:opacity-40"
+                    style={inputStyle}
+                  >
+                    <option value="solid">Solid</option>
+                    <option value="dashed">Dashed</option>
+                    <option value="dotted">Dotted</option>
+                  </select>
+                  <NumericInput
+                    disabled={!(volumeProfile.showVwap ?? true)}
+                    value={volumeProfile.vwapLineWidth ?? 2}
+                    min={1}
+                    max={5}
+                    onCommit={(val) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { vwapLineWidth: Math.round(val) },
+                      })
+                    }
+                    className="w-11 rounded border px-1.5 py-1 font-mono text-[11px] text-zinc-100 outline-none disabled:opacity-40"
+                    style={inputStyle}
+                  />
+                  <ToggleSwitch
+                    checked={volumeProfile.showVwap ?? true}
+                    onChange={(showVwap) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { showVwap },
+                      })
+                    }
+                    accentColor={theme.uiAccent}
+                  />
+                </div>
+              </div>
+
+              {/* VWAP Only on Histogram & Extend Naked VWAP */}
+              {(volumeProfile.showVwap ?? true) && (
+                <>
+                  <div className="flex items-center justify-between pl-2">
+                    <span className="text-zinc-400">
+                      VWAP Only on Histogram
+                    </span>
+                    <ToggleSwitch
+                      checked={volumeProfile.vwapHistogramOnly ?? false}
+                      onChange={(vwapHistogramOnly) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          volumeProfile: { vwapHistogramOnly },
+                        })
+                      }
+                      accentColor={theme.uiAccent}
+                    />
+                  </div>
+
+                  {!(volumeProfile.vwapHistogramOnly ?? false) && (
+                    <div className="flex items-center justify-between pl-2">
+                      <span className="text-zinc-400">
+                        Extend Naked VWAP until touched
+                      </span>
+                      <ToggleSwitch
+                        checked={volumeProfile.extendNakedVwap ?? false}
+                        onChange={(extendNakedVwap) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            volumeProfile: { extendNakedVwap },
+                          })
+                        }
+                        accentColor={theme.uiAccent}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* HVN & LVN Nodes */}
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">HVN / LVN Nodes</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-zinc-400">HVN</span>
+                  <TvColorPicker
+                    value={volumeProfile.hvnColor ?? "#22c55e"}
+                    onChange={(hvnColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { hvnColor },
+                      })
+                    }
+                  />
+                  <ToggleSwitch
+                    checked={volumeProfile.showHvn ?? false}
+                    onChange={(showHvn) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { showHvn },
+                      })
+                    }
+                    accentColor={theme.uiAccent}
+                  />
+                  <span className="text-[10px] text-zinc-400">LVN</span>
+                  <TvColorPicker
+                    value={volumeProfile.lvnColor ?? "#ef4444"}
+                    onChange={(lvnColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { lvnColor },
+                      })
+                    }
+                  />
+                  <ToggleSwitch
+                    checked={volumeProfile.showLvn ?? false}
+                    onChange={(showLvn) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { showLvn },
+                      })
+                    }
+                    accentColor={theme.uiAccent}
+                  />
+                </div>
+              </div>
+
+              {(volumeProfile.showHvn || volumeProfile.showLvn) && (
+                <>
+                  <div className="flex items-center justify-between pl-2">
+                    <span className="text-zinc-400">
+                      Node Sensitivity (10-90)
+                    </span>
+                    <NumericInput
+                      value={volumeProfile.nodeSensitivity ?? 50}
+                      min={10}
+                      max={90}
+                      onCommit={(val) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          volumeProfile: { nodeSensitivity: Math.round(val) },
+                        })
+                      }
+                      className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                </>
+              )}
 
               {/* VAH & VAL Line Settings */}
               <div className="flex items-center justify-between">
@@ -2130,6 +2337,41 @@ export const IndicatorSettingsModal: React.FC = () => {
                     })
                   }
                   accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Histogram Color Mode</span>
+                <select
+                  value={volumeProfile.colorMode ?? "buy_sell"}
+                  onChange={(e) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      volumeProfile: {
+                        colorMode: e.target.value as VolumeProfileColorMode,
+                      },
+                    })
+                  }
+                  className="w-48 rounded border px-2.5 py-1 text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                >
+                  <option value="buy_sell">Split Buy / Sell</option>
+                  <option value="net_delta">Net Delta Intensity</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Outside VA Opacity (%)</span>
+                <NumericInput
+                  value={volumeProfile.outsideVaOpacity ?? 24}
+                  min={5}
+                  max={95}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      volumeProfile: { outsideVaOpacity: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
                 />
               </div>
             </>

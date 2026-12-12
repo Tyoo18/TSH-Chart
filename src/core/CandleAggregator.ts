@@ -855,9 +855,11 @@ export class CandleAggregator {
               lowPrice: lowMinP,
               highPrice: lowMaxP + this.tickSize,
               absorbedVol: lowTotal,
+              absorbedVolume: lowTotal,
               aggressiveVol: lowSell,
               passiveVol: lowBuy,
               delta: lowBuy - lowSell,
+              zoneDelta: lowBuy - lowSell,
               strength: lowTotal / baseline,
             };
           }
@@ -875,9 +877,11 @@ export class CandleAggregator {
               lowPrice: highMinP,
               highPrice: highMaxP + this.tickSize,
               absorbedVol: highTotal,
+              absorbedVolume: highTotal,
               aggressiveVol: highBuy,
               passiveVol: highSell,
               delta: highBuy - highSell,
+              zoneDelta: highBuy - highSell,
               strength: highTotal / baseline,
             };
           }

@@ -51,6 +51,8 @@ export type VolumeProfileDisplayMode =
 
 export type VolumeProfileAlign = "left" | "right";
 
+export type VolumeProfileColorMode = "buy_sell" | "net_delta";
+
 export type VwapPeriod = "daily" | "weekly" | "monthly";
 
 export type VwapSource = "hlc3" | "close" | "ohlc4";
@@ -211,6 +213,20 @@ export interface VolumeProfileSettings {
   sellColor: string;
   opacity: number;
   showLabels: boolean;
+  anchorActiveRight: boolean;
+  outsideVaOpacity: number;
+  colorMode: VolumeProfileColorMode;
+  showVwap: boolean;
+  vwapColor: string;
+  vwapLineStyle: LineStyleType;
+  vwapLineWidth: number;
+  vwapHistogramOnly: boolean;
+  extendNakedVwap: boolean;
+  showHvn: boolean;
+  showLvn: boolean;
+  nodeSensitivity: number;
+  hvnColor: string;
+  lvnColor: string;
 }
 
 export interface VwapSettings {
@@ -343,9 +359,11 @@ export interface AbsorptionEvent {
   lowPrice: number;
   highPrice: number;
   absorbedVol: number;
+  absorbedVolume: number;
   aggressiveVol: number;
   passiveVol: number;
   delta: number;
+  zoneDelta: number;
   strength: number;
 }
 
@@ -354,15 +372,19 @@ export interface AbsorptionSettings {
   minDeltaRatio: number;
   zoneHeightPct: number;
   lookbackCandles: number;
+  labelStyle: AbsorptionLabelStyle;
   bullishColor: string;
   bearishColor: string;
   markerSize: number;
   showLabels: boolean;
+  showScoreLabels: boolean;
   enableZones: boolean;
   zoneBars: number; // 0 = extend sampai tertembus harga
   zoneOpacity: number;
   showTooltip?: boolean;
 }
+
+export type AbsorptionLabelStyle = "participant" | "direction";
 
 export type LiquidationSide = "BUY" | "SELL";
 
