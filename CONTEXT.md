@@ -8,7 +8,7 @@
 - **Styling:** Tailwind CSS v4
 - **Charting Engine:** TradingView Lightweight Charts v5 (`ISeriesPrimitive` custom canvas renderers)
 - **State Management:** Zustand v5 (persisted ke `localStorage`)
-- **Local Persistence:** IndexedDB (`tsh_orderflow_db_v2`, v3) untuk raw `aggTrade` (12 jam), 1m klines (14 hari), coverage intervals, `vp_minute_buckets` (30 hari), `notable_trades` (>= $2,500, 30 hari), dan `liquidations` (30 hari)
+- **Local Persistence:** IndexedDB (`tsh_orderflow_db_v2`, v3) untuk raw `aggTrade` (12 jam), 1m klines (14 hari), coverage intervals, `vp_minute_buckets` (30 hari), `notable_trades` (>= \$2,500, 30 hari), dan `liquidations` (30 hari)
 
 ## 2. Core Architecture & Data Flow
 
@@ -68,12 +68,10 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ### Ringkasan Progress Terkini
 
-- **File Berubah:** `src/types/market.ts`, `src/store/useTerminalStore.ts`, `src/core/BinanceStream.ts`, `src/core/CandleAggregator.ts`, `src/core/vpAnalytics.ts`, `src/plugins/FootprintPrimitive.ts`, `src/components/ChartContainer.tsx`, `src/components/IndicatorSettingsModal.tsx`, `README.md`
+- **File Berubah:** `src/types/market.ts`, `src/store/useTerminalStore.ts`, `src/core/vpAnalytics.ts`, `src/plugins/FootprintPrimitive.ts`, `src/components/IndicatorSettingsModal.tsx`
 - **Ditambah / Diubah:**
-  - **Absorption Detector Enhancements:** Tambah `labelStyle` (`Buyer / Seller` vs `Bullish / Bearish`), tampilkan `Absorbed [qty] [BASE] • Δ [delta]` di hover tooltip, dan hubungkan `showScoreLabels` langsung ke canvas.
-  - **Auto Volume Profile & `vpAnalytics.ts`:** Kunci mirror axis tepat di `xStart`, tambah `anchorActiveRight`, dynamic `priceAxisViews()` badge untuk sesi berjalan, Session VWAP (`vwapHistogramOnly` atau extend sepanjang sesi), highlight bar HVN/LVN, `outsideVaOpacity`, `colorMode` (`buy_sell` / `net_delta`), serta filter bar Delta sintetik (`!bin.isSynthetic`).
-  - **Stream, Countdown & Storage (IDB v3):** Tambah lazy-load histori klines saat scroll kiri (`loadOlderKlines`), sinkronisasi countdown dengan clock server Binance + `ensureCurrentBucket()`, naikkan `tsh_orderflow_db_v2` ke v3 dengan store `liquidations` dan retensi 30 hari (`vp_minute_buckets`, `notable_trades`, `liquidations`) / 14 hari (`kline_1m_cache`).
-- **Belum Selesai:** Fitur roadmap **#3 Unfinished Auction & Naked POC (nPOC)**, **#4 Pulling & Stacking (L2 Order Book)**, serta **#5 Quality-of-Life & Terminal UX Enhancements**.
+  - **Naked POC (nPOC) Enhancement:** Refactor pengecekan touch nPOC memakai `findLevelTouchCandleIdx()`, tambah `nakedPocColor` & `showNakedPocLabel` (badge `nPOC` di sisi kanan chart untuk level yang belum tersentuh).
+- **Belum Selesai:** Fitur roadmap **#4 Pulling & Stacking (L2 Order Book) & Terminal UX Enhancements**.
 
 ### 1. Absorption Detector — **DONE**
 
@@ -97,29 +95,22 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
   - `src/components/ChartContainer.tsx`: Tambah `oiDeltaSeries` (`HistogramSeries`) & `oiLineSeries` (`LineSeries`), auto-stacking margin sub-pane bawah, sambungkan callback `onHistoricalOpenInterest`, `onOpenInterest`, `onHistoricalLiquidations`, `onLiquidation` dari `BinanceStream`, serta sesuaikan pemanggilan `new FootprintPrimitive(aggregatorRef.current, optionsRef.current, () => internalDepthRef.current)`.
   - `src/components/IndicatorSettingsModal.tsx`: Form pengaturan parameter & warna untuk `"open_interest"` dan `"liquidations"`.
 
-### 3. Unfinished Auction & Naked POC (nPOC) — **TODO (Next)**
+### 3. Naked POC (nPOC) Enhancement — **DONE**
 
-- **Status Saat Ini:**
-  - `VolumeProfileSettings` sudah memiliki `extendNakedPoc: boolean` yang di-render di `FootprintPrimitive.ts` (garis POC sesi sebelumnya diteruskan jika `vp.extendNakedPoc && !sess.isActiveSession`).
-  - **Unfinished Auction** belum ada.
-- **Target Fitur:**
-  - **Unfinished Auction (Footprint):** Deteksi pada level harga `high` dan `low` setiap `FootprintCandle` di mana **kedua sisi** transaksi tidak nol (`cell.buyVol > 0 && cell.sellVol > 0` pada ekstrem candle yang sudah closed & bukan `isHistoricalSeed`/`isPartialCoverage`). Tandai dengan garis horizontal/highlight di level ekstrem candle sampai harga kembali menyentuh/menembus level tersebut (atau dibatasi `maxBars`).
-  - **Naked POC (nPOC) Enhancement:** Pastikan pengecekan _mitigation/touch_ terhadap nPOC (berhenti otomatis tepat di candle yang pertama kali menyentuh harga POC sesi lampau) serta opsi visual/label khusus untuk nPOC yang masih _untested_.
-- **Titik Integrasi:** `market.ts` (setting di `FootprintSettings` / `VolumeProfileSettings`), `CandleAggregator.ts` (atau helper di `FootprintPrimitive.ts`), `IndicatorSettingsModal.tsx`.
+- **Status:** Sudah terimplementasi end-to-end.
+- **Ringkasan Implementasi:**
+  - `src/types/market.ts` & `src/store/useTerminalStore.ts`: Tambah `nakedPocColor` dan `showNakedPocLabel` di `VolumeProfileSettings` beserta default config-nya di `DEFAULT_VOLUME_PROFILE_SETTINGS`.
+  - `src/core/vpAnalytics.ts`: Gunakan `findLevelTouchCandleIdx()` untuk pengecekan touch level Naked POC.
+  - `src/plugins/FootprintPrimitive.ts`: Render badge `nPOC` di sisi kanan chart untuk level Naked POC yang belum tersentuh harga.
+  - `src/components/IndicatorSettingsModal.tsx`: Tambah kontrol `nakedPocColor` dan `showNakedPocLabel` pada pengaturan Volume Profile.
 
-### 4. Pulling & Stacking (L2 Order Book di Sekitar Level VP) — **TODO**
+### 4. Pulling & Stacking (L2 Order Book) & Terminal UX Enhancements — **TODO**
 
-- **Status Saat Ini:**
-  - `BinanceStream.ts` sudah menerima stream `@depth20@100ms` dan meneruskan `OrderBookSnapshot` (`bids`, `asks`, `lastUpdateId`) ke `onDepth` -> `internalDepthRef` (`ChartContainer.tsx`), `latestDepthRef` (`App.tsx` -> `OrderflowSidebar.tsx`), dan `FootprintPrimitive` (`getDepth`).
-  - Belum ada tracking selisih/delta antar snapshot L2 untuk mendeteksi penambahan (_stacking_) atau penarikan (_pulling_) limit order.
-- **Target Fitur:**
+- **Pulling & Stacking (L2 Order Book di Sekitar Level VP):**
+  - **Status Saat Ini:** `BinanceStream.ts` sudah menerima stream `@depth20@100ms` dan meneruskan `OrderBookSnapshot` (`bids`, `asks`, `lastUpdateId`) ke `onDepth` -> `internalDepthRef` (`ChartContainer.tsx`), `latestDepthRef` (`App.tsx` -> `OrderflowSidebar.tsx`), dan `FootprintPrimitive` (`getDepth`), namun belum ada tracking delta antar snapshot L2.
   - **L2 Delta Tracker:** Bandingkan `OrderBookSnapshot` terbaru dengan snapshot sebelumnya (atau rolling window beberapa detik) per price level (`quantized` ke `tickSize` atau `vpTickSize`) untuk menghitung `bidChange` dan `askChange` (positif = **Stacking**, negatif = **Pulling**).
   - **Korelasi Level VP:** Fokuskan deteksi atau filter di sekitar level Volume Profile aktif (POC, VAH, VAL, atau bin dari `getIndependentVpBins()`) dalam radius tertentu (mis. ±N ticks).
-  - **Visualisasi:** Tampilkan indikator Pulling/Stacking di sisi kanan chart dekat price scale / sejajar level VP, dan/atau kolom tambahan di `OrderflowSidebar.tsx` DOM ladder.
-- **Titik Integrasi:** `src/core/OrderBookTracker.ts` (atau di `BinanceStream.ts`), `market.ts`, `FootprintPrimitive.ts`, `OrderflowSidebar.tsx`, `useTerminalStore.ts`, `IndicatorSettingsModal.tsx`.
-
-### 5. Quality-of-Life & Terminal UX Enhancements — **TODO**
-
+  - **Visualisasi & Integrasi:** Tampilkan indikator Pulling/Stacking di sisi kanan chart dekat price scale / sejajar level VP, dan/atau kolom tambahan di `OrderflowSidebar.tsx` DOM ladder (`src/core/OrderBookTracker.ts` atau `BinanceStream.ts`, `market.ts`, `FootprintPrimitive.ts`, `OrderflowSidebar.tsx`, `useTerminalStore.ts`, `IndicatorSettingsModal.tsx`).
 - **Navigasi & Pengukuran Chart:**
   - **Tombol Jump to Latest (`>>`):** Muncul di pojok kanan bawah saat chart di-scroll ke histori kiri dan otomatis hilang saat kembali ke candle live; sekali klik langsung menggeser viewport ke candle terbaru.
   - **Quick Ruler (`Shift + Drag` / Middle-Click Drag):** Tarik garis ukur sementara dari titik A ke B untuk melihat selisih harga (`$`), perubahan (`%`), jumlah candle, dan durasi waktu tanpa menambah objek ke daftar drawing.
