@@ -32,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { useTerminalStore } from "../store/useTerminalStore";
+import { ASCII_BITMAPS, bitmapToRects } from "./AsciiBitmaps";
 
 export type AsciiIconName =
   | "activity"
@@ -107,349 +108,42 @@ const LUCIDE_MAP: Record<
   x: X,
 };
 
+const ASCII_ICON_BITMAP_KEY: Record<AsciiIconName, string> = {
+  activity: "activity",
+  "bar-chart": "barChart",
+  "bell-plus": "bellPlus",
+  bookmark: "bookmark",
+  camera: "camera",
+  candlestick: "candlestick",
+  check: "check",
+  "chevron-down": "chevronDown",
+  "chevron-right": "chevronRight",
+  "chevron-up": "chevronUp",
+  copy: "copy",
+  eye: "eye",
+  "eye-off": "eyeOff",
+  layout: "layout",
+  lock: "lock",
+  magnet: "magnet",
+  minus: "minus",
+  palette: "palette",
+  pin: "pin",
+  plus: "plus",
+  redo: "redo",
+  "rotate-ccw": "rotateCcw",
+  search: "search",
+  settings: "settings",
+  star: "star",
+  trash: "trash",
+  "trending-up": "trendingUp",
+  undo: "undo",
+  unlock: "unlock",
+  x: "x",
+};
+
 function renderAsciiGlyph(name: AsciiIconName): React.ReactNode {
-  switch (name) {
-    case "search":
-      return (
-        <>
-          <rect x="4" y="2" width="6" height="2" />
-          <rect x="2" y="4" width="2" height="6" />
-          <rect x="10" y="4" width="2" height="6" />
-          <rect x="4" y="10" width="6" height="2" />
-          <rect x="10" y="10" width="2" height="2" />
-          <rect x="12" y="12" width="2" height="2" />
-        </>
-      );
-
-    case "settings":
-      return (
-        <>
-          <rect x="7" y="1" width="2" height="2" />
-          <rect x="7" y="13" width="2" height="2" />
-          <rect x="1" y="7" width="2" height="2" />
-          <rect x="13" y="7" width="2" height="2" />
-          <rect x="3" y="3" width="2" height="2" />
-          <rect x="11" y="3" width="2" height="2" />
-          <rect x="3" y="11" width="2" height="2" />
-          <rect x="11" y="11" width="2" height="2" />
-          <rect x="5" y="4" width="6" height="2" />
-          <rect x="5" y="10" width="6" height="2" />
-          <rect x="4" y="5" width="2" height="6" />
-          <rect x="10" y="5" width="2" height="6" />
-        </>
-      );
-
-    case "x":
-      return (
-        <>
-          <rect x="3" y="3" width="2" height="2" />
-          <rect x="11" y="3" width="2" height="2" />
-          <rect x="5" y="5" width="2" height="2" />
-          <rect x="9" y="5" width="2" height="2" />
-          <rect x="7" y="7" width="2" height="2" />
-          <rect x="5" y="9" width="2" height="2" />
-          <rect x="9" y="9" width="2" height="2" />
-          <rect x="3" y="11" width="2" height="2" />
-          <rect x="11" y="11" width="2" height="2" />
-        </>
-      );
-
-    case "check":
-      return (
-        <>
-          <rect x="2" y="8" width="2" height="2" />
-          <rect x="4" y="10" width="2" height="2" />
-          <rect x="6" y="11" width="2" height="2" />
-          <rect x="8" y="9" width="2" height="2" />
-          <rect x="10" y="7" width="2" height="2" />
-          <rect x="12" y="5" width="2" height="2" />
-        </>
-      );
-
-    case "plus":
-      return (
-        <>
-          <rect x="7" y="3" width="2" height="10" />
-          <rect x="3" y="7" width="10" height="2" />
-        </>
-      );
-
-    case "minus":
-      return <rect x="3" y="7" width="10" height="2" />;
-
-    case "chevron-down":
-      return (
-        <>
-          <rect x="3" y="5" width="2" height="2" />
-          <rect x="11" y="5" width="2" height="2" />
-          <rect x="5" y="7" width="2" height="2" />
-          <rect x="9" y="7" width="2" height="2" />
-          <rect x="7" y="9" width="2" height="2" />
-        </>
-      );
-
-    case "chevron-up":
-      return (
-        <>
-          <rect x="7" y="5" width="2" height="2" />
-          <rect x="5" y="7" width="2" height="2" />
-          <rect x="9" y="7" width="2" height="2" />
-          <rect x="3" y="9" width="2" height="2" />
-          <rect x="11" y="9" width="2" height="2" />
-        </>
-      );
-
-    case "chevron-right":
-      return (
-        <>
-          <rect x="5" y="3" width="2" height="2" />
-          <rect x="7" y="5" width="2" height="2" />
-          <rect x="9" y="7" width="2" height="2" />
-          <rect x="7" y="9" width="2" height="2" />
-          <rect x="5" y="11" width="2" height="2" />
-        </>
-      );
-
-    case "camera":
-      return (
-        <>
-          <rect x="5" y="2" width="6" height="2" />
-          <rect x="2" y="4" width="12" height="2" />
-          <rect x="2" y="6" width="2" height="6" />
-          <rect x="12" y="6" width="2" height="6" />
-          <rect x="2" y="12" width="12" height="2" />
-          <rect x="6" y="7" width="4" height="4" />
-        </>
-      );
-
-    case "bookmark":
-      return (
-        <>
-          <rect x="4" y="2" width="8" height="2" />
-          <rect x="4" y="4" width="2" height="10" />
-          <rect x="10" y="4" width="2" height="10" />
-          <rect x="6" y="10" width="4" height="2" />
-          <rect x="7" y="8" width="2" height="2" />
-        </>
-      );
-
-    case "star":
-      return (
-        <>
-          <rect x="7" y="2" width="2" height="3" />
-          <rect x="2" y="6" width="12" height="2" />
-          <rect x="4" y="8" width="8" height="2" />
-          <rect x="3" y="10" width="3" height="2" />
-          <rect x="10" y="10" width="3" height="2" />
-          <rect x="2" y="12" width="2" height="2" />
-          <rect x="12" y="12" width="2" height="2" />
-        </>
-      );
-
-    case "eye":
-      return (
-        <>
-          <rect x="5" y="4" width="6" height="2" />
-          <rect x="2" y="6" width="3" height="2" />
-          <rect x="11" y="6" width="3" height="2" />
-          <rect x="7" y="7" width="2" height="2" />
-          <rect x="2" y="8" width="3" height="2" />
-          <rect x="11" y="8" width="3" height="2" />
-          <rect x="5" y="10" width="6" height="2" />
-        </>
-      );
-
-    case "eye-off":
-      return (
-        <>
-          <rect x="2" y="2" width="2" height="2" />
-          <rect x="5" y="4" width="6" height="2" />
-          <rect x="4" y="5" width="2" height="2" />
-          <rect x="7" y="7" width="2" height="2" />
-          <rect x="10" y="9" width="2" height="2" />
-          <rect x="5" y="10" width="6" height="2" />
-          <rect x="12" y="12" width="2" height="2" />
-        </>
-      );
-
-    case "trash":
-      return (
-        <>
-          <rect x="6" y="2" width="4" height="1.5" />
-          <rect x="3" y="4" width="10" height="2" />
-          <rect x="4" y="6" width="2" height="8" />
-          <rect x="7" y="6" width="2" height="8" />
-          <rect x="10" y="6" width="2" height="8" />
-          <rect x="4" y="12.5" width="8" height="1.5" />
-        </>
-      );
-
-    case "activity":
-      return (
-        <>
-          <rect x="1" y="8" width="3" height="2" />
-          <rect x="4" y="5" width="2" height="4" />
-          <rect x="6" y="3" width="2" height="4" />
-          <rect x="8" y="7" width="2" height="6" />
-          <rect x="10" y="8" width="2" height="3" />
-          <rect x="12" y="8" width="3" height="2" />
-        </>
-      );
-
-    case "bar-chart":
-      return (
-        <>
-          <rect x="2" y="9" width="3" height="5" />
-          <rect x="6.5" y="3" width="3" height="11" />
-          <rect x="11" y="6" width="3" height="8" />
-        </>
-      );
-
-    case "candlestick":
-      return (
-        <>
-          <rect x="4" y="2" width="1.5" height="12" />
-          <rect x="3" y="5" width="3.5" height="6" />
-          <rect x="11" y="2" width="1.5" height="12" />
-          <rect x="10" y="4" width="3.5" height="2" />
-          <rect x="10" y="10" width="3.5" height="2" />
-          <rect x="10" y="6" width="1.2" height="4" />
-          <rect x="12.3" y="6" width="1.2" height="4" />
-        </>
-      );
-
-    case "trending-up":
-      return (
-        <>
-          <rect x="10" y="4" width="4" height="2" />
-          <rect x="12" y="4" width="2" height="4" />
-          <rect x="9" y="6" width="2" height="2" />
-          <rect x="7" y="8" width="2" height="2" />
-          <rect x="5" y="7" width="2" height="2" />
-          <rect x="2" y="10" width="3" height="2" />
-        </>
-      );
-
-    case "palette":
-      return (
-        <>
-          <rect x="3" y="3" width="4" height="4" />
-          <rect x="9" y="3" width="4" height="4" />
-          <rect x="3" y="9" width="4" height="4" />
-          <rect x="9" y="9" width="2" height="2" />
-          <rect x="11" y="11" width="2" height="2" />
-        </>
-      );
-
-    case "layout":
-      return (
-        <>
-          <rect x="2" y="2" width="12" height="2" />
-          <rect x="2" y="4" width="2" height="10" />
-          <rect x="12" y="4" width="2" height="10" />
-          <rect x="2" y="12" width="12" height="2" />
-          <rect x="6" y="4" width="1.5" height="8" />
-        </>
-      );
-
-    case "rotate-ccw":
-      return (
-        <>
-          <rect x="2" y="3" width="4" height="2" />
-          <rect x="2" y="3" width="2" height="4" />
-          <rect x="6" y="3" width="5" height="2" />
-          <rect x="11" y="5" width="2" height="6" />
-          <rect x="5" y="11" width="6" height="2" />
-          <rect x="3" y="9" width="2" height="2" />
-        </>
-      );
-
-    case "bell-plus":
-      return (
-        <>
-          <rect x="6" y="2" width="4" height="2" />
-          <rect x="4" y="4" width="8" height="2" />
-          <rect x="4" y="6" width="2" height="4" />
-          <rect x="10" y="6" width="2" height="4" />
-          <rect x="2" y="10" width="12" height="2" />
-          <rect x="7" y="13" width="2" height="1.5" />
-        </>
-      );
-
-    case "lock":
-      return (
-        <>
-          <rect x="5" y="2" width="6" height="2" />
-          <rect x="5" y="4" width="2" height="3" />
-          <rect x="9" y="4" width="2" height="3" />
-          <rect x="3" y="7" width="10" height="7" />
-        </>
-      );
-
-    case "unlock":
-      return (
-        <>
-          <rect x="5" y="2" width="6" height="2" />
-          <rect x="9" y="4" width="2" height="3" />
-          <rect x="3" y="7" width="10" height="7" />
-        </>
-      );
-
-    case "magnet":
-      return (
-        <>
-          <rect x="3" y="3" width="3" height="2" />
-          <rect x="10" y="3" width="3" height="2" />
-          <rect x="3" y="6" width="3" height="5" />
-          <rect x="10" y="6" width="3" height="5" />
-          <rect x="5" y="11" width="6" height="2" />
-        </>
-      );
-
-    case "pin":
-      return (
-        <>
-          <rect x="5" y="2" width="6" height="2" />
-          <rect x="6" y="4" width="4" height="4" />
-          <rect x="4" y="8" width="8" height="2" />
-          <rect x="7" y="10" width="2" height="4" />
-        </>
-      );
-
-    case "undo":
-      return (
-        <>
-          <rect x="5" y="3" width="2" height="2" />
-          <rect x="3" y="5" width="9" height="2" />
-          <rect x="5" y="7" width="2" height="2" />
-          <rect x="11" y="7" width="2" height="4" />
-          <rect x="6" y="11" width="6" height="2" />
-        </>
-      );
-
-    case "redo":
-      return (
-        <>
-          <rect x="9" y="3" width="2" height="2" />
-          <rect x="4" y="5" width="9" height="2" />
-          <rect x="9" y="7" width="2" height="2" />
-          <rect x="3" y="7" width="2" height="4" />
-          <rect x="4" y="11" width="6" height="2" />
-        </>
-      );
-
-    case "copy":
-      return (
-        <>
-          <rect x="5" y="2" width="8" height="2" />
-          <rect x="11" y="4" width="2" height="7" />
-          <rect x="3" y="5" width="7" height="2" />
-          <rect x="3" y="7" width="2" height="7" />
-          <rect x="8" y="7" width="2" height="7" />
-          <rect x="3" y="12" width="7" height="2" />
-        </>
-      );
-  }
+  const bitmap = ASCII_BITMAPS[ASCII_ICON_BITMAP_KEY[name]];
+  return bitmap ? bitmapToRects(bitmap) : null;
 }
 
 export const TerminalIcon: React.FC<TerminalIconProps> = ({
