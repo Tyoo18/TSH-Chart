@@ -1,18 +1,7 @@
 import React from "react";
-import {
-  BellPlus,
-  Eye,
-  EyeOff,
-  Lock,
-  Magnet,
-  Pin,
-  Redo2,
-  Trash2,
-  Undo2,
-  Unlock,
-} from "lucide-react";
 import { EMPTY_DRAWINGS, useTerminalStore } from "../store/useTerminalStore";
 import type { DrawingToolId } from "../types/market";
+import { TerminalIcon } from "./AsciiIcons";
 
 interface ToolIconProps {
   className?: string;
@@ -200,6 +189,126 @@ const AvwapToolIcon: React.FC<ToolIconProps> = ({ className }) => (
   </svg>
 );
 
+const AsciiDrawingToolIcon: React.FC<{
+  id: DrawingToolId;
+  className?: string;
+}> = ({ id, className }) => {
+  const renderPixels = () => {
+    switch (id) {
+      case "cursor":
+        return (
+          <>
+            <rect x="7" y="2" width="2" height="4" />
+            <rect x="7" y="10" width="2" height="4" />
+            <rect x="2" y="7" width="4" height="2" />
+            <rect x="10" y="7" width="4" height="2" />
+            <rect x="7" y="7" width="2" height="2" />
+          </>
+        );
+      case "trendline":
+        return (
+          <>
+            <rect x="2" y="12" width="2" height="2" />
+            <rect x="4" y="10" width="2" height="2" />
+            <rect x="6" y="8" width="2" height="2" />
+            <rect x="8" y="6" width="2" height="2" />
+            <rect x="10" y="4" width="2" height="2" />
+            <rect x="12" y="2" width="2" height="2" />
+          </>
+        );
+      case "hline":
+        return (
+          <>
+            <rect x="2" y="7" width="4" height="2" />
+            <rect x="7" y="6.5" width="2" height="3" />
+            <rect x="10" y="7" width="4" height="2" />
+          </>
+        );
+      case "ray":
+        return (
+          <>
+            <rect x="2.5" y="6.5" width="3" height="3" />
+            <rect x="6" y="7" width="8" height="2" />
+          </>
+        );
+      case "rect":
+        return (
+          <>
+            <rect x="2" y="3" width="12" height="2" />
+            <rect x="2" y="11" width="12" height="2" />
+            <rect x="2" y="5" width="2" height="6" />
+            <rect x="12" y="5" width="2" height="6" />
+          </>
+        );
+      case "fib":
+        return (
+          <>
+            <rect x="2" y="2" width="12" height="1.5" />
+            <rect x="2" y="5.5" width="12" height="1.5" />
+            <rect x="2" y="9" width="12" height="1.5" />
+            <rect x="2" y="12.5" width="12" height="1.5" />
+          </>
+        );
+      case "long_position":
+        return (
+          <>
+            <rect x="3" y="2.5" width="10" height="4.5" opacity="0.45" />
+            <rect x="2" y="7.5" width="12" height="2" />
+            <rect x="3" y="10" width="10" height="3.5" />
+          </>
+        );
+      case "short_position":
+        return (
+          <>
+            <rect x="3" y="2.5" width="10" height="3.5" />
+            <rect x="2" y="6.5" width="12" height="2" />
+            <rect x="3" y="9" width="10" height="4.5" opacity="0.45" />
+          </>
+        );
+      case "frvp":
+        return (
+          <>
+            <rect x="2" y="2" width="1.5" height="12" />
+            <rect x="12.5" y="2" width="1.5" height="12" />
+            <rect x="4.5" y="3.5" width="4" height="2" />
+            <rect x="4.5" y="6.5" width="7" height="2" />
+            <rect x="4.5" y="9.5" width="5" height="2" />
+          </>
+        );
+      case "avp":
+        return (
+          <>
+            <rect x="3" y="2" width="2" height="12" />
+            <rect x="6" y="3.5" width="5" height="2" />
+            <rect x="6" y="7" width="8" height="2" />
+            <rect x="6" y="10.5" width="6" height="2" />
+          </>
+        );
+      case "avwap":
+        return (
+          <>
+            <rect x="2" y="11" width="3" height="2" />
+            <rect x="5" y="9" width="3" height="2" />
+            <rect x="8" y="7" width="3" height="2" />
+            <rect x="11" y="4" width="3" height="2" />
+          </>
+        );
+    }
+  };
+
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className={className}
+    >
+      {renderPixels()}
+    </svg>
+  );
+};
+
 interface ToolItem {
   id: DrawingToolId;
   label: string;
@@ -231,6 +340,7 @@ const DRAWING_TOOLS: ToolItem[] = [
 export const LeftDrawingToolbar: React.FC = () => {
   const symbol = useTerminalStore((s) => s.symbol);
   const theme = useTerminalStore((s) => s.theme);
+  const asciiUiEnabled = useTerminalStore((s) => s.asciiUiEnabled);
   const activeTool = useTerminalStore((s) => s.activeTool);
   const magnetEnabled = useTerminalStore((s) => s.magnetEnabled);
   const stayInDrawingMode = useTerminalStore((s) => s.stayInDrawingMode);
@@ -271,10 +381,10 @@ export const LeftDrawingToolbar: React.FC = () => {
         backgroundColor: theme.uiSurface,
         borderColor: theme.uiBorder,
       }}
-      className="flex w-10 shrink-0 flex-col items-center justify-between border-r py-1.5 select-none"
+      className="flex w-10 shrink-0 flex-col items-center justify-between border-r select-none"
     >
       {/* 11 Primary Drawing Tools */}
-      <div className="flex flex-col items-center gap-1">
+      <div className="flex w-full flex-col items-center">
         {DRAWING_TOOLS.map((tool, idx) => {
           const Icon = tool.icon;
           const isActive = activeTool === tool.id;
@@ -286,21 +396,28 @@ export const LeftDrawingToolbar: React.FC = () => {
                 type="button"
                 onClick={() => setActiveTool(tool.id)}
                 title={tool.label}
-                className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-                  isActive
-                    ? "text-white"
-                    : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
-                }`}
-                style={
-                  isActive ? { backgroundColor: theme.uiAccent } : undefined
-                }
+                className="relative flex h-8 w-full cursor-pointer items-center justify-center transition-colors hover:bg-zinc-500/10"
+                style={{
+                  backgroundColor: isActive ? theme.uiSubtle : "transparent",
+                  color: isActive ? theme.uiTextPrimary : theme.uiTextSecondary,
+                }}
               >
-                <Icon className="h-4 w-4" />
+                {isActive && (
+                  <span
+                    className="absolute top-1.5 bottom-1.5 left-0 w-0.5"
+                    style={{ backgroundColor: theme.uiAccent }}
+                  />
+                )}
+                {asciiUiEnabled ? (
+                  <AsciiDrawingToolIcon id={tool.id} className="h-4 w-4" />
+                ) : (
+                  <Icon className="h-4 w-4" />
+                )}
               </button>
 
               {showGroupDivider && (
                 <div
-                  className="my-0.5 h-px w-5"
+                  className="h-px w-full"
                   style={{ backgroundColor: theme.uiBorder }}
                 />
               )}
@@ -310,7 +427,7 @@ export const LeftDrawingToolbar: React.FC = () => {
 
         {/* Price Alert Placement Tool */}
         <div
-          className="my-0.5 h-px w-5"
+          className="h-px w-full"
           style={{ backgroundColor: theme.uiBorder }}
         />
         <button
@@ -321,23 +438,26 @@ export const LeftDrawingToolbar: React.FC = () => {
               ? "Click on chart to place Price Alert (Esc to cancel)"
               : "Add Price Alert on Chart"
           }
-          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-            isAlertMode
-              ? "text-amber-300"
-              : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
-          }`}
-          style={
-            isAlertMode ? { backgroundColor: theme.uiElevated } : undefined
-          }
+          className="relative flex h-8 w-full cursor-pointer items-center justify-center transition-colors hover:bg-zinc-500/10"
+          style={{
+            backgroundColor: isAlertMode ? theme.uiSubtle : "transparent",
+            color: isAlertMode ? theme.uiTextPrimary : theme.uiTextSecondary,
+          }}
         >
-          <BellPlus className="h-4 w-4" />
+          {isAlertMode && (
+            <span
+              className="absolute top-1.5 bottom-1.5 left-0 w-0.5"
+              style={{ backgroundColor: theme.uiAccent }}
+            />
+          )}
+          <TerminalIcon name="bell-plus" className="h-4 w-4" />
         </button>
       </div>
 
       {/* Bottom Utility Controls */}
-      <div className="flex flex-col items-center gap-1">
+      <div className="flex w-full flex-col items-center">
         <div
-          className="my-0.5 h-px w-5"
+          className="h-px w-full"
           style={{ backgroundColor: theme.uiBorder }}
         />
 
@@ -346,13 +466,14 @@ export const LeftDrawingToolbar: React.FC = () => {
           disabled={!canUndo}
           onClick={() => undoDrawing(symbol)}
           title="Undo Drawing (Ctrl+Z)"
-          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-            !canUndo
-              ? "cursor-not-allowed text-zinc-600"
-              : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+          className={`flex h-8 w-full items-center justify-center transition-colors ${
+            canUndo
+              ? "cursor-pointer hover:bg-zinc-500/10"
+              : "cursor-not-allowed opacity-35"
           }`}
+          style={{ color: theme.uiTextSecondary }}
         >
-          <Undo2 className="h-3.5 w-3.5" />
+          <TerminalIcon name="undo" className="h-3.5 w-3.5" />
         </button>
 
         <button
@@ -360,14 +481,20 @@ export const LeftDrawingToolbar: React.FC = () => {
           disabled={!canRedo}
           onClick={() => redoDrawing(symbol)}
           title="Redo Drawing (Ctrl+Y)"
-          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-            !canRedo
-              ? "cursor-not-allowed text-zinc-600"
-              : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+          className={`flex h-8 w-full items-center justify-center transition-colors ${
+            canRedo
+              ? "cursor-pointer hover:bg-zinc-500/10"
+              : "cursor-not-allowed opacity-35"
           }`}
+          style={{ color: theme.uiTextSecondary }}
         >
-          <Redo2 className="h-3.5 w-3.5" />
+          <TerminalIcon name="redo" className="h-3.5 w-3.5" />
         </button>
+
+        <div
+          className="h-px w-full"
+          style={{ backgroundColor: theme.uiBorder }}
+        />
 
         <button
           type="button"
@@ -377,16 +504,19 @@ export const LeftDrawingToolbar: React.FC = () => {
               ? "Magnet Mode: ON (Snap to OHLC)"
               : "Magnet Mode: OFF (Hold Ctrl to snap)"
           }
-          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-            magnetEnabled
-              ? "text-white"
-              : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
-          }`}
-          style={
-            magnetEnabled ? { backgroundColor: theme.uiAccent } : undefined
-          }
+          className="relative flex h-8 w-full cursor-pointer items-center justify-center transition-colors hover:bg-zinc-500/10"
+          style={{
+            backgroundColor: magnetEnabled ? theme.uiSubtle : "transparent",
+            color: magnetEnabled ? theme.uiTextPrimary : theme.uiTextSecondary,
+          }}
         >
-          <Magnet className="h-3.5 w-3.5" />
+          {magnetEnabled && (
+            <span
+              className="absolute top-1.5 bottom-1.5 left-0 w-0.5"
+              style={{ backgroundColor: theme.uiAccent }}
+            />
+          )}
+          <TerminalIcon name="magnet" className="h-3.5 w-3.5" />
         </button>
 
         <button
@@ -397,56 +527,69 @@ export const LeftDrawingToolbar: React.FC = () => {
               ? "Stay in Drawing Mode: ON"
               : "Stay in Drawing Mode: OFF"
           }
-          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-            stayInDrawingMode
-              ? "text-white"
-              : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
-          }`}
-          style={
-            stayInDrawingMode ? { backgroundColor: theme.uiAccent } : undefined
-          }
+          className="relative flex h-8 w-full cursor-pointer items-center justify-center transition-colors hover:bg-zinc-500/10"
+          style={{
+            backgroundColor: stayInDrawingMode ? theme.uiSubtle : "transparent",
+            color: stayInDrawingMode
+              ? theme.uiTextPrimary
+              : theme.uiTextSecondary,
+          }}
         >
-          <Pin className="h-3.5 w-3.5" />
+          {stayInDrawingMode && (
+            <span
+              className="absolute top-1.5 bottom-1.5 left-0 w-0.5"
+              style={{ backgroundColor: theme.uiAccent }}
+            />
+          )}
+          <TerminalIcon name="pin" className="h-3.5 w-3.5" />
         </button>
 
         <button
           type="button"
           onClick={toggleLockAllDrawings}
           title={lockAllDrawings ? "Unlock All Drawings" : "Lock All Drawings"}
-          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-            lockAllDrawings
-              ? "text-amber-400"
-              : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
-          }`}
-          style={
-            lockAllDrawings ? { backgroundColor: theme.uiElevated } : undefined
-          }
+          className="relative flex h-8 w-full cursor-pointer items-center justify-center transition-colors hover:bg-zinc-500/10"
+          style={{
+            backgroundColor: lockAllDrawings ? theme.uiSubtle : "transparent",
+            color: lockAllDrawings
+              ? theme.uiTextPrimary
+              : theme.uiTextSecondary,
+          }}
         >
-          {lockAllDrawings ? (
-            <Lock className="h-3.5 w-3.5" />
-          ) : (
-            <Unlock className="h-3.5 w-3.5" />
+          {lockAllDrawings && (
+            <span
+              className="absolute top-1.5 bottom-1.5 left-0 w-0.5"
+              style={{ backgroundColor: theme.uiAccent }}
+            />
           )}
+          <TerminalIcon
+            name={lockAllDrawings ? "lock" : "unlock"}
+            className="h-3.5 w-3.5"
+          />
         </button>
 
         <button
           type="button"
           onClick={toggleHideAllDrawings}
           title={hideAllDrawings ? "Show All Drawings" : "Hide All Drawings"}
-          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-            hideAllDrawings
-              ? "text-amber-400"
-              : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
-          }`}
-          style={
-            hideAllDrawings ? { backgroundColor: theme.uiElevated } : undefined
-          }
+          className="relative flex h-8 w-full cursor-pointer items-center justify-center transition-colors hover:bg-zinc-500/10"
+          style={{
+            backgroundColor: hideAllDrawings ? theme.uiSubtle : "transparent",
+            color: hideAllDrawings
+              ? theme.uiTextPrimary
+              : theme.uiTextSecondary,
+          }}
         >
-          {hideAllDrawings ? (
-            <EyeOff className="h-3.5 w-3.5" />
-          ) : (
-            <Eye className="h-3.5 w-3.5" />
+          {hideAllDrawings && (
+            <span
+              className="absolute top-1.5 bottom-1.5 left-0 w-0.5"
+              style={{ backgroundColor: theme.uiAccent }}
+            />
           )}
+          <TerminalIcon
+            name={hideAllDrawings ? "eye-off" : "eye"}
+            className="h-3.5 w-3.5"
+          />
         </button>
 
         <button
@@ -458,13 +601,14 @@ export const LeftDrawingToolbar: React.FC = () => {
               ? `Remove All Drawings (${drawings.length})`
               : "No Drawings on Chart"
           }
-          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+          className={`flex h-8 w-full items-center justify-center transition-colors ${
             drawings.length === 0
-              ? "cursor-not-allowed text-zinc-600"
-              : "text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400"
+              ? "cursor-not-allowed opacity-35"
+              : "cursor-pointer hover:bg-rose-500/10 hover:text-rose-400"
           }`}
+          style={{ color: theme.uiTextSecondary }}
         >
-          <Trash2 className="h-3.5 w-3.5" />
+          <TerminalIcon name="trash" className="h-3.5 w-3.5" />
         </button>
       </div>
     </aside>

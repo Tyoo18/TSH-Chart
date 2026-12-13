@@ -1,14 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  CandlestickChart,
-  TrendingUp,
-  Palette,
-  Layout,
-  X,
-  RotateCcw,
-} from "lucide-react";
-import {
-  DEFAULT_CHART_THEME,
+  OBSIDIAN_DARK_THEME,
+  PAPER_LIGHT_THEME,
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type {
@@ -16,75 +9,47 @@ import type {
   LineStyleType,
   PriceLineLength,
 } from "../types/market";
+import { type AsciiIconName, TerminalIcon } from "./AsciiIcons";
 import { TvColorPicker } from "./TvColorPicker";
 
 type SettingsTab = "symbol" | "scales" | "canvas" | "ui";
 
 interface ThemePreset {
+  id: "dark" | "light";
   name: string;
-  patch: Partial<ChartThemeSettings>;
+  subtitle: string;
+  theme: ChartThemeSettings;
 }
 
 const PRESETS: ThemePreset[] = [
   {
-    name: "TSH Green / Purple",
-    patch: DEFAULT_CHART_THEME,
+    id: "dark",
+    name: "Obsidian Dark",
+    subtitle: "#09090B base / #F4F4F5 accent",
+    theme: OBSIDIAN_DARK_THEME,
   },
   {
-    name: "TradingView Classic",
-    patch: {
-      upColor: "#089981",
-      downColor: "#f23645",
-      showBorders: false,
-      borderUpColor: "#089981",
-      borderDownColor: "#f23645",
-      showWicks: true,
-      wickUpColor: "#089981",
-      wickDownColor: "#f23645",
-      priceLineColor: "#2962ff",
-      bidLineColor: "#089981",
-      askLineColor: "#f23645",
-      background: "#131722",
-      showVertGrid: true,
-      showHorzGrid: true,
-      gridColor: "#1e222d",
-      crosshairColor: "#758696",
-      uiSurface: "#131722",
-      uiElevated: "#1e222d",
-      uiBorder: "#2a2e39",
-      uiAccent: "#2962ff",
-    },
+    id: "light",
+    name: "Paper Light",
+    subtitle: "#F5F5F3 base / #111113 accent",
+    theme: PAPER_LIGHT_THEME,
   },
-  {
-    name: "Obsidian Stealth",
-    patch: {
-      upColor: "#e4e4e7",
-      downColor: "#52525b",
-      showBorders: true,
-      borderUpColor: "#fafafa",
-      borderDownColor: "#71717a",
-      showWicks: true,
-      wickUpColor: "#a1a1aa",
-      wickDownColor: "#52525b",
-      priceLineColor: "#a1a1aa",
-      bidLineColor: "#d4d4d8",
-      askLineColor: "#71717a",
-      background: "#050507",
-      showVertGrid: false,
-      showHorzGrid: false,
-      gridColor: "#141417",
-      crosshairColor: "#3f3f46",
-      uiSurface: "#09090b",
-      uiElevated: "#18181b",
-      uiBorder: "#27272a",
-      uiAccent: "#e4e4e7",
-    },
-  },
+];
+
+const ASCII_PREVIEW_GLYPHS: AsciiIconName[] = [
+  "candlestick",
+  "search",
+  "magnet",
+  "camera",
+  "lock",
+  "settings",
 ];
 
 export const SettingsModal: React.FC = () => {
   const isOpen = useTerminalStore((s) => s.isSettingsOpen);
   const theme = useTerminalStore((s) => s.theme);
+  const asciiUiEnabled = useTerminalStore((s) => s.asciiUiEnabled);
+  const setAsciiUiEnabled = useTerminalStore((s) => s.setAsciiUiEnabled);
   const toggleSettings = useTerminalStore((s) => s.toggleSettings);
   const updateTheme = useTerminalStore((s) => s.updateTheme);
   const replaceTheme = useTerminalStore((s) => s.replaceTheme);
@@ -92,10 +57,12 @@ export const SettingsModal: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<SettingsTab>("symbol");
   const themeSnapshotRef = useRef<ChartThemeSettings>(theme);
+  const asciiSnapshotRef = useRef<boolean>(asciiUiEnabled);
 
   useEffect(() => {
     if (isOpen) {
       themeSnapshotRef.current = { ...theme };
+      asciiSnapshotRef.current = asciiUiEnabled;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -104,33 +71,30 @@ export const SettingsModal: React.FC = () => {
 
   const handleCancel = () => {
     replaceTheme(themeSnapshotRef.current);
+    setAsciiUiEnabled(asciiSnapshotRef.current);
     toggleSettings();
   };
 
-  const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> =
-    [
-      {
-        id: "symbol",
-        label: "Symbol",
-        icon: <CandlestickChart className="h-4 w-4" />,
-      },
-      {
-        id: "scales",
-        label: "Scales and lines",
-        icon: <TrendingUp className="h-4 w-4" />,
-      },
-      { id: "canvas", label: "Canvas", icon: <Palette className="h-4 w-4" /> },
-      { id: "ui", label: "UI Theme", icon: <Layout className="h-4 w-4" /> },
-    ];
+  const tabs: Array<{ id: SettingsTab; label: string; icon: AsciiIconName }> = [
+    { id: "symbol", label: "Symbol", icon: "candlestick" },
+    { id: "scales", label: "Scales and lines", icon: "trending-up" },
+    { id: "canvas", label: "Canvas", icon: "palette" },
+    { id: "ui", label: "UI Theme", icon: "layout" },
+  ];
 
-  const selectStyle = {
+  const selectStyle: React.CSSProperties = {
     backgroundColor: theme.uiElevated,
     borderColor: theme.uiBorder,
+    color: theme.uiTextPrimary,
+  };
+
+  const checkboxStyle: React.CSSProperties = {
+    accentColor: theme.uiAccent,
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           handleCancel();
@@ -138,25 +102,30 @@ export const SettingsModal: React.FC = () => {
       }}
     >
       <div
-        className="flex h-125 w-full max-w-155 flex-col overflow-hidden rounded-lg border text-zinc-100 shadow-2xl"
+        className="flex h-125 w-full max-w-155 flex-col overflow-hidden rounded-md border"
         style={{
           backgroundColor: theme.uiSurface,
           borderColor: theme.uiBorder,
+          color: theme.uiTextPrimary,
         }}
       >
         <div
           className="flex items-center justify-between border-b px-5 py-3.5"
           style={{ borderColor: theme.uiBorder }}
         >
-          <h2 className="text-base font-semibold tracking-tight text-zinc-100">
+          <h2
+            className="text-sm font-semibold tracking-tight"
+            style={{ color: theme.uiTextPrimary }}
+          >
             Settings
           </h2>
           <button
             type="button"
             onClick={handleCancel}
-            className="rounded p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+            className="rounded p-1 transition-colors"
+            style={{ color: theme.uiTextSecondary }}
           >
-            <X className="h-4 w-4" />
+            <TerminalIcon name="x" className="h-4 w-4" />
           </button>
         </div>
 
@@ -172,34 +141,38 @@ export const SettingsModal: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs font-medium transition-colors ${
-                    active
-                      ? "text-zinc-100"
-                      : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
-                  }`}
-                  style={
-                    active ? { backgroundColor: theme.uiElevated } : undefined
-                  }
+                  className="flex w-full items-center gap-2.5 rounded px-3 py-2 text-left text-xs font-medium transition-colors"
+                  style={{
+                    backgroundColor: active ? theme.uiElevated : "transparent",
+                    color: active ? theme.uiTextPrimary : theme.uiTextSecondary,
+                    border: active
+                      ? `1px solid ${theme.uiBorder}`
+                      : "1px solid transparent",
+                  }}
                 >
-                  <span className={active ? "text-zinc-100" : "text-zinc-400"}>
-                    {tab.icon}
-                  </span>
+                  <TerminalIcon name={tab.icon} className="h-4 w-4" />
                   <span>{tab.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+          <div
+            className="flex-1 space-y-4 overflow-y-auto p-5 text-xs"
+            style={{ backgroundColor: theme.uiElevated }}
+          >
             {/* TAB 1: SYMBOL (CANDLES) */}
             {activeTab === "symbol" && (
               <div className="space-y-4">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: theme.uiTextMuted }}
+                >
                   Candles
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-zinc-200">Body</span>
+                  <span style={{ color: theme.uiTextPrimary }}>Body</span>
                   <div className="flex items-center gap-2">
                     <TvColorPicker
                       value={theme.upColor}
@@ -213,14 +186,18 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
+                  <label
+                    className="flex cursor-pointer items-center gap-2.5"
+                    style={{ color: theme.uiTextPrimary }}
+                  >
                     <input
                       type="checkbox"
                       checked={theme.showBorders}
                       onChange={(e) =>
                         updateTheme({ showBorders: e.target.checked })
                       }
-                      className="h-4 w-4 rounded accent-[#2962ff]"
+                      className="h-4 w-4 rounded"
+                      style={checkboxStyle}
                     />
                     <span>Borders</span>
                   </label>
@@ -243,14 +220,18 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
+                  <label
+                    className="flex cursor-pointer items-center gap-2.5"
+                    style={{ color: theme.uiTextPrimary }}
+                  >
                     <input
                       type="checkbox"
                       checked={theme.showWicks}
                       onChange={(e) =>
                         updateTheme({ showWicks: e.target.checked })
                       }
-                      className="h-4 w-4 rounded accent-[#2962ff]"
+                      className="h-4 w-4 rounded"
+                      style={checkboxStyle}
                     />
                     <span>Wick</span>
                   </label>
@@ -275,33 +256,44 @@ export const SettingsModal: React.FC = () => {
             {/* TAB 2: SCALES AND LINES */}
             {activeTab === "scales" && (
               <div className="space-y-4">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: theme.uiTextMuted }}
+                >
                   Price Labels & Lines
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
+                  <label
+                    className="flex cursor-pointer items-center gap-2.5"
+                    style={{ color: theme.uiTextPrimary }}
+                  >
                     <input
                       type="checkbox"
                       checked={theme.noOverlappingLabels}
                       onChange={(e) =>
                         updateTheme({ noOverlappingLabels: e.target.checked })
                       }
-                      className="h-4 w-4 rounded accent-[#2962ff]"
+                      className="h-4 w-4 rounded"
+                      style={checkboxStyle}
                     />
                     <span>No overlapping labels</span>
                   </label>
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
+                  <label
+                    className="flex cursor-pointer items-center gap-2.5"
+                    style={{ color: theme.uiTextPrimary }}
+                  >
                     <input
                       type="checkbox"
                       checked={theme.showCountdown}
                       onChange={(e) =>
                         updateTheme({ showCountdown: e.target.checked })
                       }
-                      className="h-4 w-4 rounded accent-[#2962ff]"
+                      className="h-4 w-4 rounded"
+                      style={checkboxStyle}
                     />
                     <span>Countdown to bar close</span>
                   </label>
@@ -312,14 +304,18 @@ export const SettingsModal: React.FC = () => {
                   style={{ borderColor: theme.uiBorder }}
                 >
                   <div className="flex items-center justify-between">
-                    <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
+                    <label
+                      className="flex cursor-pointer items-center gap-2.5"
+                      style={{ color: theme.uiTextPrimary }}
+                    >
                       <input
                         type="checkbox"
                         checked={theme.showLastPriceLine}
                         onChange={(e) =>
                           updateTheme({ showLastPriceLine: e.target.checked })
                         }
-                        className="h-4 w-4 rounded accent-[#2962ff]"
+                        className="h-4 w-4 rounded"
+                        style={checkboxStyle}
                       />
                       <span>Last price line</span>
                     </label>
@@ -333,7 +329,9 @@ export const SettingsModal: React.FC = () => {
                   </div>
 
                   <div className="flex items-center justify-between pl-6">
-                    <span className="text-zinc-400">Line span</span>
+                    <span style={{ color: theme.uiTextSecondary }}>
+                      Line span
+                    </span>
                     <select
                       disabled={!theme.showLastPriceLine}
                       value={theme.priceLineLength}
@@ -342,7 +340,7 @@ export const SettingsModal: React.FC = () => {
                           priceLineLength: e.target.value as PriceLineLength,
                         })
                       }
-                      className="rounded border px-2.5 py-1 text-xs text-zinc-200 outline-none disabled:opacity-40"
+                      className="rounded border px-2.5 py-1 text-xs outline-none disabled:opacity-40"
                       style={selectStyle}
                     >
                       <option value="full">Full width (across chart)</option>
@@ -351,7 +349,9 @@ export const SettingsModal: React.FC = () => {
                   </div>
 
                   <div className="flex items-center justify-between pl-6">
-                    <span className="text-zinc-400">Line style</span>
+                    <span style={{ color: theme.uiTextSecondary }}>
+                      Line style
+                    </span>
                     <select
                       disabled={!theme.showLastPriceLine}
                       value={theme.priceLineStyle}
@@ -360,7 +360,7 @@ export const SettingsModal: React.FC = () => {
                           priceLineStyle: e.target.value as LineStyleType,
                         })
                       }
-                      className="rounded border px-2.5 py-1 text-xs text-zinc-200 outline-none disabled:opacity-40"
+                      className="rounded border px-2.5 py-1 text-xs outline-none disabled:opacity-40"
                       style={selectStyle}
                     >
                       <option value="solid">Solid</option>
@@ -374,14 +374,18 @@ export const SettingsModal: React.FC = () => {
                   className="flex items-center justify-between border-t pt-3"
                   style={{ borderColor: theme.uiBorder }}
                 >
-                  <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
+                  <label
+                    className="flex cursor-pointer items-center gap-2.5"
+                    style={{ color: theme.uiTextPrimary }}
+                  >
                     <input
                       type="checkbox"
                       checked={theme.showBidAskLines}
                       onChange={(e) =>
                         updateTheme({ showBidAskLines: e.target.checked })
                       }
-                      className="h-4 w-4 rounded accent-[#2962ff]"
+                      className="h-4 w-4 rounded"
+                      style={checkboxStyle}
                     />
                     <span>Bid and ask (lines & labels)</span>
                   </label>
@@ -404,12 +408,15 @@ export const SettingsModal: React.FC = () => {
             {/* TAB 3: CANVAS */}
             {activeTab === "canvas" && (
               <div className="space-y-4">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: theme.uiTextMuted }}
+                >
                   Chart Basic Styles
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-zinc-200">Background</span>
+                  <span style={{ color: theme.uiTextPrimary }}>Background</span>
                   <TvColorPicker
                     value={theme.background}
                     onChange={(background) => updateTheme({ background })}
@@ -417,14 +424,18 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
+                  <label
+                    className="flex cursor-pointer items-center gap-2.5"
+                    style={{ color: theme.uiTextPrimary }}
+                  >
                     <input
                       type="checkbox"
                       checked={theme.showVertGrid}
                       onChange={(e) =>
                         updateTheme({ showVertGrid: e.target.checked })
                       }
-                      className="h-4 w-4 rounded accent-[#2962ff]"
+                      className="h-4 w-4 rounded"
+                      style={checkboxStyle}
                     />
                     <span>Vertical grid lines</span>
                   </label>
@@ -436,14 +447,18 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <label className="flex cursor-pointer items-center gap-2.5 text-zinc-200">
+                  <label
+                    className="flex cursor-pointer items-center gap-2.5"
+                    style={{ color: theme.uiTextPrimary }}
+                  >
                     <input
                       type="checkbox"
                       checked={theme.showHorzGrid}
                       onChange={(e) =>
                         updateTheme({ showHorzGrid: e.target.checked })
                       }
-                      className="h-4 w-4 rounded accent-[#2962ff]"
+                      className="h-4 w-4 rounded"
+                      style={checkboxStyle}
                     />
                     <span>Horizontal grid lines</span>
                   </label>
@@ -455,7 +470,7 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-zinc-200">Crosshair</span>
+                  <span style={{ color: theme.uiTextPrimary }}>Crosshair</span>
                   <TvColorPicker
                     value={theme.crosshairColor}
                     onChange={(crosshairColor) =>
@@ -469,80 +484,181 @@ export const SettingsModal: React.FC = () => {
             {/* TAB 4: OVERALL UI THEME */}
             {activeTab === "ui" && (
               <div className="space-y-4">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Workspace & Panels
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-200">Bars & Sidebar Surface</span>
-                  <TvColorPicker
-                    value={theme.uiSurface}
-                    onChange={(uiSurface) => updateTheme({ uiSurface })}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-200">Buttons & Active Pills</span>
-                  <TvColorPicker
-                    value={theme.uiElevated}
-                    onChange={(uiElevated) => updateTheme({ uiElevated })}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-200">Dividers & Borders</span>
-                  <TvColorPicker
-                    value={theme.uiBorder}
-                    onChange={(uiBorder) => updateTheme({ uiBorder })}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-200">Primary Accent</span>
-                  <TvColorPicker
-                    value={theme.uiAccent}
-                    onChange={(uiAccent) => updateTheme({ uiAccent })}
-                  />
+                <div>
+                  <div
+                    className="mb-2 text-[11px] font-semibold uppercase tracking-wider"
+                    style={{ color: theme.uiTextMuted }}
+                  >
+                    Color System
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {PRESETS.map((p) => {
+                      const isSelected = theme.uiMode === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => replaceTheme(p.theme)}
+                          className="flex flex-col items-start gap-2 rounded border p-2.5 text-left transition-colors"
+                          style={{
+                            backgroundColor: theme.uiSurface,
+                            borderColor: isSelected
+                              ? theme.uiAccent
+                              : theme.uiBorder,
+                          }}
+                        >
+                          <div className="flex w-full items-center justify-between">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="h-3.5 w-3.5 rounded-[1px] border"
+                                style={{
+                                  backgroundColor: p.theme.background,
+                                  borderColor: p.theme.uiBorderStrong,
+                                }}
+                              />
+                              <span
+                                className="h-3.5 w-2 rounded-[1px] border"
+                                style={{
+                                  backgroundColor: p.theme.upColor,
+                                  borderColor: p.theme.borderUpColor,
+                                }}
+                              />
+                              <span
+                                className="h-3.5 w-2 rounded-[1px]"
+                                style={{ backgroundColor: p.theme.downColor }}
+                              />
+                            </div>
+                            {isSelected && (
+                              <span
+                                className="font-mono text-[10px] uppercase"
+                                style={{ color: theme.uiTextPrimary }}
+                              >
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <div
+                              className="text-xs font-medium"
+                              style={{ color: theme.uiTextPrimary }}
+                            >
+                              {p.name}
+                            </div>
+                            <div
+                              className="font-mono text-[10px]"
+                              style={{ color: theme.uiTextMuted }}
+                            >
+                              {p.subtitle}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div
-                  className="border-t pt-3"
+                  className="space-y-2.5 border-t pt-3"
                   style={{ borderColor: theme.uiBorder }}
                 >
-                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                    Full Workspace Presets
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {PRESETS.map((p) => (
-                      <button
-                        key={p.name}
-                        type="button"
-                        onClick={() => updateTheme(p.patch)}
-                        className="flex flex-col items-start gap-1.5 rounded border p-2 text-left transition-colors hover:border-white/40"
-                        style={{
-                          backgroundColor: theme.uiElevated,
-                          borderColor: theme.uiBorder,
-                        }}
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div style={{ color: theme.uiTextPrimary }}>
+                        ASCII / Dot-Matrix UI Icons
+                      </div>
+                      <div
+                        className="text-[11px]"
+                        style={{ color: theme.uiTextMuted }}
                       >
-                        <div className="flex items-center gap-1">
-                          <span
-                            className="h-3 w-2 rounded-[1px]"
-                            style={{ backgroundColor: p.patch.upColor }}
-                          />
-                          <span
-                            className="h-3 w-2 rounded-[1px]"
-                            style={{ backgroundColor: p.patch.downColor }}
-                          />
-                          <span
-                            className="ml-1 h-3 w-3 rounded-[1px] border border-white/20"
-                            style={{ backgroundColor: p.patch.background }}
-                          />
-                        </div>
-                        <span className="line-clamp-1 text-[11px] font-medium text-zinc-200">
-                          {p.name}
-                        </span>
-                      </button>
-                    ))}
+                        Ganti ikon toolbar & modal ke grid pixel 16x16
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={asciiUiEnabled}
+                      onChange={(e) => setAsciiUiEnabled(e.target.checked)}
+                      className="h-4 w-4 rounded"
+                      style={checkboxStyle}
+                    />
+                  </div>
+
+                  <div
+                    className="flex items-center justify-between rounded border px-3 py-2"
+                    style={{
+                      backgroundColor: theme.uiSurface,
+                      borderColor: theme.uiBorder,
+                    }}
+                  >
+                    <span
+                      className="font-mono text-[10px] uppercase"
+                      style={{ color: theme.uiTextMuted }}
+                    >
+                      Glyph Preview
+                    </span>
+                    <div
+                      className="flex items-center gap-3"
+                      style={{ color: theme.uiTextPrimary }}
+                    >
+                      {ASCII_PREVIEW_GLYPHS.map((glyph) => (
+                        <TerminalIcon
+                          key={glyph}
+                          name={glyph}
+                          className="h-4 w-4"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  className="space-y-3 border-t pt-3"
+                  style={{ borderColor: theme.uiBorder }}
+                >
+                  <div
+                    className="text-[11px] font-semibold uppercase tracking-wider"
+                    style={{ color: theme.uiTextMuted }}
+                  >
+                    Surface & Accent Tokens
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: theme.uiTextPrimary }}>
+                      Bars & Sidebar Surface
+                    </span>
+                    <TvColorPicker
+                      value={theme.uiSurface}
+                      onChange={(uiSurface) => updateTheme({ uiSurface })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: theme.uiTextPrimary }}>
+                      Cards & Modal Surface
+                    </span>
+                    <TvColorPicker
+                      value={theme.uiElevated}
+                      onChange={(uiElevated) => updateTheme({ uiElevated })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: theme.uiTextPrimary }}>
+                      Hairline Borders
+                    </span>
+                    <TvColorPicker
+                      value={theme.uiBorder}
+                      onChange={(uiBorder) => updateTheme({ uiBorder })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: theme.uiTextPrimary }}>
+                      Primary Accent
+                    </span>
+                    <TvColorPicker
+                      value={theme.uiAccent}
+                      onChange={(uiAccent) => updateTheme({ uiAccent })}
+                    />
                   </div>
                 </div>
               </div>
@@ -552,15 +668,22 @@ export const SettingsModal: React.FC = () => {
 
         <div
           className="flex items-center justify-between border-t px-5 py-3"
-          style={{ borderColor: theme.uiBorder }}
+          style={{
+            borderColor: theme.uiBorder,
+            backgroundColor: theme.uiSurface,
+          }}
         >
           <button
             type="button"
             onClick={resetAllSettings}
-            className="flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs text-zinc-300 transition-colors hover:bg-white/10"
-            style={{ borderColor: theme.uiBorder }}
+            className="flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs transition-colors"
+            style={{
+              borderColor: theme.uiBorder,
+              color: theme.uiTextSecondary,
+              backgroundColor: theme.uiElevated,
+            }}
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <TerminalIcon name="rotate-ccw" className="h-3.5 w-3.5" />
             <span>Reset Default</span>
           </button>
 
@@ -568,15 +691,23 @@ export const SettingsModal: React.FC = () => {
             <button
               type="button"
               onClick={handleCancel}
-              className="rounded border px-4 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/10"
-              style={{ borderColor: theme.uiBorder }}
+              className="rounded border px-4 py-1.5 text-xs font-medium transition-colors"
+              style={{
+                borderColor: theme.uiBorder,
+                color: theme.uiTextPrimary,
+                backgroundColor: theme.uiElevated,
+              }}
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={toggleSettings}
-              className="rounded bg-zinc-100 px-5 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white"
+              className="rounded px-5 py-1.5 text-xs font-semibold transition-colors"
+              style={{
+                backgroundColor: theme.uiAccent,
+                color: theme.uiAccentForeground,
+              }}
             >
               Ok
             </button>

@@ -23,6 +23,8 @@ export type PriceLineLength = "full" | "current";
 
 export type LineStyleType = "solid" | "dashed" | "dotted";
 
+export type ThemeMode = "dark" | "light";
+
 export type FootprintPosition = "right" | "overlay" | "left";
 
 export type FootprintDisplayMode =
@@ -456,6 +458,8 @@ export interface IndicatorInstance {
 }
 
 export interface ChartThemeSettings {
+  uiMode: ThemeMode;
+
   // Symbol / Candles
   upColor: string;
   downColor: string;
@@ -484,9 +488,15 @@ export interface ChartThemeSettings {
   gridColor: string;
   crosshairColor: string;
 
-  // Overall UI Theme
+  // Overall UI Theme (Layered Contrast Tokens)
   uiSurface: string;
   uiElevated: string;
+  uiSubtle: string;
   uiBorder: string;
+  uiBorderStrong: string;
+  uiTextPrimary: string;
+  uiTextSecondary: string;
+  uiTextMuted: string;
   uiAccent: string;
+  uiAccentForeground: string;
 }

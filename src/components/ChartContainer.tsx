@@ -763,6 +763,29 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         container.clientHeight - 28 - tableReservedPx,
       );
 
+      // ============================================================
+      // Patch Bagian A — Kunci lebar badge ke lebar kolom price axis kanan
+      // (table tr:first-child td:last-child) supaya kotak harga live +
+      // countdown, Ask, dan Bid sejajar rata di dalam kolom price axis
+      // tanpa melebar ke area candle.
+      // ============================================================
+      const priceAxisCell = container.querySelector(
+        "table tr:first-child td:last-child",
+      ) as HTMLElement | null;
+      const axisWidth = priceAxisCell?.offsetWidth ?? 0;
+
+      if (axisWidth > 0) {
+        lastEl.style.width = `${axisWidth}px`;
+        const askPriceBox = askPriceTextRef.current?.parentElement;
+        if (askPriceBox) {
+          askPriceBox.style.width = `${axisWidth}px`;
+        }
+        const bidPriceBox = bidPriceTextRef.current?.parentElement;
+        if (bidPriceBox) {
+          bidPriceBox.style.width = `${axisWidth}px`;
+        }
+      }
+
       interface BadgeSlot {
         el: HTMLDivElement;
         top: number;
@@ -2231,19 +2254,26 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           </div>
         )}
 
-        {/* Label Sumbu Harga Kanan */}
+        {/* ============================================================
+            Label Sumbu Harga Kanan (Patch Bagian B)
+            - container absolute inset-y-0 right-0, badge absolute right-0
+            - badge lebar dikunci via syncAxisBadgesDom ke lebar kolom
+              price axis (Bagian A). Inner box pakai w-full / flex-1
+              supaya benar-benar mengisi kolom axis dan tidak melebar
+              ke area candle.
+            ============================================================ */}
         <div className="pointer-events-none absolute inset-y-0 right-0 z-20 flex flex-col items-end">
           <div
             ref={lastBadgeElRef}
             style={{ display: "none", top: 0 }}
-            className="absolute right-0 items-stretch font-mono text-[11px] leading-none tabular-nums shadow-sm will-change-transform"
+            className="absolute right-0 items-stretch font-mono text-[11px] leading-none tabular-nums will-change-transform"
           >
             <div
               style={{
                 backgroundColor: theme.priceLineColor,
                 color: lastTextColor,
               }}
-              className="flex min-w-19 flex-col justify-center rounded-l-xs px-2"
+              className="flex w-full flex-col justify-center px-2"
             >
               <span ref={lastPriceTextRef} className="font-semibold" />
               <span
@@ -2256,14 +2286,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           <div
             ref={askBadgeElRef}
             style={{ display: "none", top: 0 }}
-            className="absolute right-0 items-stretch font-mono text-[11px] leading-none tabular-nums shadow-sm will-change-transform"
+            className="absolute right-0 items-stretch font-mono text-[11px] leading-none tabular-nums will-change-transform"
           >
             <span
               style={{
                 backgroundColor: theme.askLineColor,
                 color: askTextColor,
               }}
-              className="mr-px flex items-center rounded-l-xs px-1.5 text-[10px] font-semibold"
+              className="mr-px flex items-center px-1.5 text-[10px] font-semibold"
             >
               Ask
             </span>
@@ -2272,7 +2302,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                 backgroundColor: theme.askLineColor,
                 color: askTextColor,
               }}
-              className="flex min-w-19 flex-col justify-center rounded-r-xs px-2"
+              className="flex flex-col justify-center px-2"
             >
               <span ref={askPriceTextRef} className="font-semibold" />
             </div>
@@ -2281,14 +2311,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           <div
             ref={bidBadgeElRef}
             style={{ display: "none", top: 0 }}
-            className="absolute right-0 items-stretch font-mono text-[11px] leading-none tabular-nums shadow-sm will-change-transform"
+            className="absolute right-0 items-stretch font-mono text-[11px] leading-none tabular-nums will-change-transform"
           >
             <span
               style={{
                 backgroundColor: theme.bidLineColor,
                 color: bidTextColor,
               }}
-              className="mr-px flex items-center rounded-l-xs px-1.5 text-[10px] font-semibold"
+              className="mr-px flex items-center px-1.5 text-[10px] font-semibold"
             >
               Bid
             </span>
@@ -2297,7 +2327,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                 backgroundColor: theme.bidLineColor,
                 color: bidTextColor,
               }}
-              className="flex min-w-19 flex-col justify-center rounded-r-xs px-2"
+              className="flex flex-col justify-center px-2"
             >
               <span ref={bidPriceTextRef} className="font-semibold" />
             </div>

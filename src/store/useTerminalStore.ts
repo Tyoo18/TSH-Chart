@@ -154,7 +154,12 @@ export function getQuickVpTicksPerRow(): number[] {
   return [10, 25, 50, 100, 200];
 }
 
-const THEME_STORAGE_KEY = "tsh-chart-settings-v4";
+// ---------------------------------------------------------------
+// Storage keys — theme bumped to v5 (new ChartThemeSettings shape),
+// plus a dedicated key for the ASCII UI flag.
+// ---------------------------------------------------------------
+const THEME_STORAGE_KEY = "tsh-chart-settings-v5";
+const ASCII_UI_STORAGE_KEY = "tsh-chart-ascii-ui-v1";
 const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v7";
 const TICK_MAP_STORAGE_KEY = "tsh-chart-tick-map-v1";
 const BIG_TRADES_STORAGE_KEY = "tsh-chart-bigtrades-v4";
@@ -297,37 +302,112 @@ export const ALL_INDICATOR_CATALOG: Array<{
   },
 ];
 
-export const DEFAULT_CHART_THEME: ChartThemeSettings = {
-  upColor: "#00e600",
-  downColor: "#7e22ce",
-  showBorders: false,
-  borderUpColor: "#00e600",
-  borderDownColor: "#7e22ce",
+// ---------------------------------------------------------------
+// Theme presets
+// ---------------------------------------------------------------
+export const OBSIDIAN_DARK_THEME: ChartThemeSettings = {
+  uiMode: "dark",
+
+  upColor: "#e4e4e7",
+  downColor: "#52525b",
+  showBorders: true,
+  borderUpColor: "#f4f4f5",
+  borderDownColor: "#71717a",
   showWicks: true,
-  wickUpColor: "#71717a",
+  wickUpColor: "#a1a1aa",
   wickDownColor: "#71717a",
 
   noOverlappingLabels: true,
   showLastPriceLine: true,
-  priceLineColor: "#9333ea",
+  priceLineColor: "#d4d4d8",
   priceLineLength: "full",
   priceLineStyle: "dotted",
   showBidAskLines: true,
-  bidLineColor: "#00e600",
-  askLineColor: "#7e22ce",
+  bidLineColor: "#a1a1aa",
+  askLineColor: "#71717a",
   showCountdown: true,
 
-  background: "#000000",
+  background: "#09090b",
   showVertGrid: false,
   showHorzGrid: false,
-  gridColor: "#12151c",
-  crosshairColor: "#4b5563",
+  gridColor: "#141417",
+  crosshairColor: "#52525b",
 
-  uiSurface: "#131722",
-  uiElevated: "#1e222d",
-  uiBorder: "#2a2e39",
-  uiAccent: "#2962ff",
+  uiSurface: "#0c0c0e",
+  uiElevated: "#141418",
+  uiSubtle: "#1c1c21",
+  uiBorder: "#242429",
+  uiBorderStrong: "#383842",
+  uiTextPrimary: "#f4f4f5",
+  uiTextSecondary: "#a1a1aa",
+  uiTextMuted: "#71717a",
+  uiAccent: "#f4f4f5",
+  uiAccentForeground: "#09090b",
 };
+
+export const PAPER_LIGHT_THEME: ChartThemeSettings = {
+  uiMode: "light",
+
+  upColor: "#ffffff",
+  downColor: "#18181b",
+  showBorders: true,
+  borderUpColor: "#111113",
+  borderDownColor: "#111113",
+  showWicks: true,
+  wickUpColor: "#3f3f46",
+  wickDownColor: "#18181b",
+
+  noOverlappingLabels: true,
+  showLastPriceLine: true,
+  priceLineColor: "#111113",
+  priceLineLength: "full",
+  priceLineStyle: "dotted",
+  showBidAskLines: true,
+  bidLineColor: "#3f3f46",
+  askLineColor: "#71717a",
+  showCountdown: true,
+
+  background: "#f5f5f3",
+  showVertGrid: false,
+  showHorzGrid: false,
+  gridColor: "#e7e7e3",
+  crosshairColor: "#8e8e93",
+
+  uiSurface: "#efefec",
+  uiElevated: "#ffffff",
+  uiSubtle: "#e4e4df",
+  uiBorder: "#d4d4ce",
+  uiBorderStrong: "#a8a8a0",
+  uiTextPrimary: "#111113",
+  uiTextSecondary: "#52525b",
+  uiTextMuted: "#71717a",
+  uiAccent: "#111113",
+  uiAccentForeground: "#f5f5f3",
+};
+
+export const DEFAULT_CHART_THEME: ChartThemeSettings = OBSIDIAN_DARK_THEME;
+
+/**
+ * Sync theme colours into CSS custom properties on :root so that
+ * Tailwind/shadcn components (and any `var(--tsh-*)` usage) stay
+ * in lockstep with the chart state. Also stamps `data-theme`.
+ */
+export function applyThemeCssVars(theme: ChartThemeSettings): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  root.dataset.theme = theme.uiMode;
+  root.style.setProperty("--tsh-canvas", theme.background);
+  root.style.setProperty("--tsh-surface", theme.uiSurface);
+  root.style.setProperty("--tsh-elevated", theme.uiElevated);
+  root.style.setProperty("--tsh-subtle", theme.uiSubtle);
+  root.style.setProperty("--tsh-border", theme.uiBorder);
+  root.style.setProperty("--tsh-border-strong", theme.uiBorderStrong);
+  root.style.setProperty("--tsh-text-primary", theme.uiTextPrimary);
+  root.style.setProperty("--tsh-text-secondary", theme.uiTextSecondary);
+  root.style.setProperty("--tsh-text-muted", theme.uiTextMuted);
+  root.style.setProperty("--tsh-accent", theme.uiAccent);
+  root.style.setProperty("--tsh-accent-fg", theme.uiAccentForeground);
+}
 
 export const DEFAULT_FOOTPRINT_SETTINGS: ExtendedFootprintSettings = {
   tickSize: DEFAULT_TICK_SIZE.XAUUSDT,
@@ -783,6 +863,17 @@ function saveJson(key: string, value: unknown): void {
   }
 }
 
+/** Safe boolean reader — tolerates missing / corrupt entries. */
+function loadBoolean(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return JSON.parse(raw) === true;
+  } catch {
+    return fallback;
+  }
+}
+
 function sanitizeTickForSymbol(
   symbol: string,
   candidateTick: number,
@@ -819,6 +910,7 @@ interface TerminalState {
 
   indicators: IndicatorInstance[];
   theme: ChartThemeSettings;
+  asciiUiEnabled: boolean;
   footprint: ExtendedFootprintSettings;
   tickSizeBySymbol: Record<string, number>;
   bigTrades: BigTradesSettings;
@@ -882,6 +974,8 @@ interface TerminalState {
 
   updateTheme: (partial: Partial<ChartThemeSettings>) => void;
   replaceTheme: (next: ChartThemeSettings) => void;
+  setAsciiUiEnabled: (enabled: boolean) => void;
+  toggleAsciiUi: () => void;
   updateFootprint: (partial: Partial<ExtendedFootprintSettings>) => void;
   replaceFootprint: (next: ExtendedFootprintSettings) => void;
   updateBigTrades: (partial: Partial<BigTradesSettings>) => void;
@@ -944,6 +1038,14 @@ const initialFootprint: ExtendedFootprintSettings = {
   tickSize: safeInitialTick,
 };
 saveJson(FOOTPRINT_STORAGE_KEY, initialFootprint);
+
+// --- Theme bootstrap: load persisted theme and immediately sync CSS vars
+// so the very first paint matches the stored palette.
+const initialTheme: ChartThemeSettings = loadJson(
+  THEME_STORAGE_KEY,
+  DEFAULT_CHART_THEME,
+);
+applyThemeCssVars(initialTheme);
 
 function loadInitialIndicators(): IndicatorInstance[] {
   const loaded = loadJson<IndicatorInstance[]>(
@@ -1139,7 +1241,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   bigTradesBySymbol: initialBigTradesMap,
 
   indicators: initialIndicators,
-  theme: loadJson(THEME_STORAGE_KEY, DEFAULT_CHART_THEME),
+  theme: initialTheme,
+  asciiUiEnabled: loadBoolean(ASCII_UI_STORAGE_KEY, false),
   footprint:
     (initialIndicators.find((i) => i.id === "footprint")
       ?.footprint as ExtendedFootprintSettings) ?? initialFootprint,
@@ -1812,16 +1915,34 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       return { indicatorPresets: nextPresets };
     }),
 
+  // ---------------------------------------------------------------
+  // Theme actions — every mutation persists AND re-syncs CSS vars
+  // ---------------------------------------------------------------
   updateTheme: (partial) =>
     set((s) => {
       const next = { ...s.theme, ...partial };
       saveJson(THEME_STORAGE_KEY, next);
+      applyThemeCssVars(next);
       return { theme: next };
     }),
+
   replaceTheme: (next) => {
     saveJson(THEME_STORAGE_KEY, next);
+    applyThemeCssVars(next);
     set({ theme: next });
   },
+
+  setAsciiUiEnabled: (enabled) => {
+    saveJson(ASCII_UI_STORAGE_KEY, enabled);
+    set({ asciiUiEnabled: enabled });
+  },
+
+  toggleAsciiUi: () =>
+    set((s) => {
+      const next = !s.asciiUiEnabled;
+      saveJson(ASCII_UI_STORAGE_KEY, next);
+      return { asciiUiEnabled: next };
+    }),
 
   updateFootprint: (partial) =>
     set((s) => {
@@ -1893,11 +2014,14 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
 
   resetAllSettings: () => {
     saveJson(THEME_STORAGE_KEY, DEFAULT_CHART_THEME);
+    saveJson(ASCII_UI_STORAGE_KEY, false);
     saveJson(FOOTPRINT_STORAGE_KEY, DEFAULT_FOOTPRINT_SETTINGS);
     saveJson(BIG_TRADES_STORAGE_KEY, DEFAULT_BIG_TRADES_SETTINGS);
     saveJson(INDICATORS_STORAGE_KEY, DEFAULT_ACTIVE_INDICATORS);
+    applyThemeCssVars(DEFAULT_CHART_THEME);
     set({
       theme: DEFAULT_CHART_THEME,
+      asciiUiEnabled: false,
       footprint: DEFAULT_FOOTPRINT_SETTINGS,
       bigTrades: DEFAULT_BIG_TRADES_SETTINGS,
       indicators: DEFAULT_ACTIVE_INDICATORS,

@@ -18,6 +18,8 @@ interface NumericInputProps {
 export const NumericInput: React.FC<NumericInputProps> = ({
   value,
   onChange,
+  allowEmpty = false,
+  onClear,
   min,
   max,
   step,
@@ -38,6 +40,18 @@ export const NumericInput: React.FC<NumericInputProps> = ({
     }
   }, [value, isFocused]);
 
+  const allowNegative = min === undefined || min < 0;
+
+  const isValidNumericDraft = (raw: string): boolean => {
+    if (raw === "") return true;
+    if (integer) {
+      return allowNegative ? /^-?\d*$/.test(raw) : /^\d*$/.test(raw);
+    }
+    return allowNegative
+      ? /^-?\d*(?:\.\d*)?$/.test(raw)
+      : /^\d*(?:\.\d*)?$/.test(raw);
+  };
+
   const clampValue = (num: number): number => {
     let next = integer ? Math.round(num) : num;
     if (min !== undefined && next < min) next = min;
@@ -46,14 +60,24 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value;
-    setDraft(raw);
-
-    if (raw === "" || raw === "-" || raw.endsWith(".")) {
+    const normalized = e.target.value.replace(",", ".");
+    if (!isValidNumericDraft(normalized)) {
       return;
     }
 
-    const parsed = Number(raw);
+    setDraft(normalized);
+
+    if (
+      normalized === "" ||
+      normalized === "-" ||
+      normalized === "." ||
+      normalized === "-." ||
+      normalized.endsWith(".")
+    ) {
+      return;
+    }
+
+    const parsed = Number(normalized);
     if (!Number.isFinite(parsed)) return;
 
     if (min !== undefined && parsed < min) return;
@@ -64,8 +88,18 @@ export const NumericInput: React.FC<NumericInputProps> = ({
 
   const commitDraft = () => {
     const trimmed = draft.trim();
-    if (trimmed === "" || trimmed === "-") {
-      const fallback = clampValue(min !== undefined ? Math.max(0, min) : 0);
+    if (
+      trimmed === "" ||
+      trimmed === "-" ||
+      trimmed === "." ||
+      trimmed === "-."
+    ) {
+      if (allowEmpty) {
+        setDraft("");
+        onClear?.();
+        return;
+      }
+      const fallback = clampValue(0);
       setDraft(String(fallback));
       onChange(fallback);
       return;

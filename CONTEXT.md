@@ -51,7 +51,7 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 ## 3. Key Files
 
 | File                                        | Responsibility                                                                                                                                                                                                                                                                                                                                                 |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | ---------------------------------------------------------------------------- |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/types/market.ts`                       | Seluruh kontrak TypeScript (`IndicatorId`, `IndicatorInstance`, `IndicatorPreset`, `FootprintCandle`, `OrderBookSnapshot`, `DrawingObject`, `PriceAlert`, settings & event types)                                                                                                                                                                              |
 | `src/store/useTerminalStore.ts`             | Zustand store, `ALL_INDICATOR_CATALOG`, default settings, persistence `localStorage` (`tsh-chart-layout-v1`, `tsh-chart-dom-threshold-v1`, `tsh-chart-bigtrades-map-v1`, `tsh-chart-alerts-v1`, `tsh-chart-indicator-presets-v1`, dll.), `snapshotTrigger` + `requestChartSnapshot()`, CRUD indikator & preset, drawing (+ undo/redo/clone), & price alerts    |
 | `src/utils/alertAudio.ts`                   | Utilitas Web Audio API (`playPriceAlertBeep`) untuk menghasilkan chime 2-nada tanpa file audio eksternal                                                                                                                                                                                                                                                       |
@@ -71,7 +71,7 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 | `src/components/SymbolSearchModal.tsx`      | Pencarian dan perpindahan pair Binance Futures                                                                                                                                                                                                                                                                                                                 |
 | `src/components/TvColorPicker.tsx`          | Color picker gaya Figma/TradingView dengan opacity & preset palette                                                                                                                                                                                                                                                                                            |
 | `src/components/OrderflowSidebar.tsx`       | Panel kanan: L2 DOM ladder (20 level full-height dengan `Wall ≥ $...` threshold highlight) & Live Tape (Time & Sales, state `Big Only` dari store) dalam mode tunggal atau side-by-side (`flex-row`)                                                                                                                                                           |
-| `src/App.tsx`                               | Layout utama terminal, koordinasi visibilitas `<OrderflowSidebar />` (`showDomPanel                                                                                                                                                                                                                                                                            |     | showTapePanel`), serta `handleSidebarResizeDown` per panel saat side-by-side |
+| `src/App.tsx`                               | Layout utama terminal, koordinasi visibilitas `<OrderflowSidebar />` (\`showDomPanel                                                                                                                                                                                                                                                                           |
 
 ## 4. Checklist Menambah Indikator Baru
 
@@ -142,23 +142,33 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ### Next TODOs (Roadmap 4 Batch — UI/UX & Core Polish Overhaul)
 
-#### Batch 1 — Design System, Obsidian Dark / Paper Light Theme, & Toggleable ASCII Icons
+#### Batch 1 — Design System, Obsidian Dark / Paper Light Theme, & Toggleable ASCII Icons (DONE)
 
-- Rombak sistem tema di `src/index.css`, `src/types/market.ts`, `src/store/useTerminalStore.ts`, dan `src/components/SettingsModal.tsx`: hapus 3 workspace preset lama, ganti jadi **Obsidian Dark** (`#09090B` + aksen putih `#F4F4F5`) dan **Paper Light** (`#F5F5F3` + aksen hitam `#111113`) dengan token kontras bertingkat supaya item kecil dan border hairline tidak menyatu dengan background.
+- `src/index.css`: Token CSS variables global (`--tsh-canvas`, `--tsh-surface`, `--tsh-elevated`, `--tsh-subtle`, `--tsh-border`, `--tsh-border-strong`, `--tsh-text-primary`, `--tsh-text-secondary`, `--tsh-text-muted`, `--tsh-accent`, `--tsh-accent-fg`) + `[data-theme="dark" | "light"]`.
 
-- Buat komponen custom dot-matrix/ASCII SVG icons (`src/components/AsciiIcons.tsx`) dengan global toggle `asciiUiEnabled` di `SettingsModal.tsx` (fallback ke ikon Lucide standar saat off).
+- `src/types/market.ts`: Tambah `ThemeMode` dan token kontras bertingkat pada `ChartThemeSettings`.
 
-- Audit `<NumericInput/>` dan seluruh input angka di `SettingsModal.tsx` agar bisa dihapus sampai kosong/`0` serta memblokir karakter non-angka secara diam-diam tanpa alert.
+- `src/store/useTerminalStore.ts`: Tambah `OBSIDIAN_DARK_THEME`, `PAPER_LIGHT_THEME`, `applyThemeCssVars()`, dan state persistence `asciiUiEnabled`.
 
-#### Batch 2 — Borderless Layout, Unified Controls, Sidebar Matrix, & Fix Price Axis Label
+- `src/components/AsciiIcons.tsx` (baru): Komponen `<TerminalIcon/>` dengan 30 glyph dot-matrix 16x16 + fallback `lucide-react`.
 
-- Ubah `src/components/Header.tsx` dan `src/components/LeftDrawingToolbar.tsx` menjadi borderless dengan pemisah garis hairline `1px` tunggal (`divide-x` / `divide-y`), seragamkan hover/active state tombol, dan hapus warna mencolok pada tombol crosshair `+`, timeframe pill, `DOM`, `T&S`, dan `Big Only`.
+- `src/components/NumericInput.tsx`: Blokir karakter non-angka secara diam-diam via regex sebelum update state + dukung `allowEmpty` & `onClear`.
 
-- Hilangkan double-border antar-panel di `src/App.tsx` dan `src/components/OrderflowSidebar.tsx`.
+- `src/components/SettingsModal.tsx`: Rombak preset ke **Obsidian Dark** / **Paper Light**, hapus hardcoded dark colors/blur, dan pasang toggle `asciiUiEnabled` dengan preview glyph.
 
-- Tambah opsi segmented ASCII meteran Bid/Ask (`[■■■■□□]`) di `OrderflowSidebar.tsx` mengikuti toggle `asciiUiEnabled`.
+#### Batch 2 — Borderless Layout, Unified Controls, Sidebar Matrix, & Fix Price Axis Label (DONE)
 
-- Perbaiki offset horizontal label harga live + countdown di sumbu kanan (`src/components/ChartContainer.tsx` / `src/plugins/FootprintPrimitive.ts`) agar sejajar di dalam kolom price axis.
+- `src/components/Header.tsx`: Migrasi ikon ke `<TerminalIcon/>`, layout borderless dengan pemisah hairline `1px`, dan tombol aktif netral.
+
+- `src/components/LeftDrawingToolbar.tsx`: Migrasi ikon ke `<TerminalIcon/>` + dot-matrix variant 11 drawing tools, layout borderless dengan hairline divider `1px`, dan highlight aktif indikator kiri `2px`.
+
+- `src/components/FloatingDrawingBar.tsx`: Migrasi ikon ke `<TerminalIcon/>` dan penyesuaian token kontras tema.
+
+- `src/components/OrderflowSidebar.tsx`: Hapus double-border di `<aside>`, seragamin tombol `Big Only`, tambah meteran Bid/Ask ASCII (`[■■■■■■□□□□□□]`) saat `asciiUiEnabled` aktif, dan pakai `<NumericInput/>`.
+
+- `src/App.tsx`: Ganti resize bar sidebar jadi hairline `1px` tunggal (`w-px`).
+
+- `src/components/ChartContainer.tsx`: Kunci lebar badge harga live + countdown (`lastBadgeElRef`, `askBadgeElRef`, `bidBadgeElRef`) mengikuti lebar kolom `table tr:first-child td:last-child` agar sejajar rata di dalam kolom price axis kanan.
 
 #### Batch 3 — Minimalist Indicator Modals & Drawing Tool Templates
 

@@ -1,19 +1,11 @@
 import React from "react";
-import {
-  Copy,
-  Lock,
-  Minus,
-  Plus,
-  Settings,
-  Trash2,
-  Unlock,
-} from "lucide-react";
 import { EMPTY_DRAWINGS, useTerminalStore } from "../store/useTerminalStore";
 import type {
   DrawingObject,
   LineStyleType,
   VolumeProfileDisplayMode,
 } from "../types/market";
+import { TerminalIcon } from "./AsciiIcons";
 import { TvColorPicker } from "./TvColorPicker";
 
 const TOOL_LABELS: Record<DrawingObject["type"], string> = {
@@ -75,10 +67,14 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
       style={{
         backgroundColor: theme.uiSurface,
         borderColor: theme.uiBorder,
+        color: theme.uiTextPrimary,
       }}
       className="absolute top-2.5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-md border px-2.5 py-1 text-xs shadow-lg select-none"
     >
-      <span className="font-mono text-[11px] font-semibold text-zinc-200">
+      <span
+        className="font-mono text-[11px] font-semibold"
+        style={{ color: theme.uiTextPrimary }}
+      >
         {TOOL_LABELS[drawing.type]}
       </span>
 
@@ -97,7 +93,7 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
       {hasLineControls && (
         <>
           <div
-            className="flex items-center rounded border p-0.5"
+            className="flex items-center rounded-xs border p-0.5"
             style={{
               backgroundColor: theme.uiElevated,
               borderColor: theme.uiBorder,
@@ -113,12 +109,12 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
                   onClick={() =>
                     updateDrawing(symbol, drawing.id, { lineWidth: w })
                   }
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
-                    active ? "text-white" : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                  style={
-                    active ? { backgroundColor: theme.uiAccent } : undefined
-                  }
+                  className="cursor-pointer rounded-xs px-1.5 py-0.5 font-mono text-[10px] transition-colors"
+                  style={{
+                    backgroundColor: active ? theme.uiSubtle : "transparent",
+                    color: active ? theme.uiTextPrimary : theme.uiTextSecondary,
+                    fontWeight: active ? 600 : 400,
+                  }}
                 >
                   {w}px
                 </button>
@@ -127,7 +123,7 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
           </div>
 
           <div
-            className="flex items-center rounded border p-0.5"
+            className="flex items-center rounded-xs border p-0.5"
             style={{
               backgroundColor: theme.uiElevated,
               borderColor: theme.uiBorder,
@@ -149,12 +145,12 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
                   onClick={() =>
                     updateDrawing(symbol, drawing.id, { lineStyle: st.id })
                   }
-                  className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${
-                    active ? "text-white" : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                  style={
-                    active ? { backgroundColor: theme.uiAccent } : undefined
-                  }
+                  className="cursor-pointer rounded-xs px-1.5 py-0.5 text-[10px] transition-colors"
+                  style={{
+                    backgroundColor: active ? theme.uiSubtle : "transparent",
+                    color: active ? theme.uiTextPrimary : theme.uiTextSecondary,
+                    fontWeight: active ? 600 : 400,
+                  }}
                 >
                   {st.label}
                 </button>
@@ -168,7 +164,7 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
       {isVpTool && (
         <>
           <div
-            className="flex items-center rounded border p-0.5"
+            className="flex items-center rounded-xs border p-0.5"
             style={{
               backgroundColor: theme.uiElevated,
               borderColor: theme.uiBorder,
@@ -184,12 +180,12 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
                   onClick={() =>
                     updateDrawing(symbol, drawing.id, { vpMode: m.id })
                   }
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
-                    active ? "text-white" : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                  style={
-                    active ? { backgroundColor: theme.uiAccent } : undefined
-                  }
+                  className="cursor-pointer rounded-xs px-1.5 py-0.5 font-mono text-[10px] transition-colors"
+                  style={{
+                    backgroundColor: active ? theme.uiSubtle : "transparent",
+                    color: active ? theme.uiTextPrimary : theme.uiTextSecondary,
+                    fontWeight: active ? 600 : 400,
+                  }}
                 >
                   {m.label}
                 </button>
@@ -198,10 +194,11 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
           </div>
 
           <div
-            className="flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+            className="flex items-center gap-1 rounded-xs border px-1.5 py-0.5 font-mono text-[10px]"
             style={{
               backgroundColor: theme.uiElevated,
               borderColor: theme.uiBorder,
+              color: theme.uiTextPrimary,
             }}
             title="Ticks per row"
           >
@@ -213,9 +210,10 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
                   vpTicksPerRow: Math.max(5, currentRows - 10),
                 })
               }
-              className="text-zinc-400 hover:text-white disabled:opacity-40"
+              className="cursor-pointer disabled:opacity-40"
+              style={{ color: theme.uiTextSecondary }}
             >
-              <Minus className="h-3 w-3" />
+              <TerminalIcon name="minus" className="h-3 w-3" />
             </button>
             <span>{currentRows}t</span>
             <button
@@ -226,9 +224,10 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
                   vpTicksPerRow: currentRows + 10,
                 })
               }
-              className="text-zinc-400 hover:text-white disabled:opacity-40"
+              className="cursor-pointer disabled:opacity-40"
+              style={{ color: theme.uiTextSecondary }}
             >
-              <Plus className="h-3 w-3" />
+              <TerminalIcon name="plus" className="h-3 w-3" />
             </button>
           </div>
         </>
@@ -244,15 +243,16 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
               showStd1: !(drawing.showStd1 ?? true),
             })
           }
-          className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
-            (drawing.showStd1 ?? true)
-              ? "text-white"
-              : "text-zinc-400 hover:text-zinc-200"
-          }`}
+          className="cursor-pointer rounded-xs border px-2 py-0.5 font-mono text-[10px] transition-colors"
           style={{
             backgroundColor:
-              (drawing.showStd1 ?? true) ? theme.uiAccent : theme.uiElevated,
+              (drawing.showStd1 ?? true) ? theme.uiSubtle : theme.uiElevated,
             borderColor: theme.uiBorder,
+            color:
+              (drawing.showStd1 ?? true)
+                ? theme.uiTextPrimary
+                : theme.uiTextSecondary,
+            fontWeight: (drawing.showStd1 ?? true) ? 600 : 400,
           }}
         >
           ±1σ
@@ -266,9 +266,10 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
         type="button"
         onClick={() => cloneDrawing(symbol, drawing.id, tickSize * 6)}
         title="Clone Drawing (Ctrl+D)"
-        className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-xs transition-colors hover:bg-zinc-500/10"
+        style={{ color: theme.uiTextSecondary }}
       >
-        <Copy className="h-3.5 w-3.5" />
+        <TerminalIcon name="copy" className="h-3.5 w-3.5" />
       </button>
 
       {/* Settings Modal Trigger */}
@@ -276,9 +277,10 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
         type="button"
         onClick={() => onOpenSettings(drawing.id)}
         title="Settings"
-        className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-xs transition-colors hover:bg-zinc-500/10"
+        style={{ color: theme.uiTextSecondary }}
       >
-        <Settings className="h-3.5 w-3.5" />
+        <TerminalIcon name="settings" className="h-3.5 w-3.5" />
       </button>
 
       {/* Lock Toggle */}
@@ -288,17 +290,16 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
           updateDrawing(symbol, drawing.id, { locked: !drawing.locked })
         }
         title={drawing.locked ? "Unlock Drawing" : "Lock Drawing"}
-        className={`flex h-6 w-6 items-center justify-center rounded transition-colors ${
-          drawing.locked
-            ? "text-amber-400"
-            : "text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
-        }`}
+        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-xs transition-colors hover:bg-zinc-500/10"
+        style={{
+          backgroundColor: drawing.locked ? theme.uiSubtle : "transparent",
+          color: drawing.locked ? theme.uiTextPrimary : theme.uiTextSecondary,
+        }}
       >
-        {drawing.locked ? (
-          <Lock className="h-3.5 w-3.5" />
-        ) : (
-          <Unlock className="h-3.5 w-3.5" />
-        )}
+        <TerminalIcon
+          name={drawing.locked ? "lock" : "unlock"}
+          className="h-3.5 w-3.5"
+        />
       </button>
 
       {/* Delete Drawing */}
@@ -306,9 +307,10 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
         type="button"
         onClick={() => removeDrawing(symbol, drawing.id)}
         title="Delete Drawing (Del)"
-        className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-rose-500/15 hover:text-rose-400"
+        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-xs transition-colors hover:bg-rose-500/10 hover:text-rose-400"
+        style={{ color: theme.uiTextSecondary }}
       >
-        <Trash2 className="h-3.5 w-3.5" />
+        <TerminalIcon name="trash" className="h-3.5 w-3.5" />
       </button>
     </div>
   );

@@ -1,28 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Activity,
-  BarChart2,
-  Bookmark,
-  Camera,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  Eye,
-  EyeOff,
-  Plus,
-  Search,
-  Settings,
-  Star,
-  Trash2,
-  X,
-} from "lucide-react";
-import {
   ALL_INDICATOR_CATALOG,
   getBuiltInIndicatorPresets,
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type { IndicatorCategory, Timeframe } from "../types/market";
+import { TerminalIcon } from "./AsciiIcons";
 import { SymbolSearchModal } from "./SymbolSearchModal";
 
 interface TimeframeOption {
@@ -197,18 +180,15 @@ export const Header: React.FC = () => {
 
   const statusConfig = {
     connected: {
-      dot: "bg-emerald-400",
-      text: "text-emerald-400",
+      dot: "bg-emerald-500",
       label: "LIVE",
     },
     connecting: {
-      dot: "bg-amber-400 animate-pulse",
-      text: "text-amber-400",
+      dot: "bg-amber-500 animate-pulse",
       label: "SYNC",
     },
     disconnected: {
       dot: "bg-rose-500",
-      text: "text-rose-400",
       label: "OFFLINE",
     },
   }[connectionStatus];
@@ -219,56 +199,47 @@ export const Header: React.FC = () => {
         style={{
           backgroundColor: theme.uiSurface,
           borderColor: theme.uiBorder,
+          color: theme.uiTextPrimary,
         }}
-        className="flex h-10 shrink-0 items-center justify-between border-b px-2.5 text-xs select-none"
+        className="flex h-9 shrink-0 items-center justify-between border-b text-xs select-none"
       >
-        {/* Kiri: Brand, Symbol Search Trigger, Timeframe Bar & Indicators */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 pr-1">
-            <div
-              className="flex h-6 w-6 items-center justify-center rounded border"
-              style={{
-                backgroundColor: theme.uiElevated,
-                borderColor: theme.uiBorder,
-                color: theme.uiAccent,
-              }}
+        {/* Kiri: Brand, Symbol Search, Timeframe Bar & Indicators (Borderless Hairline Cells) */}
+        <div className="flex h-full items-center">
+          <div
+            className="flex h-full items-center gap-2 border-r px-3"
+            style={{ borderColor: theme.uiBorder }}
+          >
+            <TerminalIcon name="activity" className="h-3.5 w-3.5" />
+            <span
+              className="font-semibold tracking-tight"
+              style={{ color: theme.uiTextPrimary }}
             >
-              <Activity className="h-3.5 w-3.5" />
-            </div>
-            <span className="font-semibold tracking-tight text-zinc-100">
               TSH-Chart
             </span>
           </div>
-
-          <div
-            className="h-4 w-px"
-            style={{ backgroundColor: theme.uiBorder }}
-          />
 
           <button
             type="button"
             onClick={() => setSymbolModalOpen(true)}
             title="Search Crypto USDT Pair (Shortcut: /)"
-            className="flex items-center gap-2 rounded border px-2.5 py-1 font-mono text-xs font-bold text-zinc-100 transition-colors hover:border-white/25 hover:bg-white/5"
+            className="flex h-full cursor-pointer items-center gap-2 border-r px-3 font-mono text-xs font-semibold transition-colors hover:bg-zinc-500/10"
             style={{
-              backgroundColor: theme.uiElevated,
               borderColor: theme.uiBorder,
+              color: theme.uiTextPrimary,
             }}
           >
-            <Search className="h-3.5 w-3.5 text-zinc-400" />
+            <span style={{ color: theme.uiTextMuted }}>
+              <TerminalIcon name="search" className="h-3.5 w-3.5" />
+            </span>
             <span>{symbol}.P</span>
           </button>
-
-          <div
-            className="h-4 w-px"
-            style={{ backgroundColor: theme.uiBorder }}
-          />
 
           {/* Timeframe Bar + Dropdown */}
           <div
             ref={tfDropdownRef}
             onMouseDown={(e) => e.stopPropagation()}
-            className="relative flex items-center gap-0.5"
+            className="relative flex h-full items-center gap-0.5 border-r px-2"
+            style={{ borderColor: theme.uiBorder }}
           >
             {barTimeframes.map((tf) => {
               const active = timeframe === tf;
@@ -278,14 +249,12 @@ export const Header: React.FC = () => {
                   key={tf}
                   type="button"
                   onClick={() => setTimeframe(tf)}
-                  className={`rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
-                    active
-                      ? "text-white"
-                      : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
-                  }`}
-                  style={
-                    active ? { backgroundColor: theme.uiAccent } : undefined
-                  }
+                  className="cursor-pointer rounded-xs px-2 py-1 font-mono text-[11px] transition-colors hover:bg-zinc-500/10"
+                  style={{
+                    backgroundColor: active ? theme.uiSubtle : "transparent",
+                    color: active ? theme.uiTextPrimary : theme.uiTextSecondary,
+                    fontWeight: active ? 600 : 400,
+                  }}
                 >
                   {meta?.shortLabel ?? tf}
                 </button>
@@ -296,21 +265,24 @@ export const Header: React.FC = () => {
               type="button"
               onClick={() => setTfDropdownOpen((v) => !v)}
               title="Select interval"
-              className={`ml-0.5 flex h-6 w-6 items-center justify-center rounded transition-colors ${
-                tfDropdownOpen
-                  ? "bg-white/10 text-zinc-100"
-                  : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
-              }`}
+              className="ml-0.5 flex h-6 w-6 cursor-pointer items-center justify-center rounded-xs transition-colors hover:bg-zinc-500/10"
+              style={{
+                backgroundColor: tfDropdownOpen
+                  ? theme.uiSubtle
+                  : "transparent",
+                color: tfDropdownOpen ? theme.uiTextPrimary : theme.uiTextMuted,
+              }}
             >
-              <ChevronDown className="h-3.5 w-3.5" />
+              <TerminalIcon name="chevron-down" className="h-3.5 w-3.5" />
             </button>
 
             {tfDropdownOpen && (
               <div
-                className="absolute top-full left-0 z-50 mt-1.5 max-h-[75vh] w-52 overflow-y-auto rounded-lg border py-1.5 shadow-2xl"
+                className="absolute top-full left-0 z-50 mt-1 max-h-[75vh] w-52 overflow-y-auto rounded-md border py-1.5 shadow-xl"
                 style={{
                   backgroundColor: theme.uiSurface,
                   borderColor: theme.uiBorder,
+                  color: theme.uiTextPrimary,
                 }}
               >
                 {TIMEFRAME_GROUPS.map((group, gIdx) => {
@@ -329,14 +301,14 @@ export const Header: React.FC = () => {
                             [group.id]: !prev[group.id],
                           }))
                         }
-                        className="flex w-full items-center justify-between px-3 py-1 text-[10px] font-semibold tracking-wider text-zinc-400 hover:text-zinc-200"
+                        className="flex w-full cursor-pointer items-center justify-between px-3 py-1 text-[10px] font-semibold tracking-wider transition-colors hover:bg-zinc-500/10"
+                        style={{ color: theme.uiTextMuted }}
                       >
                         <span>{group.title}</span>
-                        {isCollapsed ? (
-                          <ChevronRight className="h-3 w-3" />
-                        ) : (
-                          <ChevronDown className="h-3 w-3" />
-                        )}
+                        <TerminalIcon
+                          name={isCollapsed ? "chevron-right" : "chevron-down"}
+                          className="h-3 w-3"
+                        />
                       </button>
 
                       {!isCollapsed && (
@@ -354,11 +326,16 @@ export const Header: React.FC = () => {
                                   setTimeframe(item.value);
                                   setTfDropdownOpen(false);
                                 }}
-                                className={`group flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs transition-colors ${
-                                  isActive
-                                    ? "bg-zinc-100 font-semibold text-zinc-950"
-                                    : "text-zinc-200 hover:bg-white/[0.07]"
-                                }`}
+                                className="group flex cursor-pointer items-center justify-between rounded-xs px-2.5 py-1.5 text-xs transition-colors hover:bg-zinc-500/10"
+                                style={{
+                                  backgroundColor: isActive
+                                    ? theme.uiSubtle
+                                    : "transparent",
+                                  color: isActive
+                                    ? theme.uiTextPrimary
+                                    : theme.uiTextSecondary,
+                                  fontWeight: isActive ? 600 : 400,
+                                }}
                               >
                                 <span>{item.fullLabel}</span>
 
@@ -373,22 +350,20 @@ export const Header: React.FC = () => {
                                       ? "Remove from favorites"
                                       : "Add to favorites"
                                   }
-                                  className={`rounded p-0.5 transition-opacity ${
+                                  className={`cursor-pointer rounded-xs p-0.5 transition-opacity ${
                                     isFav
                                       ? "opacity-100"
                                       : "opacity-0 group-hover:opacity-100"
                                   }`}
+                                  style={{
+                                    color: isFav
+                                      ? theme.uiTextPrimary
+                                      : theme.uiTextMuted,
+                                  }}
                                 >
-                                  <Star
-                                    className={`h-3.5 w-3.5 ${
-                                      isFav
-                                        ? isActive
-                                          ? "fill-zinc-950 text-zinc-950"
-                                          : "fill-amber-400 text-amber-400"
-                                        : isActive
-                                          ? "text-zinc-700"
-                                          : "text-zinc-400"
-                                    }`}
+                                  <TerminalIcon
+                                    name="star"
+                                    className="h-3.5 w-3.5"
                                   />
                                 </button>
                               </div>
@@ -403,33 +378,34 @@ export const Header: React.FC = () => {
             )}
           </div>
 
-          <div
-            className="h-4 w-px"
-            style={{ backgroundColor: theme.uiBorder }}
-          />
-
-          {/* DEEPCHARTS-STYLE INDICATORS DROPDOWN & SEARCH */}
+          {/* INDICATORS DROPDOWN & SEARCH */}
           <div
             ref={indDropdownRef}
             onMouseDown={(e) => e.stopPropagation()}
-            className="relative"
+            className="relative h-full"
           >
             <button
               type="button"
               onClick={() => setIndDropdownOpen((v) => !v)}
-              className="flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/25 hover:bg-white/5"
+              className="flex h-full cursor-pointer items-center gap-1.5 border-r px-3 text-[11px] font-medium transition-colors hover:bg-zinc-500/10"
               style={{
+                borderColor: theme.uiBorder,
                 backgroundColor: indDropdownOpen
-                  ? theme.uiElevated
+                  ? theme.uiSubtle
                   : "transparent",
-                borderColor: indDropdownOpen ? theme.uiAccent : theme.uiBorder,
+                color: indDropdownOpen
+                  ? theme.uiTextPrimary
+                  : theme.uiTextSecondary,
               }}
             >
-              <BarChart2 className="h-3.5 w-3.5 text-zinc-400" />
+              <TerminalIcon name="bar-chart" className="h-3.5 w-3.5" />
               <span>Indicators</span>
               <span
-                className="rounded px-1 font-mono text-[10px] text-zinc-300"
-                style={{ backgroundColor: theme.uiElevated }}
+                className="rounded-xs px-1 font-mono text-[10px]"
+                style={{
+                  backgroundColor: theme.uiElevated,
+                  color: theme.uiTextPrimary,
+                }}
               >
                 {indicators.length}
               </span>
@@ -437,26 +413,31 @@ export const Header: React.FC = () => {
 
             {indDropdownOpen && (
               <div
-                className={`absolute top-full left-0 z-50 mt-1.5 rounded-lg border p-3 shadow-2xl transition-all ${
+                className={`absolute top-full left-0 z-50 mt-1 rounded-md border p-3 shadow-xl transition-all ${
                   showAddPicker ? "w-96" : "w-76"
                 }`}
                 style={{
                   backgroundColor: theme.uiSurface,
                   borderColor: theme.uiBorder,
+                  color: theme.uiTextPrimary,
                 }}
               >
                 {/* Top Header */}
                 <div className="mb-2.5 flex items-center justify-between">
-                  <span className="text-sm font-semibold text-zinc-100">
+                  <span
+                    className="text-xs font-semibold tracking-tight"
+                    style={{ color: theme.uiTextPrimary }}
+                  >
                     Indicators
                   </span>
                   {showAddPicker && (
                     <button
                       type="button"
                       onClick={() => setShowAddPicker(false)}
-                      className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+                      className="cursor-pointer rounded-xs p-1 transition-colors hover:bg-zinc-500/10"
+                      style={{ color: theme.uiTextSecondary }}
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <TerminalIcon name="x" className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
@@ -464,15 +445,18 @@ export const Header: React.FC = () => {
                 {/* Templates */}
                 {!showAddPicker && (
                   <div
-                    className="mb-2.5 rounded border p-2"
+                    className="mb-2.5 rounded-xs border p-2"
                     style={{
                       backgroundColor: theme.uiElevated,
                       borderColor: theme.uiBorder,
                     }}
                   >
                     <div className="mb-1.5 flex items-center justify-between">
-                      <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
-                        <Bookmark className="h-3 w-3" />
+                      <span
+                        className="flex items-center gap-1 text-[10px] font-semibold tracking-wider uppercase"
+                        style={{ color: theme.uiTextMuted }}
+                      >
+                        <TerminalIcon name="bookmark" className="h-3 w-3" />
                         Templates
                       </span>
                       <button
@@ -481,9 +465,10 @@ export const Header: React.FC = () => {
                           setPresetInputOpen((v) => !v);
                           setPresetName("");
                         }}
-                        className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
+                        className="flex cursor-pointer items-center gap-0.5 rounded-xs px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-zinc-500/10"
+                        style={{ color: theme.uiTextSecondary }}
                       >
-                        <Plus className="h-3 w-3" />
+                        <TerminalIcon name="plus" className="h-3 w-3" />
                         Save Current
                       </button>
                     </div>
@@ -510,10 +495,11 @@ export const Header: React.FC = () => {
                           }}
                           placeholder="Preset name (e.g. Scalp 1m)"
                           autoFocus
-                          className="min-w-0 flex-1 rounded border px-2 py-1 text-[11px] text-zinc-100 outline-none focus:border-zinc-500"
+                          className="min-w-0 flex-1 rounded-xs border px-2 py-1 text-[11px] outline-none"
                           style={{
                             backgroundColor: theme.uiSurface,
                             borderColor: theme.uiBorder,
+                            color: theme.uiTextPrimary,
                           }}
                         />
                         <button
@@ -530,8 +516,11 @@ export const Header: React.FC = () => {
                               1200,
                             );
                           }}
-                          className="rounded px-2 py-1 text-[11px] font-medium text-white disabled:opacity-40"
-                          style={{ backgroundColor: theme.uiAccent }}
+                          className="cursor-pointer rounded-xs px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
+                          style={{
+                            backgroundColor: theme.uiAccent,
+                            color: theme.uiAccentForeground,
+                          }}
                         >
                           Save
                         </button>
@@ -547,7 +536,7 @@ export const Header: React.FC = () => {
                         return (
                           <div
                             key={preset.id}
-                            className="group flex items-center rounded border text-[10px] transition-colors hover:border-zinc-500"
+                            className="group flex items-center rounded-xs border text-[10px] transition-colors"
                             style={{
                               backgroundColor: theme.uiSurface,
                               borderColor: justApplied
@@ -565,10 +554,14 @@ export const Header: React.FC = () => {
                                   1200,
                                 );
                               }}
-                              className="flex items-center gap-1 px-2 py-0.5 text-zinc-200 hover:text-white"
+                              className="flex cursor-pointer items-center gap-1 px-2 py-0.5 transition-colors hover:bg-zinc-500/10"
+                              style={{ color: theme.uiTextPrimary }}
                             >
                               {justApplied && (
-                                <Check className="h-2.5 w-2.5 text-emerald-400" />
+                                <TerminalIcon
+                                  name="check"
+                                  className="h-2.5 w-2.5"
+                                />
                               )}
                               <span>{preset.name}</span>
                             </button>
@@ -577,9 +570,13 @@ export const Header: React.FC = () => {
                                 type="button"
                                 onClick={() => deleteIndicatorPreset(preset.id)}
                                 title="Delete preset"
-                                className="pr-1.5 text-zinc-500 hover:text-rose-400"
+                                className="cursor-pointer pr-1.5 hover:text-rose-400"
+                                style={{ color: theme.uiTextMuted }}
                               >
-                                ×
+                                <TerminalIcon
+                                  name="x"
+                                  className="h-2.5 w-2.5"
+                                />
                               </button>
                             )}
                           </div>
@@ -589,21 +586,21 @@ export const Header: React.FC = () => {
                   </div>
                 )}
 
-                {/* Chart Area 1 Collapsible Pill */}
+                {/* Chart Area 1 Collapsible Header */}
                 <button
                   type="button"
                   onClick={() => setChartAreaExpanded((v) => !v)}
-                  className="mb-2 flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/5"
+                  className="mb-2 flex cursor-pointer items-center gap-1.5 rounded-xs border px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-zinc-500/10"
                   style={{
                     backgroundColor: theme.uiElevated,
                     borderColor: theme.uiBorder,
+                    color: theme.uiTextPrimary,
                   }}
                 >
-                  {chartAreaExpanded ? (
-                    <ChevronUp className="h-3 w-3 text-zinc-400" />
-                  ) : (
-                    <ChevronDown className="h-3 w-3 text-zinc-400" />
-                  )}
+                  <TerminalIcon
+                    name={chartAreaExpanded ? "chevron-up" : "chevron-down"}
+                    className="h-3 w-3"
+                  />
                   <span>Chart Area 1</span>
                 </button>
 
@@ -611,14 +608,20 @@ export const Header: React.FC = () => {
                 {chartAreaExpanded && (
                   <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
                     {indicators.length === 0 ? (
-                      <div className="rounded border border-dashed border-white/10 py-4 text-center text-[11px] text-zinc-500">
+                      <div
+                        className="rounded-xs border border-dashed py-4 text-center text-[11px]"
+                        style={{
+                          borderColor: theme.uiBorder,
+                          color: theme.uiTextMuted,
+                        }}
+                      >
                         No active indicators
                       </div>
                     ) : (
                       indicators.map((ind) => (
                         <div
                           key={ind.instanceId}
-                          className="flex items-center justify-between rounded-md px-2 py-1.5 transition-colors hover:bg-white/5"
+                          className="flex items-center justify-between rounded-xs px-2 py-1.5 transition-colors hover:bg-zinc-500/10"
                           style={{ backgroundColor: theme.uiElevated }}
                         >
                           <div className="flex min-w-0 items-center gap-2">
@@ -626,9 +629,13 @@ export const Header: React.FC = () => {
                               type="button"
                               onClick={() => removeIndicator(ind.instanceId)}
                               title="Remove indicator"
-                              className="text-rose-400/80 transition-colors hover:text-rose-400"
+                              className="cursor-pointer transition-colors hover:text-rose-400"
+                              style={{ color: theme.uiTextMuted }}
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <TerminalIcon
+                                name="trash"
+                                className="h-3.5 w-3.5"
+                              />
                             </button>
                             <button
                               type="button"
@@ -636,11 +643,10 @@ export const Header: React.FC = () => {
                                 setIndDropdownOpen(false);
                                 openIndicatorSettings(ind.instanceId);
                               }}
-                              className={`truncate text-left text-[11px] font-medium hover:underline ${
-                                ind.visible
-                                  ? "text-zinc-100"
-                                  : "text-zinc-500 line-through"
+                              className={`cursor-pointer truncate text-left text-[11px] font-medium hover:underline ${
+                                ind.visible ? "" : "line-through opacity-50"
                               }`}
+                              style={{ color: theme.uiTextPrimary }}
                             >
                               {ind.name}
                             </button>
@@ -654,9 +660,13 @@ export const Header: React.FC = () => {
                                 openIndicatorSettings(ind.instanceId);
                               }}
                               title={`${ind.name} settings`}
-                              className="rounded p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+                              className="cursor-pointer rounded-xs p-1 transition-colors hover:bg-zinc-500/10"
+                              style={{ color: theme.uiTextSecondary }}
                             >
-                              <Settings className="h-3.5 w-3.5" />
+                              <TerminalIcon
+                                name="settings"
+                                className="h-3.5 w-3.5"
+                              />
                             </button>
                             <button
                               type="button"
@@ -664,13 +674,17 @@ export const Header: React.FC = () => {
                                 toggleIndicatorVisibility(ind.instanceId)
                               }
                               title={ind.visible ? "Hide" : "Show"}
-                              className="rounded p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+                              className="cursor-pointer rounded-xs p-1 transition-colors hover:bg-zinc-500/10"
+                              style={{
+                                color: ind.visible
+                                  ? theme.uiTextPrimary
+                                  : theme.uiTextMuted,
+                              }}
                             >
-                              {ind.visible ? (
-                                <Eye className="h-3.5 w-3.5 text-zinc-200" />
-                              ) : (
-                                <EyeOff className="h-3.5 w-3.5 text-zinc-500" />
-                              )}
+                              <TerminalIcon
+                                name={ind.visible ? "eye" : "eye-off"}
+                                className="h-3.5 w-3.5"
+                              />
                             </button>
                           </div>
                         </div>
@@ -688,17 +702,20 @@ export const Header: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setShowAddPicker(true)}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-90"
-                      style={{ backgroundColor: theme.uiAccent }}
+                      className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xs py-1.5 text-[11px] font-semibold transition-opacity hover:opacity-90"
+                      style={{
+                        backgroundColor: theme.uiAccent,
+                        color: theme.uiAccentForeground,
+                      }}
                     >
                       <span>Add indicator</span>
-                      <Plus className="h-3.5 w-3.5" />
+                      <TerminalIcon name="plus" className="h-3.5 w-3.5" />
                     </button>
                   ) : (
                     <div className="space-y-2">
-                      {/* Category Filter Tabs (DeepCharts Style) */}
+                      {/* Category Filter Tabs */}
                       <div
-                        className="grid grid-cols-3 rounded-md border p-0.5 text-[11px]"
+                        className="grid grid-cols-3 rounded-xs border p-0.5 text-[11px]"
                         style={{
                           backgroundColor: theme.uiElevated,
                           borderColor: theme.uiBorder,
@@ -717,19 +734,15 @@ export const Header: React.FC = () => {
                               key={tab.id}
                               type="button"
                               onClick={() => setIndCategory(tab.id)}
-                              className={`rounded py-1 font-medium transition-colors ${
-                                active
-                                  ? "text-white"
-                                  : "text-zinc-400 hover:text-zinc-200"
-                              }`}
-                              style={
-                                active
-                                  ? {
-                                      backgroundColor: theme.uiSurface,
-                                      boxShadow: `inset 0 0 0 1px ${theme.uiAccent}`,
-                                    }
-                                  : undefined
-                              }
+                              className="cursor-pointer rounded-xs py-1 font-medium transition-colors"
+                              style={{
+                                backgroundColor: active
+                                  ? theme.uiSubtle
+                                  : "transparent",
+                                color: active
+                                  ? theme.uiTextPrimary
+                                  : theme.uiTextSecondary,
+                              }}
                             >
                               {tab.label}
                             </button>
@@ -739,7 +752,7 @@ export const Header: React.FC = () => {
 
                       {/* Search Input */}
                       <div
-                        className="flex items-center gap-2 rounded-md border px-2.5 py-1.5"
+                        className="flex items-center gap-2 rounded-xs border px-2.5 py-1.5"
                         style={{
                           backgroundColor: theme.uiElevated,
                           borderColor: theme.uiBorder,
@@ -751,25 +764,35 @@ export const Header: React.FC = () => {
                           value={indSearch}
                           onChange={(e) => setIndSearch(e.target.value)}
                           placeholder="Search indicator"
-                          className="w-full bg-transparent text-xs text-zinc-100 placeholder-zinc-500 outline-none"
+                          className="w-full bg-transparent text-xs outline-none"
+                          style={{ color: theme.uiTextPrimary }}
                         />
                         {indSearch ? (
                           <button
                             type="button"
                             onClick={() => setIndSearch("")}
-                            className="text-zinc-400 hover:text-zinc-200"
+                            className="cursor-pointer"
+                            style={{ color: theme.uiTextSecondary }}
                           >
-                            <X className="h-3.5 w-3.5" />
+                            <TerminalIcon name="x" className="h-3.5 w-3.5" />
                           </button>
                         ) : (
-                          <Search className="h-3.5 w-3.5 text-zinc-400" />
+                          <span style={{ color: theme.uiTextMuted }}>
+                            <TerminalIcon
+                              name="search"
+                              className="h-3.5 w-3.5"
+                            />
+                          </span>
                         )}
                       </div>
 
                       {/* Catalog List */}
                       <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5">
                         {filteredCatalog.length === 0 ? (
-                          <div className="py-4 text-center text-[11px] text-zinc-500">
+                          <div
+                            className="py-4 text-center text-[11px]"
+                            style={{ color: theme.uiTextMuted }}
+                          >
                             No matching indicators
                           </div>
                         ) : (
@@ -785,7 +808,7 @@ export const Header: React.FC = () => {
                                   addIndicator(item.id);
                                   setShowAddPicker(false);
                                 }}
-                                className="flex w-full items-center justify-between rounded-md border px-2.5 py-2 text-left transition-colors hover:border-white/25 hover:bg-white/5"
+                                className="flex w-full cursor-pointer items-center justify-between rounded-xs border px-2.5 py-2 text-left transition-colors hover:bg-zinc-500/10"
                                 style={{
                                   backgroundColor: theme.uiElevated,
                                   borderColor: theme.uiBorder,
@@ -793,20 +816,37 @@ export const Header: React.FC = () => {
                               >
                                 <div className="min-w-0 pr-2">
                                   <div className="flex items-center gap-2">
-                                    <span className="text-[11px] font-semibold text-zinc-100">
+                                    <span
+                                      className="text-[11px] font-semibold"
+                                      style={{ color: theme.uiTextPrimary }}
+                                    >
                                       {item.name}
                                     </span>
                                     {activeCount > 0 && (
-                                      <span className="rounded bg-white/10 px-1.5 py-0.2 font-mono text-[9px] text-zinc-300">
+                                      <span
+                                        className="rounded-xs px-1.5 py-0.2 font-mono text-[9px]"
+                                        style={{
+                                          backgroundColor: theme.uiSubtle,
+                                          color: theme.uiTextSecondary,
+                                        }}
+                                      >
                                         {activeCount} active
                                       </span>
                                     )}
                                   </div>
-                                  <p className="mt-0.5 truncate text-[10px] text-zinc-400">
+                                  <p
+                                    className="mt-0.5 truncate text-[10px]"
+                                    style={{ color: theme.uiTextSecondary }}
+                                  >
                                     {item.description}
                                   </p>
                                 </div>
-                                <Plus className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                                <span style={{ color: theme.uiTextMuted }}>
+                                  <TerminalIcon
+                                    name="plus"
+                                    className="h-3.5 w-3.5 shrink-0"
+                                  />
+                                </span>
                               </button>
                             );
                           })
@@ -820,100 +860,94 @@ export const Header: React.FC = () => {
           </div>
         </div>
 
-        {/* Kanan: Status, Snapshot, Chart Settings & Toggle Sidebar */}
-        <div className="flex items-center gap-2">
+        {/* Kanan: Status, Snapshot, Settings & Toggle DOM/T&S (Borderless Hairline Cells) */}
+        <div className="flex h-full items-center">
           <div
-            className="flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[10px]"
+            className="flex h-full items-center gap-1.5 border-l px-3 font-mono text-[10px]"
             style={{
-              backgroundColor: theme.uiElevated,
               borderColor: theme.uiBorder,
+              color: theme.uiTextSecondary,
             }}
           >
             <span className={`h-1.5 w-1.5 rounded-full ${statusConfig.dot}`} />
-            <span className={statusConfig.text}>{statusConfig.label}</span>
+            <span>{statusConfig.label}</span>
           </div>
 
           <button
             type="button"
             onClick={requestChartSnapshot}
             title="Take Chart Snapshot (.png)"
-            className="flex h-7 w-7 items-center justify-center rounded border text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+            className="flex h-full w-9 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10"
             style={{
-              backgroundColor: theme.uiElevated,
               borderColor: theme.uiBorder,
+              color: theme.uiTextSecondary,
             }}
           >
-            <Camera className="h-3.5 w-3.5" />
+            <TerminalIcon name="camera" className="h-3.5 w-3.5" />
           </button>
 
           <button
             type="button"
             onClick={toggleSettings}
             title="Chart Appearance Settings"
-            className="flex h-7 w-7 items-center justify-center rounded border text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+            className="flex h-full w-9 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10"
             style={{
-              backgroundColor: theme.uiElevated,
               borderColor: theme.uiBorder,
+              color: theme.uiTextSecondary,
             }}
           >
-            <Settings className="h-3.5 w-3.5" />
+            <TerminalIcon name="settings" className="h-3.5 w-3.5" />
           </button>
 
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={toggleDomPanel}
-              title={
-                showDomPanel ? "Hide Order Book (DOM)" : "Show Order Book (DOM)"
-              }
-              className={`flex h-7 items-center gap-1.5 rounded border px-2 font-mono text-[10px] font-semibold tracking-wide transition-colors ${
-                showDomPanel
-                  ? "border-zinc-500 text-zinc-100"
-                  : "text-zinc-400 hover:bg-white/10 hover:text-zinc-200"
-              }`}
+          <button
+            type="button"
+            onClick={toggleDomPanel}
+            title={
+              showDomPanel ? "Hide Order Book (DOM)" : "Show Order Book (DOM)"
+            }
+            className="flex h-full cursor-pointer items-center gap-1.5 border-l px-3 font-mono text-[10px] font-semibold tracking-wide transition-colors hover:bg-zinc-500/10"
+            style={{
+              borderColor: theme.uiBorder,
+              backgroundColor: showDomPanel ? theme.uiSubtle : "transparent",
+              color: showDomPanel ? theme.uiTextPrimary : theme.uiTextMuted,
+            }}
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
               style={{
                 backgroundColor: showDomPanel
-                  ? "rgba(255, 255, 255, 0.08)"
-                  : theme.uiElevated,
-                borderColor: showDomPanel ? undefined : theme.uiBorder,
+                  ? theme.uiTextPrimary
+                  : theme.uiBorderStrong,
               }}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  showDomPanel ? "bg-zinc-200" : "bg-zinc-600"
-                }`}
-              />
-              DOM
-            </button>
+            />
+            DOM
+          </button>
 
-            <button
-              type="button"
-              onClick={toggleTapePanel}
-              title={
-                showTapePanel
-                  ? "Hide Time & Sales (T&S)"
-                  : "Show Time & Sales (T&S)"
-              }
-              className={`flex h-7 items-center gap-1.5 rounded border px-2 font-mono text-[10px] font-semibold tracking-wide transition-colors ${
-                showTapePanel
-                  ? "border-zinc-500 text-zinc-100"
-                  : "text-zinc-400 hover:bg-white/10 hover:text-zinc-200"
-              }`}
+          <button
+            type="button"
+            onClick={toggleTapePanel}
+            title={
+              showTapePanel
+                ? "Hide Time & Sales (T&S)"
+                : "Show Time & Sales (T&S)"
+            }
+            className="flex h-full cursor-pointer items-center gap-1.5 border-l px-3 font-mono text-[10px] font-semibold tracking-wide transition-colors hover:bg-zinc-500/10"
+            style={{
+              borderColor: theme.uiBorder,
+              backgroundColor: showTapePanel ? theme.uiSubtle : "transparent",
+              color: showTapePanel ? theme.uiTextPrimary : theme.uiTextMuted,
+            }}
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
               style={{
                 backgroundColor: showTapePanel
-                  ? "rgba(255, 255, 255, 0.08)"
-                  : theme.uiElevated,
-                borderColor: showTapePanel ? undefined : theme.uiBorder,
+                  ? theme.uiTextPrimary
+                  : theme.uiBorderStrong,
               }}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  showTapePanel ? "bg-zinc-200" : "bg-zinc-600"
-                }`}
-              />
-              T&S
-            </button>
-          </div>
+            />
+            T&S
+          </button>
         </div>
       </header>
 

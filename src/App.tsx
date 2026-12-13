@@ -18,6 +18,7 @@ function getWibClock(): string {
 
 const WibClock: React.FC = () => {
   const [clock, setClock] = useState<string>(getWibClock);
+  const theme = useTerminalStore((s) => s.theme);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -27,7 +28,10 @@ const WibClock: React.FC = () => {
   }, []);
 
   return (
-    <span className="font-mono tabular-nums text-zinc-300">
+    <span
+      className="font-mono tabular-nums"
+      style={{ color: theme.uiTextSecondary }}
+    >
       {clock} (UTC+7)
     </span>
   );
@@ -85,8 +89,11 @@ export const App: React.FC = () => {
 
   return (
     <div
-      style={{ backgroundColor: theme.uiSurface }}
-      className="flex h-screen w-screen flex-col overflow-hidden text-zinc-100"
+      style={{
+        backgroundColor: theme.uiSurface,
+        color: theme.uiTextPrimary,
+      }}
+      className="flex h-screen w-screen flex-col overflow-hidden"
     >
       <Header />
 
@@ -105,12 +112,19 @@ export const App: React.FC = () => {
             style={{
               backgroundColor: theme.uiSurface,
               borderColor: theme.uiBorder,
+              color: theme.uiTextMuted,
             }}
-            className="flex h-7 shrink-0 items-center justify-between border-t px-3 text-[11px] text-zinc-400 select-none"
+            className="flex h-7 shrink-0 items-center justify-between border-t px-3 text-[11px] select-none"
           >
-            <span className="font-medium text-zinc-300">
+            <span
+              className="font-medium"
+              style={{ color: theme.uiTextSecondary }}
+            >
               TSH-Chart{" "}
-              <span className="font-normal text-zinc-500">
+              <span
+                className="font-normal"
+                style={{ color: theme.uiTextMuted }}
+              >
                 · Engine by TradingView Lightweight Charts
               </span>
             </span>
@@ -124,7 +138,7 @@ export const App: React.FC = () => {
               onPointerDown={handleSidebarResizeDown}
               title="Drag to resize sidebar width"
               style={{ backgroundColor: theme.uiBorder }}
-              className="w-1 shrink-0 cursor-col-resize transition-colors hover:bg-blue-500/70"
+              className="relative w-px shrink-0 cursor-col-resize transition-colors before:absolute before:inset-y-0 before:-left-1 before:w-2.5 before:content-[''] hover:bg-zinc-400"
             />
             <OrderflowSidebar
               aggregatorRef={aggregatorRef}

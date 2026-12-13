@@ -1,5 +1,36 @@
 @import "tailwindcss";
 
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --tsh-canvas: #09090b;
+  --tsh-surface: #0c0c0e;
+  --tsh-elevated: #141418;
+  --tsh-subtle: #1c1c21;
+  --tsh-border: #242429;
+  --tsh-border-strong: #383842;
+  --tsh-text-primary: #f4f4f5;
+  --tsh-text-secondary: #a1a1aa;
+  --tsh-text-muted: #71717a;
+  --tsh-accent: #f4f4f5;
+  --tsh-accent-fg: #09090b;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --tsh-canvas: #f5f5f3;
+  --tsh-surface: #efefec;
+  --tsh-elevated: #ffffff;
+  --tsh-subtle: #e4e4df;
+  --tsh-border: #d4d4ce;
+  --tsh-border-strong: #a8a8a0;
+  --tsh-text-primary: #111113;
+  --tsh-text-secondary: #52525b;
+  --tsh-text-muted: #71717a;
+  --tsh-accent: #111113;
+  --tsh-accent-fg: #f5f5f3;
+}
+
 @layer base {
   html,
   body,
@@ -8,27 +39,27 @@
     width: 100%;
     margin: 0;
     padding: 0;
-    background-color: #09090b;
-    color: #f4f4f5;
+    background-color: var(--tsh-canvas);
+    color: var(--tsh-text-primary);
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
   }
 
-  /* Custom thin scrollbar untuk panel Live Tape */
+  /* Custom thin scrollbar untuk panel Live Tape & modal */
   ::-webkit-scrollbar {
     width: 4px;
     height: 4px;
   }
 
   ::-webkit-scrollbar-track {
-    background: #09090b;
+    background: var(--tsh-surface);
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #27272a;
+    background: var(--tsh-border-strong);
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #3f3f46;
+    background: var(--tsh-text-muted);
   }
 }
