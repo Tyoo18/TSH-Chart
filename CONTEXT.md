@@ -8,7 +8,7 @@
 - **Styling:** Tailwind CSS v4
 - **Charting Engine:** TradingView Lightweight Charts v5 (`ISeriesPrimitive` custom canvas renderers)
 - **State Management:** Zustand v5 (persisted ke `localStorage`)
-- **Local Persistence:** IndexedDB (`tsh_orderflow_db_v2`, v3) untuk raw `aggTrade` (12 jam), 1m klines (14 hari), coverage intervals, `vp_minute_buckets` (30 hari), `notable_trades` (>= $2,500, 30 hari), dan `liquidations` (30 hari)
+- **Local Persistence:** IndexedDB (`tsh_orderflow_db_v2`, v3) untuk raw `aggTrade` (12 jam), 1m klines (14 hari), coverage intervals, `vp_minute_buckets` (30 hari), `notable_trades` (>= \$2,500, 30 hari), dan `liquidations` (30 hari)
 
 ## 2. Core Architecture & Data Flow
 
@@ -30,9 +30,9 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
    - `DrawingPrimitive` menangani drawing tools interaktif (Trendline, Fib, Position, FRVP, AVP, AVWAP).
 
 4. **React Orchestration & UI (`src/components/`)**
-   - `ChartContainer.tsx`: Menginisialisasi chart, menghubungkan `BinanceStream` ke `CandleAggregator` dan `FootprintPrimitive`, mengelola sub-pane series (Volume Delta, Open Interest), lazy-load histori klines saat scroll kiri, countdown tersinkronisasi server, serta menyinkronkan settings dari Zustand store.
-   - `OrderflowSidebar.tsx`: Merender L2 Order Book (DOM) dan Live Tape (Time & Sales) secara throttled dari `latestDepthRef` dan `aggregatorRef`.
-   - `useTerminalStore.ts`: Menyimpan state terminal, daftar `indicators: IndicatorInstance[]`, `ALL_INDICATOR_CATALOG`, theme, dan drawings.
+   - `ChartContainer.tsx`: Menginisialisasi chart, menghubungkan `BinanceStream` ke `CandleAggregator` dan `FootprintPrimitive`, mengelola sub-pane series (Volume Delta, Open Interest), lazy-load histori klines saat scroll kiri, countdown tersinkronisasi server, tombol Jump to Latest (`>>`), Quick Ruler (`Shift + Drag` / Middle-Click Drag), double-click scale reset, serta menyinkronkan settings dari Zustand store.
+   - `OrderflowSidebar.tsx`: Merender L2 Order Book (DOM) dan Live Tape (Time & Sales) secara throttled dari `latestDepthRef` dan `aggregatorRef`, mendukung mode full-height tunggal atau side-by-side (`flex-row`) saat keduanya aktif, 20 level full-height tanpa celah kosong, serta DOM Wall highlight berbasis threshold USD per pair.
+   - `useTerminalStore.ts`: Menyimpan state terminal, layout panel (`showDomPanel`, `showTapePanel`, `tapeOnlyBigTrades`, `domVolumeThresholdBySymbol`), filter per-simbol (`bigTradesBySymbol`, `tickSizeBySymbol`), daftar `indicators: IndicatorInstance[]`, `ALL_INDICATOR_CATALOG`, theme, dan drawings.
    - `IndicatorSettingsModal.tsx`: UI konfigurasi per-instance indikator.
 
 ## 3. Key Files
@@ -40,15 +40,17 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 | File                                        | Responsibility                                                                                                                                                                                                                   |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/types/market.ts`                       | Seluruh kontrak TypeScript (`IndicatorId`, `IndicatorInstance`, `FootprintCandle`, `OrderBookSnapshot`, settings & event types)                                                                                                  |
-| `src/store/useTerminalStore.ts`             | Zustand store, `ALL_INDICATOR_CATALOG`, default settings, migrasi `localStorage`, CRUD indikator & drawing                                                                                                                       |
+| `src/store/useTerminalStore.ts`             | Zustand store, `ALL_INDICATOR_CATALOG`, default settings, persistence `localStorage` (`tsh-chart-layout-v1`, `tsh-chart-dom-threshold-v1`, `tsh-chart-bigtrades-map-v1`, dll.), CRUD indikator & drawing                         |
 | `src/core/BinanceStream.ts`                 | REST backfill, lazy-load older klines, server clock offset, WS `@aggTrade`, `@depth20@100ms` & `!forceOrder@arr`, OI hist/poller, IndexedDB v3 (`notable_trades`, `vp_minute_buckets`, `liquidations`), `getIndependentVpBins()` |
 | `src/core/CandleAggregator.ts`              | Tick-to-candle, `ensureCurrentBucket()`, `FootprintCell` binning, `applyVpBucketsToCandle()`, `syncCachedOrderflowIntoCandles()`, `getBigTrades()`, `getAbsorptionEvents()`, OI & Liquidations aggregation/cache                 |
 | `src/core/vpAnalytics.ts`                   | Kalkulasi Session VWAP (`calculateSessionVwap`), deteksi HVN/LVN (`detectVolumeNodes`), dan helper level touch (`findLevelTouchCandleIdx`)                                                                                       |
 | `src/plugins/FootprintPrimitive.ts`         | Canvas renderer utama (Footprint, Big Trades, Absorption, Liquidations, Auto VP + `priceAxisViews`, Auto VWAP, Footprint Table)                                                                                                  |
 | `src/plugins/DrawingPrimitive.ts`           | Canvas renderer untuk drawing tools, FRVP, AVP, AVWAP                                                                                                                                                                            |
-| `src/components/ChartContainer.tsx`         | Lifecycle chart, stream bindings, lazy scroll-left loader, countdown roll-over, sub-pane OI/Delta, `visible*` indicator memo & sync ke primitive                                                                                 |
+| `src/components/Header.tsx`                 | Topbar terminal: symbol search, timeframe bar, dropdown indikator, status koneksi, settings, dan tombol toggle independen `DOM` & `T&S`                                                                                          |
+| `src/components/ChartContainer.tsx`         | Lifecycle chart, stream bindings, lazy scroll-left loader, Jump to Latest (`>>`), Quick Ruler, double-click scale reset, countdown roll-over, sub-pane OI/Delta, `visible*` indicator memo & sync ke primitive                   |
 | `src/components/IndicatorSettingsModal.tsx` | Modal konfigurasi parameter & visual setiap indikator                                                                                                                                                                            |
-| `src/components/OrderflowSidebar.tsx`       | Panel kanan: L2 DOM ladder & Live Tape (Time & Sales)                                                                                                                                                                            |
+| `src/components/OrderflowSidebar.tsx`       | Panel kanan: L2 DOM ladder (20 level full-height dengan `Wall ≥ $...` threshold highlight) & Live Tape (Time & Sales, state `Big Only` dari store) dalam mode tunggal atau side-by-side (`flex-row`)                             |
+| `src/App.tsx`                               | Layout utama terminal, koordinasi visibilitas `<OrderflowSidebar />` (`showDomPanel \|\| showTapePanel`), serta `handleSidebarResizeDown` per panel saat side-by-side                                                            |
 
 ## 4. Checklist Menambah Indikator Baru
 
@@ -87,22 +89,29 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
   - `BinanceStream.ts`: WebSocket `wss://fstream.binance.com/ws/!forceOrder@arr` (filter `activeSymbol`, auto-reconnect, visibility recovery, IndexedDB v3 store `liquidations` retensi 30 hari), fetcher histori `/futures/data/openInterestHist` (`>= 5m`), dan live poller `/fapi/v1/openInterest` per 5 detik.
   - `CandleAggregator.ts`, `FootprintPrimitive.ts`, `ChartContainer.tsx`, `IndicatorSettingsModal.tsx`: Terhubung penuh termasuk auto-stacking margin sub-pane bawah untuk OI Delta & OI Line.
 
-### 3. Split Sidebar Toggle (`DOM` & `T&S`) + DOM Volume Threshold — **TODO (Next)**
+### 3. Split Sidebar Toggle (`DOM` & `T&S`) + DOM Volume Threshold — **DONE**
 
-- **Target Fitur:**
-  - **Independent Right Panel Toggles (ala DeepCharts):** Pisahkan kontrol visibilitas panel kanan di top toolbar menjadi dua tombol toggle mandiri (`DOM` untuk Order Book dan `T&S` untuk Time & Sales), sehingga masing-masing bisa dibuka full-height secara terpisah, ditampilkan bersamaan (split atas-bawah), atau disembunyikan keduanya.
-  - **DOM Volume Threshold (Order Book Wall Highlight):** Tambahkan pengaturan threshold nominal USD dan relative intensity highlight langsung di dalam panel `DOM` (`OrderflowSidebar.tsx`) untuk menyorot tembok limit order besar secara real-time saat harga mendekati level kunci VP atau zona Absorption.
-- **Titik Integrasi:** `src/store/useTerminalStore.ts` (state toggle `showDomPanel`, `showTapePanel`, serta konfigurasi `domVolumeThreshold` per simbol/global), header/toolbar (`App.tsx` atau komponen topbar), dan `src/components/OrderflowSidebar.tsx`.
+- **Status:** Sudah terimplementasi end-to-end.
+- **Ringkasan Implementasi:**
+  - `src/store/useTerminalStore.ts`: Menambah state & persistence (`tsh-chart-layout-v1`, `tsh-chart-dom-threshold-v1`, `tsh-chart-bigtrades-map-v1`) untuk `showDomPanel`, `showTapePanel`, `tapeOnlyBigTrades`, `domVolumeThresholdBySymbol`, dan `bigTradesBySymbol` (agar `filterMin`, `filterMax`, dan `inputMode` Big Trades tersimpan per pair tanpa ke-reset saat ganti simbol), serta actions `toggleDomPanel`, `toggleTapePanel`, `toggleTapeOnlyBigTrades`, dan `setDomVolumeThreshold`.
+  - `src/components/Header.tsx` & `src/App.tsx`: Memecah tombol toggle sidebar kanan menjadi dua tombol independen (`DOM` dan `T&S`), menyesuaikan visibilitas `<OrderflowSidebar />` berdasarkan `showDomPanel || showTapePanel`, dan menyesuaikan `handleSidebarResizeDown` untuk menghitung lebar per panel saat DOM & T&S tampil side-by-side.
+  - `src/components/OrderflowSidebar.tsx`: Mengubah layout DOM & T&S menjadi side-by-side (`flex-row`) saat keduanya aktif, menyambungkan `Big Only` ke Zustand store (`tapeOnlyBigTrades`), merapikan header DOM satu baris (`Wall ≥ $... ▾` interaktif + teks status `100ms`), tombol close per panel, pengaturan inline threshold (input K USD + preset `Off`/`25K`/`50K`/`100K`), relative intensity highlight pada level Bid/Ask yang menembus threshold, serta merender 20 level full-height (`min-h-5 max-h-7 flex-1`) tanpa celah kosong atas-bawah.
 
-### 4. Quality-of-Life & Terminal UX Enhancements — **TODO**
+### 4. Quality-of-Life & Terminal UX Enhancements
 
-- **Navigasi & Pengukuran Chart:**
-  - **Tombol Jump to Latest (`>>`):** Muncul di pojok kanan bawah saat chart di-scroll ke histori kiri dan otomatis hilang saat kembali ke candle live; sekali klik langsung menggeser viewport ke candle terbaru.
-  - **Quick Ruler (`Shift + Drag` / Middle-Click Drag):** Tarik garis ukur sementara dari titik A ke B untuk melihat selisih harga (`$`), perubahan (`%`), jumlah candle, dan durasi waktu tanpa menambah objek ke daftar drawing.
-  - **Double-Click Price Scale / Time Scale:** Double-click pada bar harga kanan untuk reset `autoScale`, dan double-click pada bar waktu bawah untuk reset zoom `barSpacing` ke default.
-- **Drawing & Alert Level:**
-  - **Undo / Redo Drawing (`Ctrl+Z` / `Ctrl+Y`) & Clone (`Ctrl+D`):** Riwayat perubahan drawing (tambah, hapus, geser, edit) serta duplikasi cepat drawing terpilih.
-  - **Price Alert + Audio Beep:** Garis alert horizontal pada level harga tertentu dengan suara beep ringan via Web Audio API saat `lastPrice` menyentuh level target.
-- **Workspace:**
-  - **Quick Chart Snapshot:** Tombol kamera untuk export tampilan canvas chart beserta overlay orderflow ke file `.png` untuk jurnal trading.
-  - **Indicator Preset / Template:** Simpan dan muat kombinasi pengaturan indikator (mis. `Scalp 1m` vs `Intraday 15m`) dalam satu klik.
+#### 4A. Navigasi & Pengukuran Chart — **DONE**
+
+- **Ringkasan Implementasi (`src/components/ChartContainer.tsx`):**
+  - **Tombol Jump to Latest (`>>`):** Muncul di pojok kanan bawah saat chart di-scroll ke histori kiri (`barsFromLatest > 2`) dan otomatis hilang saat kembali ke candle live; sekali klik memanggil `scrollToRealTime()`.
+  - **Quick Ruler (`Shift + Drag` / Middle-Click Drag):** Mengukur selisih harga, persentase, jumlah bar, dan durasi waktu via overlay SVG + label HUD tanpa menambah objek ke daftar drawing.
+  - **Double-Click Scale Reset:** Double-click pada Price Scale kanan mereset `autoScale: true`, dan double-click pada Time Scale bawah mereset zoom ke `barSpacing: 14, rightOffset: 8`.
+
+#### 4B. Drawing & Alert Level — **TODO (Next)**
+
+- **Undo / Redo Drawing (`Ctrl+Z` / `Ctrl+Y`) & Clone (`Ctrl+D`):** Riwayat perubahan drawing (tambah, hapus, geser, edit) serta duplikasi cepat drawing terpilih.
+- **Price Alert + Audio Beep:** Garis alert horizontal pada level harga tertentu dengan suara beep ringan via Web Audio API saat `lastPrice` menyentuh level target.
+
+#### 4C. Workspace — **TODO**
+
+- **Quick Chart Snapshot:** Tombol kamera untuk export tampilan canvas chart beserta overlay orderflow ke file `.png` untuk jurnal trading.
+- **Indicator Preset / Template:** Simpan dan muat kombinasi pengaturan indikator (mis. `Scalp 1m` vs `Intraday 15m`) dalam satu klik.

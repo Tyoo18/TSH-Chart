@@ -134,6 +134,54 @@ function formatCountdown(remainingSec: number): string {
   return h > 0 ? `${String(h).padStart(2, "0")}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+// ============================================================
+// Blok 1 — Helper & QuickRulerState (di bawah formatCountdown)
+// ============================================================
+interface QuickRulerState {
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+  startPrice: number;
+  endPrice: number;
+  startLogical: number;
+  endLogical: number;
+}
+
+function getTimeframeSeconds(tf: string): number {
+  const match = /^(\d+)([mhdwM])$/.exec(tf);
+  if (!match) return 60;
+  const val = Number(match[1]);
+  const unit = match[2];
+  if (unit === "m") return val * 60;
+  if (unit === "h") return val * 3600;
+  if (unit === "d") return val * 86400;
+  if (unit === "w") return val * 604800;
+  return val * 2592000;
+}
+
+function formatRulerDuration(totalSeconds: number): string {
+  const abs = Math.max(0, Math.round(totalSeconds));
+  if (abs < 60) return `${abs}s`;
+  const days = Math.floor(abs / 86400);
+  const hours = Math.floor((abs % 86400) / 3600);
+  const mins = Math.floor((abs % 3600) / 60);
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (mins > 0 && days === 0) parts.push(`${mins}m`);
+  return parts.join(" ") || "0m";
+}
+
+function rulerRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return `rgba(161, 161, 170, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
   ({ aggregatorRef, onDepthUpdate }) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -333,9 +381,15 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       theme,
     };
 
+    // ============================================================
+    // Blok 2 — State & Ref (menggantikan baris 336–338)
+    // ============================================================
     const [hud, setHud] = useState<HudStats | null>(null);
     const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
     const [containerHeight, setContainerHeight] = useState<number>(600);
+    const [isScrolledLeft, setIsScrolledLeft] = useState(false);
+    const [quickRuler, setQuickRuler] = useState<QuickRulerState | null>(null);
+    const quickRulerRef = useRef<QuickRulerState | null>(null);
 
     const applyCandleAppearance = useRef(() => {
       const chart = chartRef.current;
@@ -764,15 +818,26 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         syncAxisBadgesDom.current();
       });
 
+      // ============================================================
+      // Blok 3A — subscribeVisibleLogicalRangeChange (baris 767–777)
+      // ============================================================
       chart.timeScale().subscribeVisibleLogicalRangeChange((logicalRange) => {
         applyCandleAppearance.current();
         syncAxisBadgesDom.current();
 
-        if (logicalRange && logicalRange.from < 20) {
-          const candles = aggregatorRef.current.getCandles();
-          if (candles.length > 0) {
+        const candles = aggregatorRef.current.getCandles();
+        if (logicalRange && candles.length > 0) {
+          const barsFromLatest = candles.length - 1 - logicalRange.to;
+          const nextScrolled = barsFromLatest > 2;
+          setIsScrolledLeft((prev) =>
+            prev === nextScrolled ? prev : nextScrolled,
+          );
+
+          if (logicalRange.from < 20) {
             void streamRef.current?.loadOlderKlines(candles[0].time);
           }
+        } else {
+          setIsScrolledLeft((prev) => (prev ? false : prev));
         }
       });
 
@@ -799,7 +864,49 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       let isPanningChart = false;
       let dragStartY = 0;
 
+      // ============================================================
+      // Blok 3B — Pointer, Quick Ruler, Double-Click Scale Reset & Cleanup
+      // ============================================================
       const onPointerDown = (e: PointerEvent) => {
+        const isRulerTrigger = e.button === 1 || (e.button === 0 && e.shiftKey);
+        if (isRulerTrigger) {
+          const rect = el.getBoundingClientRect();
+          const cssX = e.clientX - rect.left;
+          const cssY = e.clientY - rect.top;
+          const paneW = chart.timeScale().width();
+          const tsH =
+            typeof chart.timeScale().height === "function"
+              ? chart.timeScale().height()
+              : 28;
+
+          if (
+            cssX >= 0 &&
+            cssX <= paneW &&
+            cssY >= 0 &&
+            cssY <= rect.height - tsH
+          ) {
+            const startPrice = candleSeries.coordinateToPrice(cssY);
+            const startLogical = chart.timeScale().coordinateToLogical(cssX);
+            if (startPrice !== null && startLogical !== null) {
+              e.preventDefault();
+              setChartPanEnabled(false);
+              const initialRuler: QuickRulerState = {
+                startX: cssX,
+                startY: cssY,
+                endX: cssX,
+                endY: cssY,
+                startPrice: Number(startPrice),
+                endPrice: Number(startPrice),
+                startLogical: Number(startLogical),
+                endLogical: Number(startLogical),
+              };
+              quickRulerRef.current = initialRuler;
+              setQuickRuler(initialRuler);
+              return;
+            }
+          }
+        }
+
         if (e.button !== 0) return;
 
         const rect = el.getBoundingClientRect();
@@ -897,6 +1004,34 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       };
 
       const onPointerMove = (e: PointerEvent) => {
+        if (quickRulerRef.current) {
+          const rect = el.getBoundingClientRect();
+          const paneW = chart.timeScale().width();
+          const tsH =
+            typeof chart.timeScale().height === "function"
+              ? chart.timeScale().height()
+              : 28;
+          const clampedX = Math.max(0, Math.min(paneW, e.clientX - rect.left));
+          const clampedY = Math.max(
+            0,
+            Math.min(rect.height - tsH, e.clientY - rect.top),
+          );
+          const endPrice = candleSeries.coordinateToPrice(clampedY);
+          const endLogical = chart.timeScale().coordinateToLogical(clampedX);
+          if (endPrice !== null && endLogical !== null) {
+            const nextRuler: QuickRulerState = {
+              ...quickRulerRef.current,
+              endX: clampedX,
+              endY: clampedY,
+              endPrice: Number(endPrice),
+              endLogical: Number(endLogical),
+            };
+            quickRulerRef.current = nextRuler;
+            setQuickRuler(nextRuler);
+          }
+          return;
+        }
+
         const rect = el.getBoundingClientRect();
         const cssX = e.clientX - rect.left;
         const cssY = e.clientY - rect.top;
@@ -999,6 +1134,13 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       };
 
       const onPointerUp = (e: PointerEvent) => {
+        if (quickRulerRef.current) {
+          quickRulerRef.current = null;
+          setQuickRuler(null);
+          setChartPanEnabled(true);
+          return;
+        }
+
         const rect = el.getBoundingClientRect();
         const cssX = e.clientX - rect.left;
         const cssY = e.clientY - rect.top;
@@ -1047,6 +1189,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         const state = useTerminalStore.getState();
 
         if (e.key === "Escape") {
+          if (quickRulerRef.current) {
+            quickRulerRef.current = null;
+            setQuickRuler(null);
+            setChartPanEnabled(true);
+            return;
+          }
           if (draftDrawingRef.current) {
             draftDrawingRef.current = null;
             drawingOptionsRef.current.draftDrawing = null;
@@ -1082,7 +1230,27 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         const rect = el.getBoundingClientRect();
         const cssX = e.clientX - rect.left;
         const cssY = e.clientY - rect.top;
-        if (cssX > chart.timeScale().width()) return;
+        const paneW = chart.timeScale().width();
+        const tsH =
+          typeof chart.timeScale().height === "function"
+            ? chart.timeScale().height()
+            : 28;
+
+        // Double-click Price Scale kanan -> reset autoScale
+        if (cssX > paneW) {
+          chart.priceScale("right").applyOptions({ autoScale: true });
+          setIsAutoScale(true);
+          syncAxisBadgesDom.current();
+          return;
+        }
+
+        // Double-click Time Scale bawah -> reset zoom barSpacing & rightOffset
+        if (cssY >= rect.height - tsH) {
+          chart.timeScale().applyOptions({ barSpacing: 14, rightOffset: 8 });
+          applyCandleAppearance.current();
+          syncAxisBadgesDom.current();
+          return;
+        }
 
         const hit = drawingPrimitive.hitTestDrawing(cssX, cssY);
         if (hit) {
@@ -1120,6 +1288,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       drawingPrimitiveRef.current = drawingPrimitive;
 
       return () => {
+        quickRulerRef.current = null;
         el.removeEventListener("pointerdown", onPointerDown);
         el.removeEventListener("wheel", onWheel);
         el.removeEventListener("dblclick", onDoubleClick);
@@ -1585,10 +1754,18 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       };
     }, [symbol, timeframe, aggregatorRef, onDepthUpdate, setConnectionStatus]);
 
+    // ============================================================
+    // Blok 4 — handleJumpToLatest & handleResetAutoScale
+    // ============================================================
     const handleResetAutoScale = () => {
       chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
       setIsAutoScale(true);
       syncAxisBadgesDom.current();
+    };
+
+    const handleJumpToLatest = () => {
+      chartRef.current?.timeScale().scrollToRealTime();
+      setIsScrolledLeft(false);
     };
 
     const lastTextColor = getContrastText(theme.priceLineColor);
@@ -1794,6 +1971,117 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             </div>
           </div>
         </div>
+
+        {/* ============================================================ */}
+        {/* Blok 4 — Overlay Quick Ruler (Shift + Drag / Middle-Click Drag) */}
+        {/* ============================================================ */}
+        {quickRuler &&
+          (() => {
+            const priceDiff = quickRuler.endPrice - quickRuler.startPrice;
+            const pctDiff =
+              quickRuler.startPrice !== 0
+                ? (priceDiff / quickRuler.startPrice) * 100
+                : 0;
+            const barCount = Math.abs(
+              Math.round(quickRuler.endLogical - quickRuler.startLogical),
+            );
+            const durationSec =
+              barCount *
+              getTimeframeSeconds(useTerminalStore.getState().timeframe);
+            const tickSize = useTerminalStore.getState().footprint.tickSize;
+            const priceDecimals = Math.max(
+              0,
+              Math.min(8, Math.round(-Math.log10(tickSize || 0.01))),
+            );
+            const isPositive = priceDiff >= 0;
+            const rulerColor = isPositive ? theme.upColor : theme.downColor;
+            const sign = isPositive ? "+" : "";
+
+            const boxLeft = Math.min(quickRuler.startX, quickRuler.endX);
+            const boxTop = Math.min(quickRuler.startY, quickRuler.endY);
+            const boxWidth = Math.abs(quickRuler.endX - quickRuler.startX);
+            const boxHeight = Math.abs(quickRuler.endY - quickRuler.startY);
+
+            const paneWidth = containerRef.current?.clientWidth ?? 800;
+            const labelLeft = Math.min(
+              Math.max(8, quickRuler.endX + 12),
+              Math.max(8, paneWidth - 260),
+            );
+            const labelTop = Math.max(12, quickRuler.endY - 46);
+
+            return (
+              <div className="pointer-events-none absolute inset-0 z-25">
+                <svg className="h-full w-full">
+                  {boxWidth > 1 && boxHeight > 1 && (
+                    <rect
+                      x={boxLeft}
+                      y={boxTop}
+                      width={boxWidth}
+                      height={boxHeight}
+                      fill={rulerRgba(rulerColor, 0.1)}
+                      stroke={rulerRgba(rulerColor, 0.35)}
+                      strokeWidth={1}
+                    />
+                  )}
+                  <line
+                    x1={quickRuler.startX}
+                    y1={quickRuler.startY}
+                    x2={quickRuler.endX}
+                    y2={quickRuler.endY}
+                    stroke={rulerColor}
+                    strokeWidth={1.25}
+                    strokeDasharray="4 3"
+                  />
+                  <circle
+                    cx={quickRuler.startX}
+                    cy={quickRuler.startY}
+                    r={3}
+                    fill={rulerColor}
+                  />
+                  <circle
+                    cx={quickRuler.endX}
+                    cy={quickRuler.endY}
+                    r={3}
+                    fill={rulerColor}
+                  />
+                </svg>
+
+                <div
+                  style={{
+                    left: `${labelLeft}px`,
+                    top: `${labelTop}px`,
+                    backgroundColor: theme.uiElevated,
+                    borderColor: theme.uiBorder,
+                  }}
+                  className="absolute rounded border px-2 py-1 font-mono text-[10px] leading-tight shadow-sm tabular-nums"
+                >
+                  <div className="font-semibold" style={{ color: rulerColor }}>
+                    {`${sign}${priceDiff.toFixed(priceDecimals)} (${sign}${pctDiff.toFixed(2)}%)`}
+                  </div>
+                  <div className="text-zinc-300">
+                    {`${barCount} bars · ${formatRulerDuration(durationSec)}`}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+        {/* Tombol Jump to Latest (>>) */}
+        {isScrolledLeft && (
+          <button
+            type="button"
+            onClick={handleJumpToLatest}
+            title="Jump to latest candle"
+            className="absolute right-21.5 z-30 flex h-5 cursor-pointer items-center justify-center rounded border px-1.5 font-mono text-[10px] font-semibold text-zinc-200 shadow transition-colors hover:bg-white/10 hover:text-white"
+            style={{
+              bottom: `${autoScaleBottomPx}px`,
+              backgroundColor: theme.uiElevated,
+              borderColor: theme.uiBorder,
+            }}
+          >
+            &gt;&gt;
+          </button>
+        )}
 
         {/* Tombol Auto-Scale (A) */}
         {!isAutoScale && (
