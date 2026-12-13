@@ -7,8 +7,6 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
-  PanelRightClose,
-  PanelRightOpen,
   Plus,
   Search,
   Settings,
@@ -84,7 +82,8 @@ export const Header: React.FC = () => {
   const timeframe = useTerminalStore((s) => s.timeframe);
   const favoriteTimeframes = useTerminalStore((s) => s.favoriteTimeframes);
   const connectionStatus = useTerminalStore((s) => s.connectionStatus);
-  const isSidebarOpen = useTerminalStore((s) => s.isSidebarOpen);
+  const showDomPanel = useTerminalStore((s) => s.showDomPanel);
+  const showTapePanel = useTerminalStore((s) => s.showTapePanel);
   const indicators = useTerminalStore((s) => s.indicators);
   const theme = useTerminalStore((s) => s.theme);
 
@@ -92,7 +91,8 @@ export const Header: React.FC = () => {
   const toggleFavoriteTimeframe = useTerminalStore(
     (s) => s.toggleFavoriteTimeframe,
   );
-  const toggleSidebar = useTerminalStore((s) => s.toggleSidebar);
+  const toggleDomPanel = useTerminalStore((s) => s.toggleDomPanel);
+  const toggleTapePanel = useTerminalStore((s) => s.toggleTapePanel);
   const toggleSettings = useTerminalStore((s) => s.toggleSettings);
   const openIndicatorSettings = useTerminalStore(
     (s) => s.openIndicatorSettings,
@@ -702,24 +702,61 @@ export const Header: React.FC = () => {
             <Settings className="h-3.5 w-3.5" />
           </button>
 
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            title={
-              isSidebarOpen ? "Hide Orderflow Panel" : "Show Orderflow Panel"
-            }
-            className="flex h-7 w-7 items-center justify-center rounded border text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
-            style={{
-              backgroundColor: theme.uiElevated,
-              borderColor: theme.uiBorder,
-            }}
-          >
-            {isSidebarOpen ? (
-              <PanelRightClose className="h-3.5 w-3.5" />
-            ) : (
-              <PanelRightOpen className="h-3.5 w-3.5" />
-            )}
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={toggleDomPanel}
+              title={
+                showDomPanel ? "Hide Order Book (DOM)" : "Show Order Book (DOM)"
+              }
+              className={`flex h-7 items-center gap-1.5 rounded border px-2 font-mono text-[10px] font-semibold tracking-wide transition-colors ${
+                showDomPanel
+                  ? "border-zinc-500 text-zinc-100"
+                  : "text-zinc-400 hover:bg-white/10 hover:text-zinc-200"
+              }`}
+              style={{
+                backgroundColor: showDomPanel
+                  ? "rgba(255, 255, 255, 0.08)"
+                  : theme.uiElevated,
+                borderColor: showDomPanel ? undefined : theme.uiBorder,
+              }}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  showDomPanel ? "bg-zinc-200" : "bg-zinc-600"
+                }`}
+              />
+              DOM
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTapePanel}
+              title={
+                showTapePanel
+                  ? "Hide Time & Sales (T&S)"
+                  : "Show Time & Sales (T&S)"
+              }
+              className={`flex h-7 items-center gap-1.5 rounded border px-2 font-mono text-[10px] font-semibold tracking-wide transition-colors ${
+                showTapePanel
+                  ? "border-zinc-500 text-zinc-100"
+                  : "text-zinc-400 hover:bg-white/10 hover:text-zinc-200"
+              }`}
+              style={{
+                backgroundColor: showTapePanel
+                  ? "rgba(255, 255, 255, 0.08)"
+                  : theme.uiElevated,
+                borderColor: showTapePanel ? undefined : theme.uiBorder,
+              }}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  showTapePanel ? "bg-zinc-200" : "bg-zinc-600"
+                }`}
+              />
+              T&S
+            </button>
+          </div>
         </div>
       </header>
 

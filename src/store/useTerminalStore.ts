@@ -161,6 +161,31 @@ const SAVED_COLORS_KEY = "tsh-chart-saved-colors-v1";
 const FAV_TIMEFRAMES_KEY = "tsh-chart-fav-timeframes-v1";
 const FAV_SYMBOLS_KEY = "tsh-chart-fav-symbols-v1";
 const DRAWINGS_STORAGE_KEY = "tsh-chart-drawings-v1";
+const LAYOUT_STORAGE_KEY = "tsh-chart-layout-v1";
+const DOM_THRESHOLD_STORAGE_KEY = "tsh-chart-dom-threshold-v1";
+const BIG_TRADES_MAP_STORAGE_KEY = "tsh-chart-bigtrades-map-v1";
+
+export interface SymbolBigTradesFilter {
+  filterMin: number;
+  filterMax: number;
+  inputMode: "base" | "quote_usd";
+}
+
+interface PersistedLayoutState {
+  showDomPanel: boolean;
+  showTapePanel: boolean;
+  tapeOnlyBigTrades: boolean;
+  sidebarWidth: number;
+  domHeightPct: number;
+}
+
+function getDefaultDomThreshold(symbol: string): number {
+  const s = symbol.toUpperCase();
+  if (s.startsWith("BTC")) return 100_000;
+  if (s.startsWith("ETH")) return 50_000;
+  if (s.startsWith("XAU")) return 25_000;
+  return 15_000;
+}
 
 const DEFAULT_FAVORITE_TIMEFRAMES: Timeframe[] = [
   "1m",
@@ -718,10 +743,15 @@ interface TerminalState {
   favoriteSymbols: string[];
   connectionStatus: ConnectionStatus;
   isSidebarOpen: boolean;
+  showDomPanel: boolean;
+  showTapePanel: boolean;
+  tapeOnlyBigTrades: boolean;
   isSettingsOpen: boolean;
   activeIndicatorModal: string | null; // instanceId
   sidebarWidth: number;
   domHeightPct: number;
+  domVolumeThresholdBySymbol: Record<string, number>;
+  bigTradesBySymbol: Record<string, SymbolBigTradesFilter>;
 
   indicators: IndicatorInstance[];
   theme: ChartThemeSettings;
@@ -745,10 +775,14 @@ interface TerminalState {
   toggleFavoriteSymbol: (symbol: string) => void;
   setConnectionStatus: (status: ConnectionStatus) => void;
   toggleSidebar: () => void;
+  toggleDomPanel: () => void;
+  toggleTapePanel: () => void;
+  toggleTapeOnlyBigTrades: () => void;
   toggleSettings: () => void;
   openIndicatorSettings: (instanceId: string | null) => void;
   setSidebarWidth: (width: number) => void;
   setDomHeightPct: (pct: number) => void;
+  setDomVolumeThreshold: (symbol: string, thresholdUsd: number) => void;
 
   addIndicator: (id: IndicatorId) => string;
   removeIndicator: (instanceId: string) => void;
@@ -971,17 +1005,45 @@ function loadInitialIndicators(): IndicatorInstance[] {
 const initialIndicators = loadInitialIndicators();
 saveJson(INDICATORS_STORAGE_KEY, initialIndicators);
 
+const initialLayout = loadJson<PersistedLayoutState>(LAYOUT_STORAGE_KEY, {
+  showDomPanel: true,
+  showTapePanel: true,
+  tapeOnlyBigTrades: false,
+  sidebarWidth: 320,
+  domHeightPct: 54,
+});
+
+const initialDomThresholdMap = loadJson<Record<string, number>>(
+  DOM_THRESHOLD_STORAGE_KEY,
+  {},
+);
+
+const initialBigTradesMap = loadJson<Record<string, SymbolBigTradesFilter>>(
+  BIG_TRADES_MAP_STORAGE_KEY,
+  {},
+);
+
 export const useTerminalStore = create<TerminalState>((set, get) => ({
   symbol: INITIAL_SYMBOL,
   timeframe: "1m",
   favoriteTimeframes: loadJson(FAV_TIMEFRAMES_KEY, DEFAULT_FAVORITE_TIMEFRAMES),
   favoriteSymbols: loadJson(FAV_SYMBOLS_KEY, DEFAULT_FAVORITE_SYMBOLS),
   connectionStatus: "connecting",
-  isSidebarOpen: true,
+  isSidebarOpen: initialLayout.showDomPanel || initialLayout.showTapePanel,
+  showDomPanel: initialLayout.showDomPanel,
+  showTapePanel: initialLayout.showTapePanel,
+  tapeOnlyBigTrades: initialLayout.tapeOnlyBigTrades ?? false,
   isSettingsOpen: false,
   activeIndicatorModal: null,
-  sidebarWidth: 320,
-  domHeightPct: 54,
+  sidebarWidth: Math.max(240, Math.min(540, initialLayout.sidebarWidth)),
+  domHeightPct: Math.max(25, Math.min(78, initialLayout.domHeightPct)),
+  domVolumeThresholdBySymbol: {
+    ...initialDomThresholdMap,
+    [INITIAL_SYMBOL]:
+      initialDomThresholdMap[INITIAL_SYMBOL] ??
+      getDefaultDomThreshold(INITIAL_SYMBOL),
+  },
+  bigTradesBySymbol: initialBigTradesMap,
 
   indicators: initialIndicators,
   theme: loadJson(THEME_STORAGE_KEY, DEFAULT_CHART_THEME),
@@ -992,9 +1054,13 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     ...initialTickMap,
     [INITIAL_SYMBOL]: safeInitialTick,
   },
-  bigTrades:
-    initialIndicators.find((i) => i.id === "big_trades")?.bigTrades ??
-    loadJson(BIG_TRADES_STORAGE_KEY, DEFAULT_BIG_TRADES_SETTINGS),
+  bigTrades: (() => {
+    const base =
+      initialIndicators.find((i) => i.id === "big_trades")?.bigTrades ??
+      loadJson(BIG_TRADES_STORAGE_KEY, DEFAULT_BIG_TRADES_SETTINGS);
+    const saved = initialBigTradesMap[INITIAL_SYMBOL];
+    return saved ? { ...base, ...saved } : base;
+  })(),
   savedColors: loadJson(SAVED_COLORS_KEY, DEFAULT_SAVED_COLORS),
 
   activeTool: "cursor",
@@ -1017,7 +1083,32 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
           ? sanitizeTickForSymbol(symbol, savedTick, referencePrice)
           : getDefaultTickSize(symbol, referencePrice);
 
+      const savedBt = s.bigTradesBySymbol[symbol];
       const defaultBtMin = getDefaultBigTradeMin(symbol, referencePrice);
+      const resolvedBtFilter: SymbolBigTradesFilter = savedBt ?? {
+        filterMin:
+          s.bigTrades.inputMode === "base"
+            ? defaultBtMin
+            : s.bigTrades.filterMin,
+        filterMax: s.bigTrades.filterMax,
+        inputMode: s.bigTrades.inputMode,
+      };
+
+      const nextBigTradesMap =
+        savedBt !== undefined
+          ? s.bigTradesBySymbol
+          : {
+              ...s.bigTradesBySymbol,
+              [symbol]: resolvedBtFilter,
+            };
+
+      const nextDomThresholdMap =
+        s.domVolumeThresholdBySymbol[symbol] !== undefined
+          ? s.domVolumeThresholdBySymbol
+          : {
+              ...s.domVolumeThresholdBySymbol,
+              [symbol]: getDefaultDomThreshold(symbol),
+            };
 
       const nextIndicators = s.indicators.map((ind) => {
         if (ind.id === "footprint" && ind.footprint) {
@@ -1031,12 +1122,13 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
             }),
           };
         }
-        if (
-          ind.id === "big_trades" &&
-          ind.bigTrades &&
-          ind.bigTrades.inputMode === "base"
-        ) {
-          const updatedBt = { ...ind.bigTrades, filterMin: defaultBtMin };
+        if (ind.id === "big_trades" && ind.bigTrades) {
+          const updatedBt: BigTradesSettings = {
+            ...ind.bigTrades,
+            filterMin: resolvedBtFilter.filterMin,
+            filterMax: resolvedBtFilter.filterMax,
+            inputMode: resolvedBtFilter.inputMode,
+          };
           return {
             ...ind,
             bigTrades: updatedBt,
@@ -1071,22 +1163,26 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         ...s.footprint,
         tickSize: nextTick,
       };
-      const nextBt =
-        s.bigTrades.inputMode === "base"
-          ? {
-              ...s.bigTrades,
-              filterMin: defaultBtMin,
-            }
-          : s.bigTrades;
+      const nextBt: BigTradesSettings = {
+        ...s.bigTrades,
+        filterMin: resolvedBtFilter.filterMin,
+        filterMax: resolvedBtFilter.filterMax,
+        inputMode: resolvedBtFilter.inputMode,
+      };
 
       saveJson(INDICATORS_STORAGE_KEY, nextIndicators);
       saveJson(FOOTPRINT_STORAGE_KEY, nextFp);
       saveJson(BIG_TRADES_STORAGE_KEY, nextBt);
+      if (savedBt === undefined) {
+        saveJson(BIG_TRADES_MAP_STORAGE_KEY, nextBigTradesMap);
+      }
       return {
         symbol,
         indicators: nextIndicators,
         footprint: nextFp,
         bigTrades: nextBt,
+        bigTradesBySymbol: nextBigTradesMap,
+        domVolumeThresholdBySymbol: nextDomThresholdMap,
         selectedDrawingId: null,
         activeTool: "cursor",
       };
@@ -1116,14 +1212,108 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     }),
 
   setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
-  toggleSidebar: () => set((s) => ({ isSidebarOpen: !s.isSidebarOpen })),
+  toggleSidebar: () =>
+    set((s) => {
+      const nextOpen = !(s.showDomPanel || s.showTapePanel);
+      const nextLayout: PersistedLayoutState = {
+        showDomPanel: nextOpen,
+        showTapePanel: nextOpen,
+        tapeOnlyBigTrades: s.tapeOnlyBigTrades,
+        sidebarWidth: s.sidebarWidth,
+        domHeightPct: s.domHeightPct,
+      };
+      saveJson(LAYOUT_STORAGE_KEY, nextLayout);
+      return {
+        isSidebarOpen: nextOpen,
+        showDomPanel: nextOpen,
+        showTapePanel: nextOpen,
+      };
+    }),
+  toggleDomPanel: () =>
+    set((s) => {
+      const nextDom = !s.showDomPanel;
+      const nextLayout: PersistedLayoutState = {
+        showDomPanel: nextDom,
+        showTapePanel: s.showTapePanel,
+        tapeOnlyBigTrades: s.tapeOnlyBigTrades,
+        sidebarWidth: s.sidebarWidth,
+        domHeightPct: s.domHeightPct,
+      };
+      saveJson(LAYOUT_STORAGE_KEY, nextLayout);
+      return {
+        showDomPanel: nextDom,
+        isSidebarOpen: nextDom || s.showTapePanel,
+      };
+    }),
+  toggleTapePanel: () =>
+    set((s) => {
+      const nextTape = !s.showTapePanel;
+      const nextLayout: PersistedLayoutState = {
+        showDomPanel: s.showDomPanel,
+        showTapePanel: nextTape,
+        tapeOnlyBigTrades: s.tapeOnlyBigTrades,
+        sidebarWidth: s.sidebarWidth,
+        domHeightPct: s.domHeightPct,
+      };
+      saveJson(LAYOUT_STORAGE_KEY, nextLayout);
+      return {
+        showTapePanel: nextTape,
+        isSidebarOpen: s.showDomPanel || nextTape,
+      };
+    }),
+  toggleTapeOnlyBigTrades: () =>
+    set((s) => {
+      const nextOnlyBig = !s.tapeOnlyBigTrades;
+      saveJson(LAYOUT_STORAGE_KEY, {
+        showDomPanel: s.showDomPanel,
+        showTapePanel: s.showTapePanel,
+        tapeOnlyBigTrades: nextOnlyBig,
+        sidebarWidth: s.sidebarWidth,
+        domHeightPct: s.domHeightPct,
+      });
+      return { tapeOnlyBigTrades: nextOnlyBig };
+    }),
   toggleSettings: () => set((s) => ({ isSettingsOpen: !s.isSettingsOpen })),
   openIndicatorSettings: (activeIndicatorModal) =>
     set({ activeIndicatorModal }),
   setSidebarWidth: (width) =>
-    set({ sidebarWidth: Math.max(240, Math.min(540, width)) }),
+    set((s) => {
+      const nextWidth = Math.max(240, Math.min(540, width));
+      saveJson(LAYOUT_STORAGE_KEY, {
+        showDomPanel: s.showDomPanel,
+        showTapePanel: s.showTapePanel,
+        tapeOnlyBigTrades: s.tapeOnlyBigTrades,
+        sidebarWidth: nextWidth,
+        domHeightPct: s.domHeightPct,
+      });
+      return { sidebarWidth: nextWidth };
+    }),
   setDomHeightPct: (pct) =>
-    set({ domHeightPct: Math.max(25, Math.min(78, pct)) }),
+    set((s) => {
+      const nextPct = Math.max(25, Math.min(78, pct));
+      saveJson(LAYOUT_STORAGE_KEY, {
+        showDomPanel: s.showDomPanel,
+        showTapePanel: s.showTapePanel,
+        tapeOnlyBigTrades: s.tapeOnlyBigTrades,
+        sidebarWidth: s.sidebarWidth,
+        domHeightPct: nextPct,
+      });
+      return { domHeightPct: nextPct };
+    }),
+  setDomVolumeThreshold: (rawSymbol, thresholdUsd) =>
+    set((s) => {
+      const symbol = rawSymbol.toUpperCase();
+      const safeThreshold = Math.max(
+        0,
+        Number.isFinite(thresholdUsd) ? thresholdUsd : 0,
+      );
+      const nextMap = {
+        ...s.domVolumeThresholdBySymbol,
+        [symbol]: safeThreshold,
+      };
+      saveJson(DOM_THRESHOLD_STORAGE_KEY, nextMap);
+      return { domVolumeThresholdBySymbol: nextMap };
+    }),
 
   addIndicator: (id) => {
     const newInst = createDefaultInstance(id, get().symbol);
@@ -1328,6 +1518,19 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         return ind;
       });
 
+      let nextBtMap = s.bigTradesBySymbol;
+      if (nextBt !== s.bigTrades) {
+        nextBtMap = {
+          ...s.bigTradesBySymbol,
+          [s.symbol]: {
+            filterMin: nextBt.filterMin,
+            filterMax: nextBt.filterMax,
+            inputMode: nextBt.inputMode,
+          },
+        };
+        saveJson(BIG_TRADES_MAP_STORAGE_KEY, nextBtMap);
+      }
+
       saveJson(INDICATORS_STORAGE_KEY, nextIndicators);
       saveJson(FOOTPRINT_STORAGE_KEY, nextFp);
       saveJson(BIG_TRADES_STORAGE_KEY, nextBt);
@@ -1339,6 +1542,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         indicators: nextIndicators,
         footprint: nextFp,
         bigTrades: nextBt,
+        bigTradesBySymbol: nextBtMap,
         tickSizeBySymbol: nextTickMap,
       };
     }),

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { CandleAggregator } from "../core/CandleAggregator";
 import { useTerminalStore } from "../store/useTerminalStore";
 import type { AggTrade, OrderBookSnapshot } from "../types/market";
@@ -63,9 +64,32 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
     const symbol = useTerminalStore((s) => s.symbol);
     const bigTrades = useTerminalStore((s) => s.bigTrades);
     const sidebarWidth = useTerminalStore((s) => s.sidebarWidth);
-    const domHeightPct = useTerminalStore((s) => s.domHeightPct);
-    const setDomHeightPct = useTerminalStore((s) => s.setDomHeightPct);
+    const showDomPanel = useTerminalStore((s) => s.showDomPanel);
+    const showTapePanel = useTerminalStore((s) => s.showTapePanel);
+    const onlyBigTrades = useTerminalStore((s) => s.tapeOnlyBigTrades);
+    const toggleDomPanel = useTerminalStore((s) => s.toggleDomPanel);
+    const toggleTapePanel = useTerminalStore((s) => s.toggleTapePanel);
+    const toggleTapeOnlyBigTrades = useTerminalStore(
+      (s) => s.toggleTapeOnlyBigTrades,
+    );
+    const domVolumeThresholdBySymbol = useTerminalStore(
+      (s) => s.domVolumeThresholdBySymbol,
+    );
+    const setDomVolumeThreshold = useTerminalStore(
+      (s) => s.setDomVolumeThreshold,
+    );
     const theme = useTerminalStore((s) => s.theme);
+
+    const domThreshold = domVolumeThresholdBySymbol[symbol] ?? 15_000;
+    const isSplitSideBySide = showDomPanel && showTapePanel;
+    const computedAsideWidth = isSplitSideBySide
+      ? Math.min(
+          typeof window !== "undefined"
+            ? Math.floor(window.innerWidth * 0.58)
+            : 760,
+          sidebarWidth * 2,
+        )
+      : sidebarWidth;
 
     const asideRef = useRef<HTMLElement | null>(null);
     const lastDepthRef = useRef<OrderBookSnapshot | null>(null);
@@ -73,7 +97,28 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
 
     const [depth, setDepth] = useState<OrderBookSnapshot | null>(null);
     const [visibleTrades, setVisibleTrades] = useState<AggTrade[]>([]);
-    const [onlyBigTrades, setOnlyBigTrades] = useState(false);
+    const [isThresholdOpen, setIsThresholdOpen] = useState(false);
+    const [thresholdDraftK, setThresholdDraftK] = useState<string>(() =>
+      domThreshold > 0 ? String(domThreshold / 1000) : "0",
+    );
+
+    useEffect(() => {
+      setThresholdDraftK(
+        domThreshold > 0
+          ? String(Number((domThreshold / 1000).toFixed(2)))
+          : "0",
+      );
+    }, [domThreshold, symbol]);
+
+    const applyThresholdDraft = () => {
+      const parsedK = parseFloat(thresholdDraftK);
+      if (Number.isNaN(parsedK) || parsedK <= 0) {
+        setDomVolumeThreshold(symbol, 0);
+        setThresholdDraftK("0");
+        return;
+      }
+      setDomVolumeThreshold(symbol, Math.round(parsedK * 1000));
+    };
 
     const refPrice =
       depth?.bids?.[0]?.price ??
@@ -122,34 +167,8 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
       bigTrades.inputMode,
     ]);
 
-    const handleVerticalSplitDown = (e: React.PointerEvent) => {
-      e.preventDefault();
-      const container = asideRef.current;
-      if (!container) return;
-
-      document.body.style.cursor = "row-resize";
-      document.body.style.userSelect = "none";
-
-      const onMove = (moveEvent: PointerEvent) => {
-        const rect = container.getBoundingClientRect();
-        if (rect.height <= 0) return;
-        const pct = ((moveEvent.clientY - rect.top) / rect.height) * 100;
-        setDomHeightPct(pct);
-      };
-
-      const onUp = () => {
-        document.body.style.cursor = "";
-        document.body.style.userSelect = "";
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-      };
-
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-    };
-
-    const asks = depth ? [...depth.asks].slice(0, 16).reverse() : [];
-    const bids = depth ? depth.bids.slice(0, 16) : [];
+    const asks = depth ? [...depth.asks].reverse() : [];
+    const bids = depth ? depth.bids : [];
 
     const totalAskQty = asks.reduce((acc, l) => acc + l.qty, 0);
     const totalBidQty = bids.reduce((acc, l) => acc + l.qty, 0);
@@ -178,243 +197,408 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
       <aside
         ref={asideRef}
         style={{
-          width: `${sidebarWidth}px`,
+          width: `${computedAsideWidth}px`,
           backgroundColor: theme.uiSurface,
           borderColor: theme.uiBorder,
         }}
-        className="flex h-full shrink-0 flex-col border-l text-[11px] select-none"
+        className="flex h-full shrink-0 flex-row border-l text-[11px] select-none"
       >
-        {/* BAGIAN 1: ORDER BOOK (DOM) */}
-        <div
-          style={{ height: `${domHeightPct}%` }}
-          className="flex min-h-35 flex-col overflow-hidden"
-        >
+        {/* PANEL KIRI: ORDER BOOK (DOM) */}
+        {showDomPanel && (
           <div
-            className="flex shrink-0 items-center justify-between border-b px-3 py-2"
-            style={{ borderColor: theme.uiBorder }}
+            style={
+              isSplitSideBySide ? { borderColor: theme.uiBorder } : undefined
+            }
+            className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
+              isSplitSideBySide ? "border-r" : ""
+            }`}
           >
-            <span className="font-semibold tracking-wide text-zinc-200">
-              Order Book
-            </span>
-            <span
-              className="rounded px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
-              style={{ backgroundColor: theme.uiElevated }}
-            >
-              L2 · 100ms
-            </span>
-          </div>
-
-          <div
-            className="shrink-0 border-b px-3 py-2"
-            style={{ borderColor: theme.uiBorder }}
-          >
-            <div className="mb-1.5 flex justify-between font-mono text-[10px] tabular-nums">
-              <span style={{ color: theme.upColor }}>
-                {bidRatioPct.toFixed(0)}% ({totalBidQty.toFixed(1)})
-              </span>
-              <span style={{ color: theme.downColor }}>
-                ({totalAskQty.toFixed(1)}) {(100 - bidRatioPct).toFixed(0)}%
-              </span>
-            </div>
             <div
-              className="flex h-1.5 w-full overflow-hidden rounded-xs"
-              style={{ backgroundColor: hexToRgba(theme.downColor, 0.35) }}
+              className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3"
+              style={{ borderColor: theme.uiBorder }}
             >
-              <div
-                className="h-full"
-                style={{
-                  width: `${bidRatioPct}%`,
-                  backgroundColor: theme.upColor,
-                }}
-              />
-            </div>
-          </div>
-
-          <div
-            className="grid shrink-0 grid-cols-3 border-b px-3 py-1 text-[10px] font-medium text-zinc-400"
-            style={{ borderColor: theme.uiBorder }}
-          >
-            <span>Price</span>
-            <span className="text-right">Size</span>
-            <span className="text-right">Total</span>
-          </div>
-
-          <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto font-mono">
-            {asks.map((level) => {
-              const widthPct = Math.min(100, (level.qty / maxLevelQty) * 100);
-              return (
-                <div
-                  key={`ask-${level.price}`}
-                  className="relative grid shrink-0 grid-cols-3 items-center px-3 py-0.5 tabular-nums hover:bg-white/5"
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 font-semibold tracking-wide text-zinc-200">
+                  DOM
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsThresholdOpen((v) => !v)}
+                  title="Klik untuk atur batas minimal Wall USD"
+                  className={`flex shrink-0 cursor-pointer items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] whitespace-nowrap transition-colors ${
+                    isThresholdOpen
+                      ? "border-zinc-400 text-zinc-100"
+                      : domThreshold > 0
+                        ? "border-zinc-600 text-zinc-200 hover:border-zinc-400 hover:bg-white/5"
+                        : "text-zinc-500 hover:border-zinc-600 hover:text-zinc-300"
+                  }`}
+                  style={{
+                    backgroundColor: theme.uiElevated,
+                    borderColor:
+                      isThresholdOpen || domThreshold > 0
+                        ? undefined
+                        : theme.uiBorder,
+                  }}
                 >
-                  <div
-                    className="pointer-events-none absolute top-0 right-0 bottom-0"
-                    style={{
-                      width: `${widthPct}%`,
-                      backgroundColor: hexToRgba(theme.downColor, 0.16),
-                    }}
-                  />
-                  <span
-                    className="relative z-10"
-                    style={{ color: theme.downColor }}
-                  >
-                    {level.price.toFixed(decimals)}
+                  <span>
+                    {domThreshold > 0
+                      ? `Wall ≥ ${formatUsd(domThreshold)}`
+                      : "Wall Off"}
                   </span>
-                  <span className="relative z-10 text-right text-zinc-200">
-                    {formatQty(level.qty)}
+                  <span className="text-[9px] text-zinc-400">
+                    {isThresholdOpen ? "▴" : "▾"}
                   </span>
-                  <span className="relative z-10 text-right text-zinc-400">
-                    {formatUsd(level.price * level.qty)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div
-            className="flex shrink-0 items-center justify-between border-y px-3 py-1 font-mono text-[10px]"
-            style={{
-              backgroundColor: theme.uiElevated,
-              borderColor: theme.uiBorder,
-            }}
-          >
-            <span className="font-semibold text-zinc-200">
-              {bestBid > 0 ? bestBid.toFixed(decimals) : "—"}
-            </span>
-            <span className="text-zinc-400">
-              Spread {spread.toFixed(decimals)}
-            </span>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto font-mono">
-            {bids.map((level) => {
-              const widthPct = Math.min(100, (level.qty / maxLevelQty) * 100);
-              return (
-                <div
-                  key={`bid-${level.price}`}
-                  className="relative grid shrink-0 grid-cols-3 items-center px-3 py-0.5 tabular-nums hover:bg-white/5"
-                >
-                  <div
-                    className="pointer-events-none absolute top-0 right-0 bottom-0"
-                    style={{
-                      width: `${widthPct}%`,
-                      backgroundColor: hexToRgba(theme.upColor, 0.14),
-                    }}
-                  />
-                  <span
-                    className="relative z-10"
-                    style={{ color: theme.upColor }}
-                  >
-                    {level.price.toFixed(decimals)}
-                  </span>
-                  <span className="relative z-10 text-right text-zinc-200">
-                    {formatQty(level.qty)}
-                  </span>
-                  <span className="relative z-10 text-right text-zinc-400">
-                    {formatUsd(level.price * level.qty)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* DRAG SPLITTER HORIZONTAL */}
-        <div
-          onPointerDown={handleVerticalSplitDown}
-          title="Drag to resize Order Book & Time & Sales"
-          style={{ backgroundColor: theme.uiBorder }}
-          className="group flex h-1.5 shrink-0 cursor-row-resize items-center justify-center transition-colors hover:bg-blue-500/60"
-        >
-          <div className="h-0.5 w-8 rounded-full bg-zinc-500/60 group-hover:bg-white" />
-        </div>
-
-        {/* BAGIAN 2: TIME & SALES (LIVE TAPE) */}
-        <div className="flex min-h-30 flex-1 flex-col overflow-hidden">
-          <div
-            className="flex shrink-0 items-center justify-between border-b px-3 py-2"
-            style={{ borderColor: theme.uiBorder }}
-          >
-            <span className="font-semibold tracking-wide text-zinc-200">
-              Time & Sales
-            </span>
-            <button
-              type="button"
-              onClick={() => setOnlyBigTrades((v) => !v)}
-              className="rounded px-2 py-0.5 text-[10px] font-medium transition-colors"
-              style={
-                onlyBigTrades
-                  ? {
-                      backgroundColor: hexToRgba(theme.uiAccent, 0.22),
-                      color: theme.uiAccent,
-                    }
-                  : {
-                      backgroundColor: theme.uiElevated,
-                      color: "#a1a1aa",
-                    }
-              }
-            >
-              {onlyBigTrades ? "Big Only" : "All Ticks"}
-            </button>
-          </div>
-
-          <div
-            className="grid shrink-0 grid-cols-12 border-b px-3 py-1 text-[10px] font-medium text-zinc-400"
-            style={{ borderColor: theme.uiBorder }}
-          >
-            <span className="col-span-3">Time</span>
-            <span className="col-span-4">Price</span>
-            <span className="col-span-2 text-right">Qty</span>
-            <span className="col-span-3 text-right">Value</span>
-          </div>
-
-          <div className="flex-1 overflow-y-auto font-mono">
-            {visibleTrades.length === 0 ? (
-              <div className="px-3 py-6 text-center text-[11px] text-zinc-500">
-                {onlyBigTrades
-                  ? `Waiting for big trades (≥ ${bigTrades.filterMin})...`
-                  : "Waiting for trades..."}
+                </button>
               </div>
-            ) : (
-              visibleTrades.map((t, idx) => {
-                const isBuy = !t.isBuyerMaker;
-                const isBig = isBigOrder(t);
-                const sideColor = isBuy ? theme.upColor : theme.downColor;
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="font-mono text-[10px] whitespace-nowrap text-zinc-500">
+                  100ms
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleDomPanel}
+                  title="Close Order Book"
+                  className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-zinc-500 transition-colors hover:bg-white/10 hover:text-zinc-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+
+            {isThresholdOpen && (
+              <div
+                className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b px-3 py-1.5"
+                style={{
+                  backgroundColor: theme.uiElevated,
+                  borderColor: theme.uiBorder,
+                }}
+              >
+                <div className="flex items-center gap-1 font-mono text-[10px] text-zinc-300">
+                  <span className="text-zinc-400">Min $</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={5}
+                    value={thresholdDraftK}
+                    onChange={(e) => setThresholdDraftK(e.target.value)}
+                    onBlur={applyThresholdDraft}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        applyThresholdDraft();
+                        setIsThresholdOpen(false);
+                      }
+                    }}
+                    className="w-14 rounded border bg-black/30 px-1.5 py-0.5 text-right text-zinc-100 focus:border-zinc-400 focus:outline-none"
+                    style={{ borderColor: theme.uiBorder }}
+                  />
+                  <span className="text-zinc-400">K</span>
+                </div>
+
+                <div className="flex items-center gap-1 font-mono text-[10px]">
+                  {[0, 25_000, 50_000, 100_000].map((preset) => {
+                    const active = domThreshold === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setDomVolumeThreshold(symbol, preset)}
+                        className={`cursor-pointer rounded border px-1.5 py-0.5 transition-colors ${
+                          active
+                            ? "border-zinc-500 bg-white/10 text-zinc-100"
+                            : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                        }`}
+                        style={{
+                          borderColor: active ? undefined : theme.uiBorder,
+                        }}
+                      >
+                        {preset === 0 ? "Off" : `${preset / 1000}K`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div
+              className="shrink-0 border-b px-3 py-1.5"
+              style={{ borderColor: theme.uiBorder }}
+            >
+              <div className="mb-1 flex justify-between font-mono text-[10px] tabular-nums">
+                <span style={{ color: theme.upColor }}>
+                  {bidRatioPct.toFixed(0)}% ({totalBidQty.toFixed(1)})
+                </span>
+                <span style={{ color: theme.downColor }}>
+                  ({totalAskQty.toFixed(1)}) {(100 - bidRatioPct).toFixed(0)}%
+                </span>
+              </div>
+              <div
+                className="flex h-1.5 w-full overflow-hidden rounded-xs"
+                style={{ backgroundColor: hexToRgba(theme.downColor, 0.35) }}
+              >
+                <div
+                  className="h-full"
+                  style={{
+                    width: `${bidRatioPct}%`,
+                    backgroundColor: theme.upColor,
+                  }}
+                />
+              </div>
+            </div>
+
+            <div
+              className="grid shrink-0 grid-cols-3 border-b px-3 py-1 text-[10px] font-medium text-zinc-400"
+              style={{ borderColor: theme.uiBorder }}
+            >
+              <span>Price</span>
+              <span className="text-right">Size</span>
+              <span className="text-right">Total</span>
+            </div>
+
+            {/* ASKS */}
+            <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto font-mono">
+              {asks.map((level) => {
+                const widthPct = Math.min(100, (level.qty / maxLevelQty) * 100);
+                const notionalUsd = level.price * level.qty;
+                const isWall = domThreshold > 0 && notionalUsd >= domThreshold;
+                const intensity = isWall
+                  ? Math.min(
+                      1,
+                      Math.max(0, (notionalUsd / domThreshold - 1) / 3),
+                    )
+                  : 0;
+                const barAlpha = isWall ? 0.28 + intensity * 0.22 : 0.16;
 
                 return (
                   <div
-                    key={`${t.id}-${t.time}-${idx}`}
-                    className={`grid grid-cols-12 items-center border-b border-white/3 px-3 py-0.75 tabular-nums ${
-                      isBig ? "font-semibold" : ""
-                    }`}
+                    key={`ask-${level.price}`}
                     style={
-                      isBig
-                        ? { backgroundColor: hexToRgba(sideColor, 0.18) }
+                      isWall
+                        ? {
+                            backgroundColor: hexToRgba(
+                              theme.downColor,
+                              0.08 + intensity * 0.08,
+                            ),
+                            borderLeftColor: theme.downColor,
+                          }
                         : undefined
                     }
+                    className={`relative grid min-h-5 max-h-7 flex-1 shrink-0 grid-cols-3 items-center tabular-nums hover:bg-white/5 ${
+                      isWall ? "border-l-2 pr-3 pl-2.5" : "px-3"
+                    }`}
                   >
-                    <span className="col-span-3 text-[10px] text-zinc-500">
-                      {formatTime(t.time)}
-                    </span>
-                    <span className="col-span-4" style={{ color: sideColor }}>
-                      {t.price.toFixed(decimals)}
-                    </span>
-                    <span className="col-span-2 text-right text-zinc-200">
-                      {formatQty(t.qty)}
+                    <div
+                      className="pointer-events-none absolute top-0 right-0 bottom-0"
+                      style={{
+                        width: `${widthPct}%`,
+                        backgroundColor: hexToRgba(theme.downColor, barAlpha),
+                      }}
+                    />
+                    <span
+                      className={`relative z-10 ${isWall ? "font-semibold" : ""}`}
+                      style={{ color: theme.downColor }}
+                    >
+                      {level.price.toFixed(decimals)}
                     </span>
                     <span
-                      className={`col-span-3 text-right ${
-                        isBig ? "text-amber-300" : "text-zinc-400"
+                      className={`relative z-10 text-right ${
+                        isWall ? "font-semibold text-zinc-50" : "text-zinc-200"
                       }`}
                     >
-                      {formatUsd(t.quoteQty)}
+                      {formatQty(level.qty)}
+                    </span>
+                    <span
+                      className={`relative z-10 text-right ${
+                        isWall ? "font-semibold text-zinc-100" : "text-zinc-400"
+                      }`}
+                    >
+                      {formatUsd(notionalUsd)}
                     </span>
                   </div>
                 );
-              })
-            )}
+              })}
+            </div>
+
+            {/* SPREAD BAR */}
+            <div
+              className="flex shrink-0 items-center justify-between border-y px-3 py-1 font-mono text-[10px]"
+              style={{
+                backgroundColor: theme.uiElevated,
+                borderColor: theme.uiBorder,
+              }}
+            >
+              <span className="font-semibold text-zinc-200">
+                {bestBid > 0 ? bestBid.toFixed(decimals) : "—"}
+              </span>
+              <span className="text-zinc-400">
+                Spread {spread.toFixed(decimals)}
+              </span>
+            </div>
+
+            {/* BIDS */}
+            <div className="flex min-h-0 flex-1 flex-col justify-start overflow-y-auto font-mono">
+              {bids.map((level) => {
+                const widthPct = Math.min(100, (level.qty / maxLevelQty) * 100);
+                const notionalUsd = level.price * level.qty;
+                const isWall = domThreshold > 0 && notionalUsd >= domThreshold;
+                const intensity = isWall
+                  ? Math.min(
+                      1,
+                      Math.max(0, (notionalUsd / domThreshold - 1) / 3),
+                    )
+                  : 0;
+                const barAlpha = isWall ? 0.28 + intensity * 0.22 : 0.14;
+
+                return (
+                  <div
+                    key={`bid-${level.price}`}
+                    style={
+                      isWall
+                        ? {
+                            backgroundColor: hexToRgba(
+                              theme.upColor,
+                              0.08 + intensity * 0.08,
+                            ),
+                            borderLeftColor: theme.upColor,
+                          }
+                        : undefined
+                    }
+                    className={`relative grid min-h-5 max-h-7 flex-1 shrink-0 grid-cols-3 items-center tabular-nums hover:bg-white/5 ${
+                      isWall ? "border-l-2 pr-3 pl-2.5" : "px-3"
+                    }`}
+                  >
+                    <div
+                      className="pointer-events-none absolute top-0 right-0 bottom-0"
+                      style={{
+                        width: `${widthPct}%`,
+                        backgroundColor: hexToRgba(theme.upColor, barAlpha),
+                      }}
+                    />
+                    <span
+                      className={`relative z-10 ${isWall ? "font-semibold" : ""}`}
+                      style={{ color: theme.upColor }}
+                    >
+                      {level.price.toFixed(decimals)}
+                    </span>
+                    <span
+                      className={`relative z-10 text-right ${
+                        isWall ? "font-semibold text-zinc-50" : "text-zinc-200"
+                      }`}
+                    >
+                      {formatQty(level.qty)}
+                    </span>
+                    <span
+                      className={`relative z-10 text-right ${
+                        isWall ? "font-semibold text-zinc-100" : "text-zinc-400"
+                      }`}
+                    >
+                      {formatUsd(notionalUsd)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
+
+        {/* PANEL KANAN: TIME & SALES (LIVE TAPE) */}
+        {showTapePanel && (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <div
+              className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3"
+              style={{ borderColor: theme.uiBorder }}
+            >
+              <span className="truncate font-semibold tracking-wide text-zinc-200">
+                Time & Sales
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleTapeOnlyBigTrades}
+                  className="cursor-pointer rounded px-2 py-0.5 text-[10px] font-medium whitespace-nowrap transition-colors"
+                  style={
+                    onlyBigTrades
+                      ? {
+                          backgroundColor: hexToRgba(theme.uiAccent, 0.22),
+                          color: theme.uiAccent,
+                        }
+                      : {
+                          backgroundColor: theme.uiElevated,
+                          color: "#a1a1aa",
+                        }
+                  }
+                >
+                  {onlyBigTrades ? "Big Only" : "All Ticks"}
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleTapePanel}
+                  title="Close Time & Sales"
+                  className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-zinc-500 transition-colors hover:bg-white/10 hover:text-zinc-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              className="grid shrink-0 grid-cols-12 border-b px-3 py-1 text-[10px] font-medium text-zinc-400"
+              style={{ borderColor: theme.uiBorder }}
+            >
+              <span className="col-span-3">Time</span>
+              <span className="col-span-4">Price</span>
+              <span className="col-span-2 text-right">Qty</span>
+              <span className="col-span-3 text-right">Value</span>
+            </div>
+
+            <div className="flex-1 overflow-y-auto font-mono">
+              {visibleTrades.length === 0 ? (
+                <div className="px-3 py-6 text-center text-[11px] text-zinc-500">
+                  {onlyBigTrades
+                    ? `Waiting for big trades (≥ ${bigTrades.filterMin})...`
+                    : "Waiting for trades..."}
+                </div>
+              ) : (
+                visibleTrades.map((t, idx) => {
+                  const isBuy = !t.isBuyerMaker;
+                  const isBig = isBigOrder(t);
+                  const sideColor = isBuy ? theme.upColor : theme.downColor;
+
+                  return (
+                    <div
+                      key={`${t.id}-${t.time}-${idx}`}
+                      className={`grid grid-cols-12 items-center border-b border-white/3 px-3 py-0.75 tabular-nums ${
+                        isBig ? "font-semibold" : ""
+                      }`}
+                      style={
+                        isBig
+                          ? { backgroundColor: hexToRgba(sideColor, 0.18) }
+                          : undefined
+                      }
+                    >
+                      <span className="col-span-3 text-[10px] text-zinc-500">
+                        {formatTime(t.time)}
+                      </span>
+                      <span className="col-span-4" style={{ color: sideColor }}>
+                        {t.price.toFixed(decimals)}
+                      </span>
+                      <span className="col-span-2 text-right text-zinc-200">
+                        {formatQty(t.qty)}
+                      </span>
+                      <span
+                        className={`col-span-3 text-right ${
+                          isBig ? "text-amber-300" : "text-zinc-400"
+                        }`}
+                      >
+                        {formatUsd(t.quoteQty)}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
       </aside>
     );
   },

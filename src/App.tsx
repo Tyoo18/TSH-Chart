@@ -35,7 +35,9 @@ const WibClock: React.FC = () => {
 
 export const App: React.FC = () => {
   const symbol = useTerminalStore((s) => s.symbol);
-  const isSidebarOpen = useTerminalStore((s) => s.isSidebarOpen);
+  const showDomPanel = useTerminalStore((s) => s.showDomPanel);
+  const showTapePanel = useTerminalStore((s) => s.showTapePanel);
+  const isRightPanelOpen = showDomPanel || showTapePanel;
   const setSidebarWidth = useTerminalStore((s) => s.setSidebarWidth);
   const theme = useTerminalStore((s) => s.theme);
 
@@ -61,7 +63,12 @@ export const App: React.FC = () => {
     document.body.style.userSelect = "none";
 
     const onMove = (moveEvent: PointerEvent) => {
-      const nextWidth = window.innerWidth - moveEvent.clientX;
+      const state = useTerminalStore.getState();
+      const rawWidth = window.innerWidth - moveEvent.clientX;
+      const nextWidth =
+        state.showDomPanel && state.showTapePanel
+          ? Math.round(rawWidth / 2)
+          : rawWidth;
       setSidebarWidth(nextWidth);
     };
 
@@ -111,7 +118,7 @@ export const App: React.FC = () => {
           </footer>
         </div>
 
-        {isSidebarOpen && (
+        {isRightPanelOpen && (
           <>
             <div
               onPointerDown={handleSidebarResizeDown}
