@@ -13,6 +13,7 @@ import type {
   IndicatorCategory,
   IndicatorId,
   IndicatorInstance,
+  IndicatorPreset,
   LiquidationsSettings,
   OpenInterestSettings,
   PairSymbol,
@@ -158,6 +159,7 @@ const FOOTPRINT_STORAGE_KEY = "tsh-chart-footprint-v7";
 const TICK_MAP_STORAGE_KEY = "tsh-chart-tick-map-v1";
 const BIG_TRADES_STORAGE_KEY = "tsh-chart-bigtrades-v4";
 const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v9";
+const INDICATOR_PRESETS_STORAGE_KEY = "tsh-chart-indicator-presets-v1";
 const SAVED_COLORS_KEY = "tsh-chart-saved-colors-v1";
 const FAV_TIMEFRAMES_KEY = "tsh-chart-fav-timeframes-v1";
 const FAV_SYMBOLS_KEY = "tsh-chart-fav-symbols-v1";
@@ -179,6 +181,12 @@ function cloneDrawingList(list: DrawingObject[]): DrawingObject[] {
     points: d.points.map((p) => ({ ...p })),
     fibLevels: d.fibLevels ? [...d.fibLevels] : undefined,
   }));
+}
+
+function cloneIndicatorInstances(
+  list: IndicatorInstance[],
+): IndicatorInstance[] {
+  return JSON.parse(JSON.stringify(list)) as IndicatorInstance[];
 }
 
 export interface SymbolBigTradesFilter {
@@ -701,6 +709,46 @@ function createDefaultInstance(
   };
 }
 
+export function getBuiltInIndicatorPresets(symbol: string): IndicatorPreset[] {
+  return [
+    {
+      id: "builtin-scalp-orderflow",
+      name: "Scalp Orderflow",
+      builtIn: true,
+      createdAt: 0,
+      indicators: [
+        createDefaultInstance("footprint", symbol),
+        createDefaultInstance("big_trades", symbol),
+        createDefaultInstance("absorption", symbol),
+        createDefaultInstance("delta", symbol),
+      ],
+    },
+    {
+      id: "builtin-intraday-vp",
+      name: "Intraday Auction",
+      builtIn: true,
+      createdAt: 0,
+      indicators: [
+        createDefaultInstance("footprint", symbol),
+        createDefaultInstance("volume_profile", symbol),
+        createDefaultInstance("vwap", symbol),
+        createDefaultInstance("delta", symbol),
+      ],
+    },
+    {
+      id: "builtin-clean-vp",
+      name: "Clean VP + VWAP",
+      builtIn: true,
+      createdAt: 0,
+      indicators: [
+        createDefaultInstance("volume_profile", symbol),
+        createDefaultInstance("vwap", symbol),
+        createDefaultInstance("big_trades", symbol),
+      ],
+    },
+  ];
+}
+
 // Default kosong (Indicators 0) saat pertama kali buka chart bersih
 const DEFAULT_ACTIVE_INDICATORS: IndicatorInstance[] = [];
 
@@ -790,6 +838,10 @@ interface TerminalState {
   isAlertMode: boolean;
   priceAlertsBySymbol: Record<string, PriceAlert[]>;
 
+  // Phase 4C: Workspace Snapshot & Indicator Presets
+  snapshotTrigger: number;
+  indicatorPresets: IndicatorPreset[];
+
   setSymbol: (symbol: PairSymbol, referencePrice?: number) => void;
   setTimeframe: (timeframe: Timeframe) => void;
   toggleFavoriteTimeframe: (timeframe: Timeframe) => void;
@@ -836,6 +888,12 @@ interface TerminalState {
   replaceBigTrades: (next: BigTradesSettings) => void;
   addSavedColor: (color: string) => void;
   resetAllSettings: () => void;
+
+  // Phase 4C: Workspace Snapshot & Indicator Presets
+  requestChartSnapshot: () => void;
+  saveIndicatorPreset: (name: string) => IndicatorPreset;
+  applyIndicatorPreset: (presetId: string) => void;
+  deleteIndicatorPreset: (presetId: string) => void;
 
   // Drawing Actions
   setActiveTool: (tool: DrawingToolId) => void;
@@ -1113,6 +1171,13 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   priceAlertsBySymbol: loadJson<Record<string, PriceAlert[]>>(
     PRICE_ALERTS_STORAGE_KEY,
     {},
+  ),
+
+  // Phase 4C: Workspace Snapshot & Indicator Presets
+  snapshotTrigger: 0,
+  indicatorPresets: loadJson<IndicatorPreset[]>(
+    INDICATOR_PRESETS_STORAGE_KEY,
+    [],
   ),
 
   setSymbol: (rawSymbol, referencePrice) =>
@@ -1640,6 +1705,111 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         footprint: nextFp,
         bigTrades: nextBt,
       };
+    }),
+
+  // Phase 4C: Workspace Snapshot & Indicator Presets
+  requestChartSnapshot: () =>
+    set((s) => ({ snapshotTrigger: s.snapshotTrigger + 1 })),
+
+  saveIndicatorPreset: (rawName) => {
+    const trimmed = rawName.trim() || "Custom Preset";
+    const s = get();
+    const cloned = cloneIndicatorInstances(s.indicators);
+    const existingIdx = s.indicatorPresets.findIndex(
+      (p) => p.name.toLowerCase() === trimmed.toLowerCase(),
+    );
+
+    const preset: IndicatorPreset = {
+      id:
+        existingIdx >= 0
+          ? s.indicatorPresets[existingIdx].id
+          : `preset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed,
+      createdAt: Date.now(),
+      indicators: cloned,
+    };
+
+    const nextPresets =
+      existingIdx >= 0
+        ? s.indicatorPresets.map((p, idx) => (idx === existingIdx ? preset : p))
+        : [...s.indicatorPresets, preset];
+
+    saveJson(INDICATOR_PRESETS_STORAGE_KEY, nextPresets);
+    set({ indicatorPresets: nextPresets });
+    return preset;
+  },
+
+  applyIndicatorPreset: (presetId) =>
+    set((s) => {
+      const allPresets = [
+        ...getBuiltInIndicatorPresets(s.symbol),
+        ...s.indicatorPresets,
+      ];
+      const target = allPresets.find((p) => p.id === presetId);
+      if (!target) return s;
+
+      const pairTick = s.tickSizeBySymbol[s.symbol];
+      let nextFp = s.footprint;
+      let nextBt = s.bigTrades;
+
+      const nextIndicators = cloneIndicatorInstances(target.indicators).map(
+        (ind, idx) => {
+          const freshId = `${ind.id}-${Date.now()}-${idx}`;
+          if (ind.id === "footprint" && ind.footprint) {
+            const preservedTick = pairTick ?? ind.footprint.tickSize;
+            const updatedFp: ExtendedFootprintSettings = {
+              ...(ind.footprint as ExtendedFootprintSettings),
+              tickSize: preservedTick,
+            };
+            nextFp = updatedFp;
+            return {
+              ...ind,
+              instanceId: freshId,
+              footprint: updatedFp,
+              name: formatIndicatorInstanceName({
+                id: "footprint",
+                footprint: updatedFp,
+              }),
+            };
+          }
+          if (ind.id === "big_trades" && ind.bigTrades) {
+            nextBt = ind.bigTrades;
+          }
+          return {
+            ...ind,
+            instanceId: freshId,
+          };
+        },
+      );
+
+      const nextBtMap = {
+        ...s.bigTradesBySymbol,
+        [s.symbol]: {
+          filterMin: nextBt.filterMin,
+          filterMax: nextBt.filterMax,
+          inputMode: nextBt.inputMode,
+        },
+      };
+
+      saveJson(INDICATORS_STORAGE_KEY, nextIndicators);
+      saveJson(FOOTPRINT_STORAGE_KEY, nextFp);
+      saveJson(BIG_TRADES_STORAGE_KEY, nextBt);
+      saveJson(BIG_TRADES_MAP_STORAGE_KEY, nextBtMap);
+
+      return {
+        indicators: nextIndicators,
+        footprint: nextFp,
+        bigTrades: nextBt,
+        bigTradesBySymbol: nextBtMap,
+        activeIndicatorModal: null,
+      };
+    }),
+
+  deleteIndicatorPreset: (presetId) =>
+    set((s) => {
+      const nextPresets = s.indicatorPresets.filter((p) => p.id !== presetId);
+      saveJson(INDICATOR_PRESETS_STORAGE_KEY, nextPresets);
+      return { indicatorPresets: nextPresets };
     }),
 
   updateTheme: (partial) =>

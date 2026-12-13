@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   CandlestickSeries,
   ColorType,
@@ -247,6 +253,169 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       price: number;
       direction: "up" | "down";
     } | null>(null);
+
+    // ============================================================
+    // Blok A.2 — Composite Chart Snapshot (.png)
+    // ============================================================
+    const snapshotTrigger = useTerminalStore((s) => s.snapshotTrigger);
+    const [snapshotToast, setSnapshotToast] = useState<string | null>(null);
+
+    const captureChartSnapshot = useCallback(() => {
+      const container = containerRef.current;
+      const series = candleSeriesRef.current;
+      if (!container) return;
+
+      const rootRect = container.getBoundingClientRect();
+      if (rootRect.width <= 0 || rootRect.height <= 0) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const outCanvas = document.createElement("canvas");
+      outCanvas.width = Math.round(rootRect.width * dpr);
+      outCanvas.height = Math.round(rootRect.height * dpr);
+
+      const ctx = outCanvas.getContext("2d");
+      if (!ctx) return;
+
+      const t = themeRef.current;
+      const sym = symbolRef.current;
+      const tf = timeframeRef.current;
+
+      // 1. Background chart
+      ctx.fillStyle = t.background;
+      ctx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+
+      // 2. Gabungkan semua layer canvas Lightweight Charts & primitives
+      const canvases = Array.from(container.querySelectorAll("canvas"));
+      for (const canvas of canvases) {
+        const rect = canvas.getBoundingClientRect();
+        if (
+          rect.width <= 0 ||
+          rect.height <= 0 ||
+          canvas.width === 0 ||
+          canvas.height === 0
+        ) {
+          continue;
+        }
+
+        const dx = (rect.left - rootRect.left) * dpr;
+        const dy = (rect.top - rootRect.top) * dpr;
+        const dw = rect.width * dpr;
+        const dh = rect.height * dpr;
+        ctx.drawImage(canvas, dx, dy, dw, dh);
+      }
+
+      // 3. Gambar garis Price Alert aktif ke snapshot
+      if (series && priceAlertsRef.current.length > 0) {
+        const tickSize = useTerminalStore.getState().footprint.tickSize;
+        const decimals = Math.max(
+          0,
+          Math.min(8, Math.round(-Math.log10(tickSize || 0.01))),
+        );
+        const rightMarginPx = 78 * dpr;
+
+        for (const alert of priceAlertsRef.current) {
+          const yCoord = series.priceToCoordinate(alert.price);
+          if (yCoord === null || yCoord < 0 || yCoord > rootRect.height) {
+            continue;
+          }
+
+          const y = Math.round(yCoord * dpr) + 0.5;
+          ctx.save();
+          ctx.strokeStyle = alert.triggered
+            ? "rgba(161, 161, 170, 0.7)"
+            : "rgba(251, 191, 36, 0.85)";
+          ctx.lineWidth = Math.max(1, dpr);
+          ctx.setLineDash([4 * dpr, 4 * dpr]);
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(outCanvas.width - rightMarginPx, y);
+          ctx.stroke();
+
+          const tag = `${alert.triggered ? "Triggered" : "Alert"} ${alert.price.toFixed(decimals)}`;
+          ctx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          const textW = ctx.measureText(tag).width;
+          const padX = 6 * dpr;
+          const boxW = textW + padX * 2;
+          const boxH = 16 * dpr;
+          const boxX = outCanvas.width - rightMarginPx - boxW - 8 * dpr;
+          const boxY = y - boxH / 2;
+
+          ctx.setLineDash([]);
+          ctx.fillStyle = t.uiElevated;
+          ctx.fillRect(boxX, boxY, boxW, boxH);
+          ctx.strokeStyle = alert.triggered ? t.uiBorder : "#f59e0b";
+          ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+          ctx.fillStyle = alert.triggered ? "#a1a1aa" : "#fcd34d";
+          ctx.textBaseline = "middle";
+          ctx.fillText(tag, boxX + padX, y);
+          ctx.restore();
+        }
+      }
+
+      // 4. Watermark header ringkas di pojok kiri atas untuk jurnal
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const label = `${sym} · ${tf.toUpperCase()} · ${stamp} · TSH-Chart`;
+
+      ctx.save();
+      ctx.font = `600 ${Math.round(11 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const labelWidth = ctx.measureText(label).width;
+      const labelX = 12 * dpr;
+      const labelY = 12 * dpr;
+      const labelHeight = 22 * dpr;
+
+      ctx.fillStyle = "rgba(15, 17, 21, 0.82)";
+      ctx.fillRect(labelX, labelY, labelWidth + 16 * dpr, labelHeight);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.strokeRect(labelX, labelY, labelWidth + 16 * dpr, labelHeight);
+      ctx.fillStyle = "#e4e4e7";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, labelX + 8 * dpr, labelY + labelHeight / 2);
+      ctx.restore();
+
+      const filename = `TSH_${sym}_${tf}_${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}.png`;
+
+      const triggerDownload = (url: string, revokeAfter: boolean) => {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+
+        if (revokeAfter) {
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        setSnapshotToast(`Saved ${filename}`);
+      };
+
+      try {
+        outCanvas.toBlob((blob) => {
+          if (blob) {
+            triggerDownload(URL.createObjectURL(blob), true);
+          } else {
+            triggerDownload(outCanvas.toDataURL("image/png"), false);
+          }
+        }, "image/png");
+      } catch {
+        triggerDownload(outCanvas.toDataURL("image/png"), false);
+      }
+    }, []);
+
+    useEffect(() => {
+      if (snapshotTrigger <= 0) return;
+      captureChartSnapshot();
+    }, [snapshotTrigger, captureChartSnapshot]);
+
+    useEffect(() => {
+      if (!snapshotToast) return;
+
+      const timer = window.setTimeout(() => setSnapshotToast(null), 2600);
+      return () => window.clearTimeout(timer);
+    }, [snapshotToast]);
     const prevLastPriceRef = useRef<number | null>(null);
     const draggingAlertIdRef = useRef<string | null>(null);
 
@@ -2243,6 +2412,20 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             className="pointer-events-none absolute top-2.5 left-1/2 z-30 -translate-x-1/2 rounded border px-3 py-1 font-mono text-[11px] text-amber-300 shadow"
           >
             Click on chart to set Price Alert · Esc to cancel
+          </div>
+        )}
+
+        {/* Toast Konfirmasi Snapshot */}
+        {snapshotToast && (
+          <div
+            style={{
+              backgroundColor: theme.uiElevated,
+              borderColor: theme.uiBorder,
+            }}
+            className="absolute bottom-10 left-3 z-30 flex items-center gap-2 rounded border px-3 py-1.5 font-mono text-[11px] text-zinc-100 shadow-lg"
+          >
+            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            <span>{snapshotToast}</span>
           </div>
         )}
 

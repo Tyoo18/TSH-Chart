@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
   BarChart2,
+  Bookmark,
+  Camera,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -16,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   ALL_INDICATOR_CATALOG,
+  getBuiltInIndicatorPresets,
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type { IndicatorCategory, Timeframe } from "../types/market";
@@ -103,6 +107,14 @@ export const Header: React.FC = () => {
     (s) => s.toggleIndicatorVisibility,
   );
 
+  const indicatorPresets = useTerminalStore((s) => s.indicatorPresets);
+  const saveIndicatorPreset = useTerminalStore((s) => s.saveIndicatorPreset);
+  const applyIndicatorPreset = useTerminalStore((s) => s.applyIndicatorPreset);
+  const deleteIndicatorPreset = useTerminalStore(
+    (s) => s.deleteIndicatorPreset,
+  );
+  const requestChartSnapshot = useTerminalStore((s) => s.requestChartSnapshot);
+
   const [symbolModalOpen, setSymbolModalOpen] = useState(false);
   const [tfDropdownOpen, setTfDropdownOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<
@@ -115,6 +127,10 @@ export const Header: React.FC = () => {
   );
   const [indSearch, setIndSearch] = useState("");
   const [chartAreaExpanded, setChartAreaExpanded] = useState(true);
+
+  const [presetInputOpen, setPresetInputOpen] = useState(false);
+  const [presetName, setPresetName] = useState("");
+  const [appliedPresetId, setAppliedPresetId] = useState<string | null>(null);
 
   const tfDropdownRef = useRef<HTMLDivElement | null>(null);
   const indDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -445,6 +461,134 @@ export const Header: React.FC = () => {
                   )}
                 </div>
 
+                {/* Templates */}
+                {!showAddPicker && (
+                  <div
+                    className="mb-2.5 rounded border p-2"
+                    style={{
+                      backgroundColor: theme.uiElevated,
+                      borderColor: theme.uiBorder,
+                    }}
+                  >
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                        <Bookmark className="h-3 w-3" />
+                        Templates
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPresetInputOpen((v) => !v);
+                          setPresetName("");
+                        }}
+                        className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Save Current
+                      </button>
+                    </div>
+
+                    {presetInputOpen && (
+                      <div className="mb-2 flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={presetName}
+                          onChange={(e) => setPresetName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && presetName.trim()) {
+                              const saved = saveIndicatorPreset(presetName);
+                              setPresetInputOpen(false);
+                              setPresetName("");
+                              setAppliedPresetId(saved.id);
+                              window.setTimeout(
+                                () => setAppliedPresetId(null),
+                                1200,
+                              );
+                            } else if (e.key === "Escape") {
+                              setPresetInputOpen(false);
+                            }
+                          }}
+                          placeholder="Preset name (e.g. Scalp 1m)"
+                          autoFocus
+                          className="min-w-0 flex-1 rounded border px-2 py-1 text-[11px] text-zinc-100 outline-none focus:border-zinc-500"
+                          style={{
+                            backgroundColor: theme.uiSurface,
+                            borderColor: theme.uiBorder,
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={!presetName.trim()}
+                          onClick={() => {
+                            if (!presetName.trim()) return;
+                            const saved = saveIndicatorPreset(presetName);
+                            setPresetInputOpen(false);
+                            setPresetName("");
+                            setAppliedPresetId(saved.id);
+                            window.setTimeout(
+                              () => setAppliedPresetId(null),
+                              1200,
+                            );
+                          }}
+                          className="rounded px-2 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+                          style={{ backgroundColor: theme.uiAccent }}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        ...getBuiltInIndicatorPresets(symbol),
+                        ...indicatorPresets,
+                      ].map((preset) => {
+                        const justApplied = appliedPresetId === preset.id;
+                        return (
+                          <div
+                            key={preset.id}
+                            className="group flex items-center rounded border text-[10px] transition-colors hover:border-zinc-500"
+                            style={{
+                              backgroundColor: theme.uiSurface,
+                              borderColor: justApplied
+                                ? theme.uiAccent
+                                : theme.uiBorder,
+                            }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                applyIndicatorPreset(preset.id);
+                                setAppliedPresetId(preset.id);
+                                window.setTimeout(
+                                  () => setAppliedPresetId(null),
+                                  1200,
+                                );
+                              }}
+                              className="flex items-center gap-1 px-2 py-0.5 text-zinc-200 hover:text-white"
+                            >
+                              {justApplied && (
+                                <Check className="h-2.5 w-2.5 text-emerald-400" />
+                              )}
+                              <span>{preset.name}</span>
+                            </button>
+                            {!preset.builtIn && (
+                              <button
+                                type="button"
+                                onClick={() => deleteIndicatorPreset(preset.id)}
+                                title="Delete preset"
+                                className="pr-1.5 text-zinc-500 hover:text-rose-400"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Chart Area 1 Collapsible Pill */}
                 <button
                   type="button"
@@ -676,7 +820,7 @@ export const Header: React.FC = () => {
           </div>
         </div>
 
-        {/* Kanan: Status, Chart Settings & Toggle Sidebar */}
+        {/* Kanan: Status, Snapshot, Chart Settings & Toggle Sidebar */}
         <div className="flex items-center gap-2">
           <div
             className="flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[10px]"
@@ -688,6 +832,19 @@ export const Header: React.FC = () => {
             <span className={`h-1.5 w-1.5 rounded-full ${statusConfig.dot}`} />
             <span className={statusConfig.text}>{statusConfig.label}</span>
           </div>
+
+          <button
+            type="button"
+            onClick={requestChartSnapshot}
+            title="Take Chart Snapshot (.png)"
+            className="flex h-7 w-7 items-center justify-center rounded border text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+            style={{
+              backgroundColor: theme.uiElevated,
+              borderColor: theme.uiBorder,
+            }}
+          >
+            <Camera className="h-3.5 w-3.5" />
+          </button>
 
           <button
             type="button"

@@ -171,6 +171,14 @@ export interface PriceAlert {
   triggeredAt?: number;
 }
 
+export interface IndicatorPreset {
+  id: string;
+  name: string;
+  builtIn?: boolean;
+  createdAt: number;
+  indicators: IndicatorInstance[];
+}
+
 export interface DeltaSettings {
   upColor: string;
   downColor: string;
