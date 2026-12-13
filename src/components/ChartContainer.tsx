@@ -42,7 +42,9 @@ import type {
   FootprintCandle,
   LineStyleType,
   OrderBookSnapshot,
+  PriceAlert,
 } from "../types/market";
+import { playPriceAlertBeep } from "../utils/alertAudio";
 import { FloatingDrawingBar } from "./FloatingDrawingBar";
 import { DrawingSettingsModal } from "./DrawingSettingsModal";
 
@@ -135,7 +137,7 @@ function formatCountdown(remainingSec: number): string {
 }
 
 // ============================================================
-// Blok 1 — Helper & QuickRulerState (di bawah formatCountdown)
+// Blok 1 — Helper & QuickRulerState
 // ============================================================
 interface QuickRulerState {
   startX: number;
@@ -181,6 +183,10 @@ function rulerRgba(hex: string, alpha: number): string {
   const b = parseInt(clean.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
+
+// Konstanta stabil (referensi tidak berubah) untuk menghindari re-render /
+// selector loop di Zustand ketika fallback `[]` dibuat inline.
+const EMPTY_PRICE_ALERTS: PriceAlert[] = [];
 
 export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
   ({ aggregatorRef, onDepthUpdate }) => {
@@ -228,6 +234,28 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const symbolDrawings = useTerminalStore(
       (s) => s.drawingsBySymbol[symbol] ?? EMPTY_DRAWINGS,
     );
+
+    // ============================================================
+    // Blok A — Price Alert State
+    // ============================================================
+    const priceAlerts = useTerminalStore(
+      (s) => s.priceAlertsBySymbol[s.symbol] ?? EMPTY_PRICE_ALERTS,
+    );
+    const isAlertMode = useTerminalStore((s) => s.isAlertMode);
+    const [alertToast, setAlertToast] = useState<{
+      id: string;
+      price: number;
+      direction: "up" | "down";
+    } | null>(null);
+    const prevLastPriceRef = useRef<number | null>(null);
+    const draggingAlertIdRef = useRef<string | null>(null);
+
+    // ============================================================
+    // Blok A.1 — Ref baris alert (untuk update DOM posisi saat pan/zoom)
+    // ============================================================
+    const alertRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+    const priceAlertsRef = useRef<PriceAlert[]>(priceAlerts);
+    priceAlertsRef.current = priceAlerts;
 
     const [settingsDrawingId, setSettingsDrawingId] = useState<string | null>(
       null,
@@ -382,7 +410,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     };
 
     // ============================================================
-    // Blok 2 — State & Ref (menggantikan baris 336–338)
+    // Blok 2 — State & Ref
     // ============================================================
     const [hud, setHud] = useState<HudStats | null>(null);
     const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
@@ -390,6 +418,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const [isScrolledLeft, setIsScrolledLeft] = useState(false);
     const [quickRuler, setQuickRuler] = useState<QuickRulerState | null>(null);
     const quickRulerRef = useRef<QuickRulerState | null>(null);
+
+    // Reset prevLastPriceRef saat symbol berubah
+    useEffect(() => {
+      prevLastPriceRef.current = null;
+    }, [symbol]);
 
     const applyCandleAppearance = useRef(() => {
       const chart = chartRef.current;
@@ -521,15 +554,35 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       oiLineSeries.setData(lineData);
     });
 
+    // ============================================================
+    // Blok B — syncAxisBadgesDom: sync posisi garis alert lewat DOM
+    // ============================================================
     const syncAxisBadgesDom = useRef(() => {
       const series = candleSeriesRef.current;
       const container = containerRef.current;
+      if (!series || !container) {
+        return;
+      }
+
+      // Sync posisi semua baris alert (langsung via DOM, ikut pan/zoom mulus)
+      for (const alert of priceAlertsRef.current) {
+        const rowEl = alertRowRefs.current.get(alert.id);
+        if (!rowEl) continue;
+        const yAlert = series.priceToCoordinate(alert.price);
+        if (yAlert === null || yAlert < 0 || yAlert > container.clientHeight) {
+          rowEl.style.display = "none";
+        } else {
+          rowEl.style.display = "block";
+          rowEl.style.transform = `translate3d(0, ${Math.round(yAlert)}px, 0) translateY(-50%)`;
+        }
+      }
+
       const latest = aggregatorRef.current.getLatestCandle();
       const lastEl = lastBadgeElRef.current;
       const askEl = askBadgeElRef.current;
       const bidEl = bidBadgeElRef.current;
 
-      if (!series || !container || !latest || !lastEl || !askEl || !bidEl) {
+      if (!latest || !lastEl || !askEl || !bidEl) {
         return;
       }
 
@@ -661,6 +714,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       }
     });
 
+    // Sync posisi alert saat list alert berubah (tambah/hapus/trigger/re-arm)
+    useEffect(() => {
+      syncAxisBadgesDom.current();
+    }, [priceAlerts]);
+
     // 1. Setup Chart Instance + Primitives + Drawing Pointer & Keyboard Handlers
     useEffect(() => {
       const el = containerRef.current;
@@ -770,6 +828,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         priceLineStyle: mapLineStyle(initialTheme.priceLineStyle),
       });
 
+      // Bind ref segera setelah series dibuat agar render overlay alert
+      // (yang membaca candleSeriesRef.current) tidak kena undefined.
+      candleSeriesRef.current = candleSeries;
+
       const deltaSeries = chart.addSeries(HistogramSeries, {
         priceScaleId: "delta",
         priceFormat: { type: "volume" },
@@ -818,9 +880,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         syncAxisBadgesDom.current();
       });
 
-      // ============================================================
-      // Blok 3A — subscribeVisibleLogicalRangeChange (baris 767–777)
-      // ============================================================
       chart.timeScale().subscribeVisibleLogicalRangeChange((logicalRange) => {
         applyCandleAppearance.current();
         syncAxisBadgesDom.current();
@@ -866,6 +925,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
       // ============================================================
       // Blok 3B — Pointer, Quick Ruler, Double-Click Scale Reset & Cleanup
+      // + Blok B — Price Alert Interaction
       // ============================================================
       const onPointerDown = (e: PointerEvent) => {
         const isRulerTrigger = e.button === 1 || (e.button === 0 && e.shiftKey);
@@ -921,6 +981,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         const state = useTerminalStore.getState();
         const useMagnet = state.magnetEnabled || e.ctrlKey || e.metaKey;
         const point = resolveChartPoint(cssX, cssY, useMagnet);
+
+        // ============================================================
+        // Blok B.1 — Price Alert Placement (setelah Quick Ruler check)
+        // ============================================================
+        if (state.isAlertMode && point) {
+          state.addPriceAlert(state.symbol, point.price);
+          return;
+        }
 
         // Mode menggambar tool aktif
         if (state.activeTool !== "cursor" && point) {
@@ -979,6 +1047,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
           if (target && !target.locked && !state.lockAllDrawings) {
             setChartPanEnabled(false);
+            // Snapshot history sebelum mulai edit drawing (untuk Undo)
+            state.pushDrawingSnapshot(state.symbol);
             drawingInteractionRef.current = {
               kind: "editing",
               drawingId: hit.drawingId,
@@ -1039,6 +1109,21 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         const state = useTerminalStore.getState();
         const useMagnet = state.magnetEnabled || e.ctrlKey || e.metaKey;
         const interaction = drawingInteractionRef.current;
+
+        // ============================================================
+        // Blok B.2 — Drag Price Alert (update live)
+        // ============================================================
+        if (draggingAlertIdRef.current) {
+          const nextPrice = candleSeries.coordinateToPrice(cssY);
+          if (nextPrice !== null) {
+            state.updatePriceAlertPrice(
+              state.symbol,
+              draggingAlertIdRef.current,
+              Number(nextPrice),
+            );
+          }
+          return;
+        }
 
         if (interaction?.kind === "creating" && draftDrawingRef.current) {
           const point = resolveChartPoint(cssX, cssY, useMagnet);
@@ -1124,8 +1209,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           return;
         }
 
-        // Hover cursor feedback saat mode cursor
-        if (state.activeTool === "cursor") {
+        // Hover cursor feedback saat mode cursor / alert mode
+        if (state.isAlertMode) {
+          el.style.cursor = "crosshair";
+        } else if (state.activeTool === "cursor") {
           const hit = drawingPrimitive.hitTestDrawing(cssX, cssY);
           el.style.cursor = hit ? "pointer" : "crosshair";
         } else {
@@ -1134,6 +1221,15 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       };
 
       const onPointerUp = (e: PointerEvent) => {
+        // ============================================================
+        // Blok B.3 — Reset Drag Price Alert
+        // ============================================================
+        if (draggingAlertIdRef.current) {
+          draggingAlertIdRef.current = null;
+          setChartPanEnabled(true);
+          return;
+        }
+
         if (quickRulerRef.current) {
           quickRulerRef.current = null;
           setQuickRuler(null);
@@ -1178,6 +1274,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         syncAxisBadgesDom.current();
       };
 
+      // ============================================================
+      // Blok C — Keyboard Shortcuts (Undo/Redo/Clone/Esc Alert Mode)
+      // ============================================================
       const onKeyDown = (e: KeyboardEvent) => {
         const target = e.target as HTMLElement | null;
         const isTyping =
@@ -1187,12 +1286,45 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         if (isTyping) return;
 
         const state = useTerminalStore.getState();
+        const mod = e.ctrlKey || e.metaKey;
+
+        if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
+          e.preventDefault();
+          state.undoDrawing(state.symbol);
+          drawingDirtyRef.current = true;
+          return;
+        }
+
+        if (
+          (mod && e.key.toLowerCase() === "y") ||
+          (mod && e.shiftKey && e.key.toLowerCase() === "z")
+        ) {
+          e.preventDefault();
+          state.redoDrawing(state.symbol);
+          drawingDirtyRef.current = true;
+          return;
+        }
+
+        if (mod && e.key.toLowerCase() === "d" && state.selectedDrawingId) {
+          e.preventDefault();
+          state.cloneDrawing(
+            state.symbol,
+            state.selectedDrawingId,
+            state.footprint.tickSize * 6,
+          );
+          drawingDirtyRef.current = true;
+          return;
+        }
 
         if (e.key === "Escape") {
           if (quickRulerRef.current) {
             quickRulerRef.current = null;
             setQuickRuler(null);
             setChartPanEnabled(true);
+            return;
+          }
+          if (state.isAlertMode) {
+            state.setAlertMode(false);
             return;
           }
           if (draftDrawingRef.current) {
@@ -1289,6 +1421,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
       return () => {
         quickRulerRef.current = null;
+        draggingAlertIdRef.current = null;
         el.removeEventListener("pointerdown", onPointerDown);
         el.removeEventListener("wheel", onWheel);
         el.removeEventListener("dblclick", onDoubleClick);
@@ -1393,7 +1526,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       activeTool,
     ]);
 
-    // 4. Toggle visibilitas sub-pane (Delta Histogram, Open Interest, Footprint Table margin)
+    // 4. Toggle visibilitas sub-pane
     useEffect(() => {
       const chart = chartRef.current;
       const deltaSeries = deltaSeriesRef.current;
@@ -1477,6 +1610,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       drawingInteractionRef.current = null;
       lastSeriesTimeRef.current = 0;
       lastHudSigRef.current = "";
+      prevLastPriceRef.current = null;
       setHud(null);
 
       chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
@@ -1499,8 +1633,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           syncHud.current();
         }
 
-        // Roll candle baru tepat di boundary server time (00:00 candle baru
-        // langsung muncul tanpa menunggu trade pertama).
         const serverNowMs = streamRef.current?.getServerNowMs() ?? Date.now();
         const rolled = aggregatorRef.current.ensureCurrentBucket(serverNowMs);
         if (rolled) {
@@ -1711,6 +1843,37 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                       : hexToRgba(dl.downColor, alpha),
                 })),
               );
+            }
+          }
+
+          // ============================================================
+          // Blok D — Deteksi Touch/Crossing Price Alert
+          // ============================================================
+          const currPrice = trade.price;
+          const prevPrice = prevLastPriceRef.current;
+          prevLastPriceRef.current = currPrice;
+
+          if (prevPrice !== null) {
+            const storeState = useTerminalStore.getState();
+            const symAlerts =
+              storeState.priceAlertsBySymbol[storeState.symbol] ?? [];
+            for (const alert of symAlerts) {
+              if (alert.triggered) continue;
+              const crossedUp =
+                prevPrice < alert.price && currPrice >= alert.price;
+              const crossedDown =
+                prevPrice > alert.price && currPrice <= alert.price;
+              const touchedExact = currPrice === alert.price;
+
+              if (crossedUp || crossedDown || touchedExact) {
+                storeState.markPriceAlertTriggered(storeState.symbol, alert.id);
+                playPriceAlertBeep();
+                setAlertToast({
+                  id: alert.id,
+                  price: alert.price,
+                  direction: currPrice >= prevPrice ? "up" : "down",
+                });
+              }
             }
           }
 
@@ -1973,7 +2136,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         </div>
 
         {/* ============================================================ */}
-        {/* Blok 4 — Overlay Quick Ruler (Shift + Drag / Middle-Click Drag) */}
+        {/* Blok 4 — Overlay Quick Ruler */}
         {/* ============================================================ */}
         {quickRuler &&
           (() => {
@@ -2065,6 +2228,165 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
               </div>
             );
           })()}
+
+        {/* ============================================================ */}
+        {/* Blok E — Banner Mode Alert, Toast, & Garis Price Alert */}
+        {/* ============================================================ */}
+
+        {/* Banner Mode Penempatan Alert */}
+        {isAlertMode && (
+          <div
+            style={{
+              backgroundColor: theme.uiElevated,
+              borderColor: theme.uiBorder,
+            }}
+            className="pointer-events-none absolute top-2.5 left-1/2 z-30 -translate-x-1/2 rounded border px-3 py-1 font-mono text-[11px] text-amber-300 shadow"
+          >
+            Click on chart to set Price Alert · Esc to cancel
+          </div>
+        )}
+
+        {/* Toast Notifikasi Saat Alert Terpicu */}
+        {alertToast && (
+          <div
+            style={{
+              backgroundColor: theme.uiElevated,
+              borderColor: theme.uiBorder,
+            }}
+            className="absolute bottom-10 left-3 z-30 flex items-center gap-2 rounded border px-3 py-1.5 font-mono text-[11px] text-zinc-100 shadow-lg"
+          >
+            <span className="h-2 w-2 rounded-full bg-amber-400" />
+            <span>
+              Alert triggered @{" "}
+              <strong className="text-amber-300">
+                {alertToast.price.toFixed(
+                  Math.max(
+                    0,
+                    Math.min(
+                      8,
+                      Math.round(
+                        -Math.log10(
+                          useTerminalStore.getState().footprint.tickSize ||
+                            0.01,
+                        ),
+                      ),
+                    ),
+                  ),
+                )}
+              </strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => setAlertToast(null)}
+              className="ml-1 text-zinc-400 hover:text-zinc-100"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {/* Garis Horizontal Price Alert (posisi di-update via DOM oleh syncAxisBadgesDom) */}
+        {priceAlerts.length > 0 && (
+          <div className="pointer-events-none absolute inset-0 z-15 overflow-hidden">
+            {priceAlerts.map((alert: PriceAlert) => {
+              const tickSize = useTerminalStore.getState().footprint.tickSize;
+              const decimals = Math.max(
+                0,
+                Math.min(8, Math.round(-Math.log10(tickSize || 0.01))),
+              );
+
+              return (
+                <div
+                  key={alert.id}
+                  ref={(node) => {
+                    if (node) {
+                      alertRowRefs.current.set(alert.id, node);
+                      const initialY =
+                        candleSeriesRef.current?.priceToCoordinate(alert.price);
+                      if (
+                        initialY !== null &&
+                        initialY !== undefined &&
+                        initialY >= 0
+                      ) {
+                        node.style.display = "block";
+                        node.style.transform = `translate3d(0, ${Math.round(initialY)}px, 0) translateY(-50%)`;
+                      }
+                    } else {
+                      alertRowRefs.current.delete(alert.id);
+                    }
+                  }}
+                  style={{ top: 0, display: "none" }}
+                  className="absolute right-19.5 left-0 will-change-transform"
+                >
+                  <div
+                    className={`w-full border-t border-dashed ${
+                      alert.triggered
+                        ? "border-zinc-500/70"
+                        : "border-amber-400/85"
+                    }`}
+                  />
+                  <div
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      draggingAlertIdRef.current = alert.id;
+                      chartRef.current?.applyOptions({
+                        handleScroll: { pressedMouseMove: false },
+                      });
+                    }}
+                    style={{
+                      backgroundColor: theme.uiElevated,
+                      borderColor: alert.triggered ? theme.uiBorder : "#f59e0b",
+                    }}
+                    className="pointer-events-auto absolute top-1/2 right-2 flex -translate-y-1/2 cursor-ns-resize items-center gap-1.5 rounded border px-1.5 py-0.5 font-mono text-[10px] shadow"
+                  >
+                    <span
+                      className={
+                        alert.triggered ? "text-zinc-400" : "text-amber-300"
+                      }
+                    >
+                      {alert.triggered ? "Triggered" : "Alert"}{" "}
+                      {alert.price.toFixed(decimals)}
+                    </span>
+                    {alert.triggered && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          useTerminalStore
+                            .getState()
+                            .resetPriceAlert(
+                              useTerminalStore.getState().symbol,
+                              alert.id,
+                            );
+                        }}
+                        title="Re-arm alert"
+                        className="text-zinc-400 hover:text-amber-300"
+                      >
+                        ↺
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        useTerminalStore
+                          .getState()
+                          .removePriceAlert(
+                            useTerminalStore.getState().symbol,
+                            alert.id,
+                          );
+                      }}
+                      title="Remove alert"
+                      className="text-zinc-400 hover:text-rose-400"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Tombol Jump to Latest (>>) */}
         {isScrolledLeft && (

@@ -1,5 +1,13 @@
 import React from "react";
-import { Lock, Minus, Plus, Settings, Trash2, Unlock } from "lucide-react";
+import {
+  Copy,
+  Lock,
+  Minus,
+  Plus,
+  Settings,
+  Trash2,
+  Unlock,
+} from "lucide-react";
 import { EMPTY_DRAWINGS, useTerminalStore } from "../store/useTerminalStore";
 import type {
   DrawingObject,
@@ -43,8 +51,10 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
     (s) => s.drawingsBySymbol[symbol] ?? EMPTY_DRAWINGS,
   );
 
+  const tickSize = useTerminalStore((s) => s.footprint.tickSize);
   const updateDrawing = useTerminalStore((s) => s.updateDrawing);
   const removeDrawing = useTerminalStore((s) => s.removeDrawing);
+  const cloneDrawing = useTerminalStore((s) => s.cloneDrawing);
 
   if (!selectedDrawingId || hideAllDrawings) return null;
 
@@ -250,6 +260,16 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
       )}
 
       <div className="h-4 w-px" style={{ backgroundColor: theme.uiBorder }} />
+
+      {/* Clone Drawing */}
+      <button
+        type="button"
+        onClick={() => cloneDrawing(symbol, drawing.id, tickSize * 6)}
+        title="Clone Drawing (Ctrl+D)"
+        className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+      >
+        <Copy className="h-3.5 w-3.5" />
+      </button>
 
       {/* Settings Modal Trigger */}
       <button

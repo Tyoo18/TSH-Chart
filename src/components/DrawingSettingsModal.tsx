@@ -14,6 +14,7 @@ import type {
   VolumeProfileDisplayMode,
   VwapSource,
 } from "../types/market";
+import { NumericInput } from "./NumericInput";
 import { TvColorPicker } from "./TvColorPicker";
 
 interface DrawingSettingsModalProps {
@@ -320,19 +321,13 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   Step: {stepPrice} / row
                 </div>
               </div>
-              <input
-                type="number"
+              <NumericInput
+                integer
                 min={1}
                 max={5000}
                 disabled={drawing.locked}
                 value={rows}
-                onChange={(e) => {
-                  const next = Math.max(
-                    1,
-                    Math.min(5000, Math.round(Number(e.target.value) || 1)),
-                  );
-                  patch({ vpTicksPerRow: next });
-                }}
+                onChange={(next) => patch({ vpTicksPerRow: next })}
                 className="w-24 rounded border px-2 py-1 text-right font-mono text-xs text-zinc-100 outline-none focus:border-[#2962ff]"
                 style={{
                   backgroundColor: theme.uiElevated,
@@ -833,14 +828,13 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             <label className="mb-1 block text-[11px] text-zinc-400">
               Entry Price
             </label>
-            <input
-              type="number"
-              step="any"
+            {/* Entry Price */}
+            <NumericInput
+              min={0.00000001}
               disabled={drawing.locked}
               value={entryPrice}
-              onChange={(e) => {
-                const nextEntry = Number(e.target.value);
-                if (!Number.isFinite(nextEntry) || nextEntry <= 0) return;
+              onChange={(nextEntry) => {
+                if (nextEntry <= 0) return;
                 const nextPoints = drawing.points.map((p, idx) =>
                   idx === 0 ? { ...p, price: nextEntry } : { ...p },
                 );
@@ -858,14 +852,13 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             <label className="mb-1 block text-[11px] text-emerald-400">
               Take Profit
             </label>
-            <input
-              type="number"
-              step="any"
+            {/* Target Price (TP) */}
+            <NumericInput
+              min={0.00000001}
               disabled={drawing.locked}
               value={targetPrice}
-              onChange={(e) => {
-                const nextTp = Number(e.target.value);
-                if (!Number.isFinite(nextTp) || nextTp <= 0) return;
+              onChange={(nextTp) => {
+                if (nextTp <= 0) return;
                 patch({ targetPrice: nextTp });
               }}
               className="w-full rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none focus:border-[#2962ff]"
@@ -880,14 +873,13 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             <label className="mb-1 block text-[11px] text-rose-400">
               Stop Loss
             </label>
-            <input
-              type="number"
-              step="any"
+            {/* Stop Price (SL) */}
+            <NumericInput
+              min={0.00000001}
               disabled={drawing.locked}
               value={stopPrice}
-              onChange={(e) => {
-                const nextSl = Number(e.target.value);
-                if (!Number.isFinite(nextSl) || nextSl <= 0) return;
+              onChange={(nextSl) => {
+                if (nextSl <= 0) return;
                 patch({ stopPrice: nextSl });
               }}
               className="w-full rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none focus:border-[#2962ff]"
@@ -904,20 +896,15 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             <label className="mb-1 block text-[11px] text-zinc-400">
               Account Size (USDT)
             </label>
-            <input
-              type="number"
+            {/* Account Size (opsional) */}
+            <NumericInput
+              allowEmpty
               min={0}
-              step="any"
               placeholder="e.g. 1000"
               disabled={drawing.locked}
-              value={drawing.accountSize ?? ""}
-              onChange={(e) => {
-                const raw = e.target.value;
-                patch({
-                  accountSize:
-                    raw === "" ? undefined : Math.max(0, Number(raw)),
-                });
-              }}
+              value={drawing.accountSize ?? Number.NaN}
+              onChange={(next) => patch({ accountSize: Math.max(0, next) })}
+              onClear={() => patch({ accountSize: undefined })}
               className="w-full rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none focus:border-[#2962ff]"
               style={{
                 backgroundColor: theme.uiElevated,
@@ -930,20 +917,16 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             <label className="mb-1 block text-[11px] text-zinc-400">
               Risk per Trade (%)
             </label>
-            <input
-              type="number"
+            {/* Risk % (opsional) */}
+            <NumericInput
+              allowEmpty
               min={0}
               max={100}
-              step="0.1"
               placeholder="e.g. 1.0"
               disabled={drawing.locked}
-              value={drawing.riskPct ?? ""}
-              onChange={(e) => {
-                const raw = e.target.value;
-                patch({
-                  riskPct: raw === "" ? undefined : Math.max(0, Number(raw)),
-                });
-              }}
+              value={drawing.riskPct ?? Number.NaN}
+              onChange={(next) => patch({ riskPct: Math.max(0, next) })}
+              onClear={() => patch({ riskPct: undefined })}
               className="w-full rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none focus:border-[#2962ff]"
               style={{
                 backgroundColor: theme.uiElevated,
@@ -1182,14 +1165,12 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 <label className="mb-1 block text-[10px] text-zinc-400">
                   Price
                 </label>
-                <input
-                  type="number"
-                  step="any"
+                <NumericInput
+                  min={0.00000001}
                   disabled={drawing.locked}
                   value={pt.price}
-                  onChange={(e) => {
-                    const nextPrice = Number(e.target.value);
-                    if (!Number.isFinite(nextPrice) || nextPrice <= 0) return;
+                  onChange={(nextPrice) => {
+                    if (nextPrice <= 0) return;
                     const nextPts = drawing.points.map((item, i) =>
                       i === idx ? { ...item, price: nextPrice } : { ...item },
                     );

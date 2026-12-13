@@ -1,5 +1,16 @@
 import React from "react";
-import { Eye, EyeOff, Lock, Magnet, Pin, Trash2, Unlock } from "lucide-react";
+import {
+  BellPlus,
+  Eye,
+  EyeOff,
+  Lock,
+  Magnet,
+  Pin,
+  Redo2,
+  Trash2,
+  Undo2,
+  Unlock,
+} from "lucide-react";
 import { EMPTY_DRAWINGS, useTerminalStore } from "../store/useTerminalStore";
 import type { DrawingToolId } from "../types/market";
 
@@ -240,6 +251,16 @@ export const LeftDrawingToolbar: React.FC = () => {
   const toggleLockAllDrawings = useTerminalStore(
     (s) => s.toggleLockAllDrawings,
   );
+  const isAlertMode = useTerminalStore((s) => s.isAlertMode);
+  const canUndo = useTerminalStore(
+    (s) => (s.drawingHistoryBySymbol[symbol]?.past.length ?? 0) > 0,
+  );
+  const canRedo = useTerminalStore(
+    (s) => (s.drawingHistoryBySymbol[symbol]?.future.length ?? 0) > 0,
+  );
+  const toggleAlertMode = useTerminalStore((s) => s.toggleAlertMode);
+  const undoDrawing = useTerminalStore((s) => s.undoDrawing);
+  const redoDrawing = useTerminalStore((s) => s.redoDrawing);
   const clearDrawingsForSymbol = useTerminalStore(
     (s) => s.clearDrawingsForSymbol,
   );
@@ -286,6 +307,31 @@ export const LeftDrawingToolbar: React.FC = () => {
             </React.Fragment>
           );
         })}
+
+        {/* Price Alert Placement Tool */}
+        <div
+          className="my-0.5 h-px w-5"
+          style={{ backgroundColor: theme.uiBorder }}
+        />
+        <button
+          type="button"
+          onClick={toggleAlertMode}
+          title={
+            isAlertMode
+              ? "Click on chart to place Price Alert (Esc to cancel)"
+              : "Add Price Alert on Chart"
+          }
+          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+            isAlertMode
+              ? "text-amber-300"
+              : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+          }`}
+          style={
+            isAlertMode ? { backgroundColor: theme.uiElevated } : undefined
+          }
+        >
+          <BellPlus className="h-4 w-4" />
+        </button>
       </div>
 
       {/* Bottom Utility Controls */}
@@ -294,6 +340,34 @@ export const LeftDrawingToolbar: React.FC = () => {
           className="my-0.5 h-px w-5"
           style={{ backgroundColor: theme.uiBorder }}
         />
+
+        <button
+          type="button"
+          disabled={!canUndo}
+          onClick={() => undoDrawing(symbol)}
+          title="Undo Drawing (Ctrl+Z)"
+          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+            !canUndo
+              ? "cursor-not-allowed text-zinc-600"
+              : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+          }`}
+        >
+          <Undo2 className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          disabled={!canRedo}
+          onClick={() => redoDrawing(symbol)}
+          title="Redo Drawing (Ctrl+Y)"
+          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+            !canRedo
+              ? "cursor-not-allowed text-zinc-600"
+              : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+          }`}
+        >
+          <Redo2 className="h-3.5 w-3.5" />
+        </button>
 
         <button
           type="button"

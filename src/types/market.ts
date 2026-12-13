@@ -161,6 +161,16 @@ export interface DrawingObject {
   std2Color?: string;
 }
 
+export interface PriceAlert {
+  id: string;
+  symbol: PairSymbol;
+  price: number;
+  note?: string;
+  triggered: boolean;
+  createdAt: number;
+  triggeredAt?: number;
+}
+
 export interface DeltaSettings {
   upColor: string;
   downColor: string;

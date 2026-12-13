@@ -16,6 +16,7 @@ import type {
   LiquidationsSettings,
   OpenInterestSettings,
   PairSymbol,
+  PriceAlert,
   Timeframe,
   VolumeProfileSettings,
   VwapSettings,
@@ -164,6 +165,21 @@ const DRAWINGS_STORAGE_KEY = "tsh-chart-drawings-v1";
 const LAYOUT_STORAGE_KEY = "tsh-chart-layout-v1";
 const DOM_THRESHOLD_STORAGE_KEY = "tsh-chart-dom-threshold-v1";
 const BIG_TRADES_MAP_STORAGE_KEY = "tsh-chart-bigtrades-map-v1";
+const PRICE_ALERTS_STORAGE_KEY = "tsh-chart-alerts-v1";
+const MAX_DRAWING_HISTORY = 40;
+
+interface DrawingHistoryStack {
+  past: DrawingObject[][];
+  future: DrawingObject[][];
+}
+
+function cloneDrawingList(list: DrawingObject[]): DrawingObject[] {
+  return list.map((d) => ({
+    ...d,
+    points: d.points.map((p) => ({ ...p })),
+    fibLevels: d.fibLevels ? [...d.fibLevels] : undefined,
+  }));
+}
 
 export interface SymbolBigTradesFilter {
   filterMin: number;
@@ -768,6 +784,11 @@ interface TerminalState {
   lockAllDrawings: boolean;
   selectedDrawingId: string | null;
   drawingsBySymbol: Record<string, DrawingObject[]>;
+  drawingHistoryBySymbol: Record<string, DrawingHistoryStack>;
+
+  // Phase 4B: Price Alerts
+  isAlertMode: boolean;
+  priceAlertsBySymbol: Record<string, PriceAlert[]>;
 
   setSymbol: (symbol: PairSymbol, referencePrice?: number) => void;
   setTimeframe: (timeframe: Timeframe) => void;
@@ -823,6 +844,7 @@ interface TerminalState {
   toggleHideAllDrawings: () => void;
   toggleLockAllDrawings: () => void;
   selectDrawing: (id: string | null) => void;
+  pushDrawingSnapshot: (symbol: string) => void;
   addDrawing: (drawing: DrawingObject) => void;
   updateDrawing: (
     symbol: string,
@@ -831,6 +853,19 @@ interface TerminalState {
   ) => void;
   removeDrawing: (symbol: string, id: string) => void;
   clearDrawingsForSymbol: (symbol: string) => void;
+  cloneDrawing: (symbol: string, id: string, priceOffset?: number) => void;
+  undoDrawing: (symbol: string) => void;
+  redoDrawing: (symbol: string) => void;
+
+  // Price Alert Actions
+  setAlertMode: (enabled: boolean) => void;
+  toggleAlertMode: () => void;
+  addPriceAlert: (symbol: string, price: number, note?: string) => PriceAlert;
+  updatePriceAlertPrice: (symbol: string, id: string, price: number) => void;
+  markPriceAlertTriggered: (symbol: string, id: string) => void;
+  resetPriceAlert: (symbol: string, id: string) => void;
+  removePriceAlert: (symbol: string, id: string) => void;
+  clearPriceAlertsForSymbol: (symbol: string) => void;
 }
 
 const INITIAL_SYMBOL = "XAUUSDT";
@@ -1073,6 +1108,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     DRAWINGS_STORAGE_KEY,
     {},
   ),
+  drawingHistoryBySymbol: {},
+  isAlertMode: false,
+  priceAlertsBySymbol: loadJson<Record<string, PriceAlert[]>>(
+    PRICE_ALERTS_STORAGE_KEY,
+    {},
+  ),
 
   setSymbol: (rawSymbol, referencePrice) =>
     set((s) => {
@@ -1185,6 +1226,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         domVolumeThresholdBySymbol: nextDomThresholdMap,
         selectedDrawingId: null,
         activeTool: "cursor",
+        isAlertMode: false,
       };
     }),
 
@@ -1695,6 +1737,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   setActiveTool: (activeTool) =>
     set({
       activeTool,
+      isAlertMode: false,
       selectedDrawingId: activeTool === "cursor" ? undefined : null,
     }),
   toggleMagnet: () => set((s) => ({ magnetEnabled: !s.magnetEnabled })),
@@ -1706,18 +1749,50 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     set((s) => ({ lockAllDrawings: !s.lockAllDrawings })),
   selectDrawing: (selectedDrawingId) => set({ selectedDrawingId }),
 
+  pushDrawingSnapshot: (rawSym) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const current = cloneDrawingList(s.drawingsBySymbol[sym] ?? []);
+      const prevHist = s.drawingHistoryBySymbol[sym] ?? {
+        past: [],
+        future: [],
+      };
+      return {
+        drawingHistoryBySymbol: {
+          ...s.drawingHistoryBySymbol,
+          [sym]: {
+            past: [...prevHist.past.slice(-(MAX_DRAWING_HISTORY - 1)), current],
+            future: [],
+          },
+        },
+      };
+    }),
+
   addDrawing: (drawing) =>
     set((s) => {
       const sym = drawing.symbol.toUpperCase();
       const existing = s.drawingsBySymbol[sym] ?? [];
+      const prevHist = s.drawingHistoryBySymbol[sym] ?? {
+        past: [],
+        future: [],
+      };
       const nextBySym = {
         ...s.drawingsBySymbol,
         [sym]: [...existing, drawing],
       };
-      console.log("[Drawing] Added:", drawing.type, drawing.id, sym);
       saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
       return {
         drawingsBySymbol: nextBySym,
+        drawingHistoryBySymbol: {
+          ...s.drawingHistoryBySymbol,
+          [sym]: {
+            past: [
+              ...prevHist.past.slice(-(MAX_DRAWING_HISTORY - 1)),
+              cloneDrawingList(existing),
+            ],
+            future: [],
+          },
+        },
         selectedDrawingId: drawing.id,
         activeTool: s.stayInDrawingMode ? s.activeTool : "cursor",
       };
@@ -1742,15 +1817,29 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     set((s) => {
       const sym = rawSym.toUpperCase();
       const existing = s.drawingsBySymbol[sym] ?? [];
+      if (!existing.some((d) => d.id === id)) return s;
+      const prevHist = s.drawingHistoryBySymbol[sym] ?? {
+        past: [],
+        future: [],
+      };
       const nextList = existing.filter((d) => d.id !== id);
       const nextBySym = {
         ...s.drawingsBySymbol,
         [sym]: nextList,
       };
-      console.log("[Drawing] Removed:", id, sym);
       saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
       return {
         drawingsBySymbol: nextBySym,
+        drawingHistoryBySymbol: {
+          ...s.drawingHistoryBySymbol,
+          [sym]: {
+            past: [
+              ...prevHist.past.slice(-(MAX_DRAWING_HISTORY - 1)),
+              cloneDrawingList(existing),
+            ],
+            future: [],
+          },
+        },
         selectedDrawingId:
           s.selectedDrawingId === id ? null : s.selectedDrawingId,
       };
@@ -1759,15 +1848,250 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   clearDrawingsForSymbol: (rawSym) =>
     set((s) => {
       const sym = rawSym.toUpperCase();
+      const existing = s.drawingsBySymbol[sym] ?? [];
+      if (existing.length === 0) return s;
+      const prevHist = s.drawingHistoryBySymbol[sym] ?? {
+        past: [],
+        future: [],
+      };
       const nextBySym = {
         ...s.drawingsBySymbol,
         [sym]: [],
       };
-      console.log("[Drawing] Cleared all for:", sym);
       saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
       return {
         drawingsBySymbol: nextBySym,
+        drawingHistoryBySymbol: {
+          ...s.drawingHistoryBySymbol,
+          [sym]: {
+            past: [
+              ...prevHist.past.slice(-(MAX_DRAWING_HISTORY - 1)),
+              cloneDrawingList(existing),
+            ],
+            future: [],
+          },
+        },
         selectedDrawingId: null,
       };
+    }),
+
+  cloneDrawing: (rawSym, id, priceOffset = 0) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const existing = s.drawingsBySymbol[sym] ?? [];
+      const source = existing.find((d) => d.id === id);
+      if (!source) return s;
+
+      const prevHist = s.drawingHistoryBySymbol[sym] ?? {
+        past: [],
+        future: [],
+      };
+      const cloned: DrawingObject = {
+        ...source,
+        id: `drw-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        locked: false,
+        points: source.points.map((p) => ({
+          time: p.time,
+          price: p.price + priceOffset,
+        })),
+        fibLevels: source.fibLevels ? [...source.fibLevels] : undefined,
+        stopPrice:
+          source.stopPrice !== undefined
+            ? source.stopPrice + priceOffset
+            : undefined,
+        targetPrice:
+          source.targetPrice !== undefined
+            ? source.targetPrice + priceOffset
+            : undefined,
+      };
+
+      const nextBySym = {
+        ...s.drawingsBySymbol,
+        [sym]: [...existing, cloned],
+      };
+      saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
+      return {
+        drawingsBySymbol: nextBySym,
+        drawingHistoryBySymbol: {
+          ...s.drawingHistoryBySymbol,
+          [sym]: {
+            past: [
+              ...prevHist.past.slice(-(MAX_DRAWING_HISTORY - 1)),
+              cloneDrawingList(existing),
+            ],
+            future: [],
+          },
+        },
+        selectedDrawingId: cloned.id,
+      };
+    }),
+
+  undoDrawing: (rawSym) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const hist = s.drawingHistoryBySymbol[sym];
+      if (!hist || hist.past.length === 0) return s;
+
+      const current = cloneDrawingList(s.drawingsBySymbol[sym] ?? []);
+      const previous = cloneDrawingList(hist.past[hist.past.length - 1]);
+      const nextPast = hist.past.slice(0, -1);
+      const nextFuture = [
+        ...hist.future.slice(-(MAX_DRAWING_HISTORY - 1)),
+        current,
+      ];
+
+      const nextBySym = {
+        ...s.drawingsBySymbol,
+        [sym]: previous,
+      };
+      saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
+      return {
+        drawingsBySymbol: nextBySym,
+        drawingHistoryBySymbol: {
+          ...s.drawingHistoryBySymbol,
+          [sym]: { past: nextPast, future: nextFuture },
+        },
+        selectedDrawingId: previous.some((d) => d.id === s.selectedDrawingId)
+          ? s.selectedDrawingId
+          : null,
+      };
+    }),
+
+  redoDrawing: (rawSym) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const hist = s.drawingHistoryBySymbol[sym];
+      if (!hist || hist.future.length === 0) return s;
+
+      const current = cloneDrawingList(s.drawingsBySymbol[sym] ?? []);
+      const nextState = cloneDrawingList(hist.future[hist.future.length - 1]);
+      const nextFuture = hist.future.slice(0, -1);
+      const nextPast = [
+        ...hist.past.slice(-(MAX_DRAWING_HISTORY - 1)),
+        current,
+      ];
+
+      const nextBySym = {
+        ...s.drawingsBySymbol,
+        [sym]: nextState,
+      };
+      saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
+      return {
+        drawingsBySymbol: nextBySym,
+        drawingHistoryBySymbol: {
+          ...s.drawingHistoryBySymbol,
+          [sym]: { past: nextPast, future: nextFuture },
+        },
+        selectedDrawingId: nextState.some((d) => d.id === s.selectedDrawingId)
+          ? s.selectedDrawingId
+          : null,
+      };
+    }),
+
+  setAlertMode: (isAlertMode) =>
+    set((s) => ({
+      isAlertMode,
+      activeTool: isAlertMode ? "cursor" : s.activeTool,
+    })),
+
+  toggleAlertMode: () =>
+    set((s) => {
+      const next = !s.isAlertMode;
+      return {
+        isAlertMode: next,
+        activeTool: next ? "cursor" : s.activeTool,
+      };
+    }),
+
+  addPriceAlert: (rawSym, price, note) => {
+    const sym = rawSym.toUpperCase();
+    const alert: PriceAlert = {
+      id: `alt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      symbol: sym,
+      price,
+      note,
+      triggered: false,
+      createdAt: Date.now(),
+    };
+    set((s) => {
+      const existing = s.priceAlertsBySymbol[sym] ?? [];
+      const nextBySym = {
+        ...s.priceAlertsBySymbol,
+        [sym]: [...existing, alert],
+      };
+      saveJson(PRICE_ALERTS_STORAGE_KEY, nextBySym);
+      return {
+        priceAlertsBySymbol: nextBySym,
+        isAlertMode: false,
+      };
+    });
+    return alert;
+  },
+
+  updatePriceAlertPrice: (rawSym, id, price) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const existing = s.priceAlertsBySymbol[sym] ?? [];
+      const nextBySym = {
+        ...s.priceAlertsBySymbol,
+        [sym]: existing.map((a) =>
+          a.id === id
+            ? { ...a, price, triggered: false, triggeredAt: undefined }
+            : a,
+        ),
+      };
+      saveJson(PRICE_ALERTS_STORAGE_KEY, nextBySym);
+      return { priceAlertsBySymbol: nextBySym };
+    }),
+
+  markPriceAlertTriggered: (rawSym, id) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const existing = s.priceAlertsBySymbol[sym] ?? [];
+      const nextBySym = {
+        ...s.priceAlertsBySymbol,
+        [sym]: existing.map((a) =>
+          a.id === id ? { ...a, triggered: true, triggeredAt: Date.now() } : a,
+        ),
+      };
+      saveJson(PRICE_ALERTS_STORAGE_KEY, nextBySym);
+      return { priceAlertsBySymbol: nextBySym };
+    }),
+
+  resetPriceAlert: (rawSym, id) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const existing = s.priceAlertsBySymbol[sym] ?? [];
+      const nextBySym = {
+        ...s.priceAlertsBySymbol,
+        [sym]: existing.map((a) =>
+          a.id === id ? { ...a, triggered: false, triggeredAt: undefined } : a,
+        ),
+      };
+      saveJson(PRICE_ALERTS_STORAGE_KEY, nextBySym);
+      return { priceAlertsBySymbol: nextBySym };
+    }),
+
+  removePriceAlert: (rawSym, id) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const existing = s.priceAlertsBySymbol[sym] ?? [];
+      const nextBySym = {
+        ...s.priceAlertsBySymbol,
+        [sym]: existing.filter((a) => a.id !== id),
+      };
+      saveJson(PRICE_ALERTS_STORAGE_KEY, nextBySym);
+      return { priceAlertsBySymbol: nextBySym };
+    }),
+
+  clearPriceAlertsForSymbol: (rawSym) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const nextBySym = {
+        ...s.priceAlertsBySymbol,
+        [sym]: [],
+      };
+      saveJson(PRICE_ALERTS_STORAGE_KEY, nextBySym);
+      return { priceAlertsBySymbol: nextBySym };
     }),
 }));

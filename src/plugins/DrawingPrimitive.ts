@@ -12,6 +12,7 @@ import type {
 import {
   getIndependentVpBins,
   getSymbolBaseTick,
+  getVpDataRevision,
   subscribeVpRevision,
 } from "../core/BinanceStream";
 import { CandleAggregator, TIMEFRAME_SECONDS } from "../core/CandleAggregator";
@@ -233,6 +234,61 @@ function computeVolumeProfileRange(
     maxSideVol,
     maxAbsDelta,
   };
+}
+
+// ============================================================
+// Blok A — Cache VP Range (FRVP & AVP) supaya tidak hitung ulang 60fps
+// ============================================================
+type ComputedVpRange = ReturnType<typeof computeVolumeProfileRange>;
+
+interface VpRangeCacheEntry {
+  revision: number;
+  computedAt: number;
+  profile: ComputedVpRange;
+}
+
+const drawingVpRangeCache = new Map<string, VpRangeCacheEntry>();
+
+function getCachedVolumeProfileRange(
+  symbol: string,
+  startMs: number,
+  endMs: number,
+  stepSize: number,
+  valueAreaPct: number,
+  isLiveAnchor: boolean,
+): ComputedVpRange {
+  const key = `${symbol}|${startMs}|${isLiveAnchor ? "live" : endMs}|${stepSize}|${valueAreaPct}`;
+  const rev = getVpDataRevision(symbol);
+  const now = performance.now();
+  const cached = drawingVpRangeCache.get(key);
+
+  if (cached && cached.revision === rev) {
+    if (!isLiveAnchor || now - cached.computedAt < 250) {
+      return cached.profile;
+    }
+  }
+
+  const profile = computeVolumeProfileRange(
+    symbol,
+    startMs,
+    endMs,
+    stepSize,
+    valueAreaPct,
+  );
+
+  if (drawingVpRangeCache.size > 64) {
+    const oldestKey = drawingVpRangeCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      drawingVpRangeCache.delete(oldestKey);
+    }
+  }
+
+  drawingVpRangeCache.set(key, {
+    revision: rev,
+    computedAt: now,
+    profile,
+  });
+  return profile;
 }
 
 export function resolvePositionLevels(
@@ -630,7 +686,10 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             return { drawingId: d.id, handleIndex: "body" };
           }
         }
-      } else if (d.type === "rect" || d.type === "frvp") {
+      } else if (d.type === "rect") {
+        // ============================================================
+        // Blok B — frvp dipisah dari rect
+        // ============================================================
         if (d.points.length >= 2) {
           const x0 = this.timeToCssX(d.points[0].time);
           const y0 = this.priceToCssY(d.points[0].price);
@@ -648,6 +707,60 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
               cssY <= bottom
             ) {
               return { drawingId: d.id, handleIndex: "body" };
+            }
+          }
+        }
+      } else if (d.type === "frvp") {
+        if (d.points.length >= 2) {
+          const x0 = this.timeToCssX(d.points[0].time);
+          const x1 = this.timeToCssX(d.points[1].time);
+          if (x0 !== null && x1 !== null) {
+            const left = Math.min(x0, x1);
+            const right = Math.max(Math.max(x0, x1), left + 32);
+
+            if (
+              Math.abs(cssX - left) <= bodyThreshold ||
+              Math.abs(cssX - right) <= bodyThreshold
+            ) {
+              return { drawingId: d.id, handleIndex: "body" };
+            }
+
+            if (cssX >= left - bodyThreshold && cssX <= right + bodyThreshold) {
+              const y0 = this.priceToCssY(d.points[0].price);
+              const y1 = this.priceToCssY(d.points[1].price);
+              if (y0 !== null && y1 !== null) {
+                const top = Math.min(y0, y1) - bodyThreshold;
+                const bottom = Math.max(y0, y1) + bodyThreshold;
+                if (cssY >= top && cssY <= bottom) {
+                  return { drawingId: d.id, handleIndex: "body" };
+                }
+              }
+
+              const tMin = Math.min(d.points[0].time, d.points[1].time);
+              const tMax = Math.max(d.points[0].time, d.points[1].time);
+              const stepSize = resolveDrawingVpStep(
+                opts.symbol,
+                d.vpTicksPerRow,
+              );
+              const cached = drawingVpRangeCache.get(
+                `${opts.symbol}|${tMin * 1000}|${(tMax + 60) * 1000 - 1}|${stepSize}|${d.valueAreaPct ?? 70}`,
+              );
+              const prof = cached?.profile;
+              if (prof && prof.bins.length > 0) {
+                const lowP = prof.bins[0].price;
+                const highP = prof.bins[prof.bins.length - 1].price + stepSize;
+                const yHigh = this.priceToCssY(highP);
+                const yLow = this.priceToCssY(lowP);
+                if (yHigh !== null && yLow !== null) {
+                  const vpTop = Math.min(yHigh, yLow) - bodyThreshold;
+                  const vpBottom = Math.max(yHigh, yLow) + bodyThreshold;
+                  if (cssY >= vpTop && cssY <= vpBottom) {
+                    return { drawingId: d.id, handleIndex: "body" };
+                  }
+                }
+              } else {
+                return { drawingId: d.id, handleIndex: "body" };
+              }
             }
           }
         }
@@ -1343,13 +1456,17 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             ctx.stroke();
             ctx.restore();
 
+            // ============================================================
+            // Blok C — pakai cache untuk frvp
+            // ============================================================
             const stepSize = resolveDrawingVpStep(opts.symbol, d.vpTicksPerRow);
-            const profile = computeVolumeProfileRange(
+            const profile = getCachedVolumeProfileRange(
               opts.symbol,
               tMin * 1000,
               (tMax + tfSec) * 1000 - 1,
               stepSize,
               d.valueAreaPct ?? 70,
+              false,
             );
 
             if (profile) {
@@ -1392,13 +1509,17 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             ctx.stroke();
             ctx.restore();
 
+            // ============================================================
+            // Blok C — pakai cache untuk avp (live anchor)
+            // ============================================================
             const stepSize = resolveDrawingVpStep(opts.symbol, d.vpTicksPerRow);
-            const profile = computeVolumeProfileRange(
+            const profile = getCachedVolumeProfileRange(
               opts.symbol,
               p0.time * 1000,
               Math.max(Date.now(), (tMax + tfSec) * 1000 - 1),
               stepSize,
               d.valueAreaPct ?? 70,
+              true,
             );
 
             if (profile) {
