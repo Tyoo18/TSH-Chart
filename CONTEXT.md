@@ -130,37 +130,46 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 6. Architectural Notes & Next TODOs
 
+### Aturan Kerja & Edit File
+
+- **Cek `CONTEXT.md` Sebelum Edit File:** Bila mau edit suatu file, cek `CONTEXT.md` terlebih dahulu dan cukup sebutkan nama file serta fungsinya.
+
 ### Catatan Desain
 
-- **Unfinished Auction (UA) Di-drop:** Untuk market crypto (`BTCUSDT`) dan gold (`XAUUSDT`) di Binance, tick rapat dan order ritel membuat UA menghasilkan terlalu banyak noise dibanding CME futures (`ES`/`NQ`).
+- **Unfinished Auction (AU) Di-drop:** Untuk market crypto (`BTCUSDT`) dan gold (`XAUUSDT`) di Binance, tick rapat dan order ritel membuat UA menghasilkan terlalu banyak noise dibanding CME futures (`ES`/`NQ`).
 
 - **Absorption vs Footprint Tick:** `CandleAggregator` mem-binning `candle.levels` menggunakan `tickSize` Footprint sehingga menaikkan `tickSize` Footprint ikut mengurangi sensitivitas `getAbsorptionEvents()`. Jika ingin sensitivitas independen ke depan, `candle.levels` bisa disimpan di base tick halus sementara Footprint melakukan merge saat render.
 
-### Next TODOs (UI/UX & Core Polish Overhaul)
+### Next TODOs (Roadmap 4 Batch — UI/UX & Core Polish Overhaul)
 
-1. **Theme & Design System Overhaul (`index.css`, `useTerminalStore.ts`, `SettingsModal.tsx`)**
-   - Hapus 3 workspace preset lama; ganti dengan sistem **Obsidian Monochrome** (Dark `#09090B` + aksen putih `#F4F4F5`) dan **Paper Light** (`#F5F5F3` + aksen hitam `#111113`) dengan kontras token bertingkat agar elemen kecil dan hairline border tidak menyatu dengan background.
+#### Batch 1 — Design System, Obsidian Dark / Paper Light Theme, & Toggleable ASCII Icons
 
-   - Tambahkan custom dot-matrix/ASCII SVG icon set untuk kontrol UI & toolbar dengan global toggle on/off di `SettingsModal` (fallback ke ikon vector bersih saat ASCII UI dimatikan).
+- Rombak sistem tema di `src/index.css`, `src/types/market.ts`, `src/store/useTerminalStore.ts`, dan `src/components/SettingsModal.tsx`: hapus 3 workspace preset lama, ganti jadi **Obsidian Dark** (`#09090B` + aksen putih `#F4F4F5`) dan **Paper Light** (`#F5F5F3` + aksen hitam `#111113`) dengan token kontras bertingkat supaya item kecil dan border hairline tidak menyatu dengan background.
 
-2. **Borderless Layout & Axis Bugfix (`App.tsx`, `Header.tsx`, `LeftDrawingToolbar.tsx`, `OrderflowSidebar.tsx`, `ChartContainer.tsx`, `FootprintPrimitive.ts`)**
-   - Ubah Topbar dan Left Toolbar menjadi borderless dengan pemisah garis hairline `1px` tunggal dan hilangkan double-border antar-panel.
+- Buat komponen custom dot-matrix/ASCII SVG icons (`src/components/AsciiIcons.tsx`) dengan global toggle `asciiUiEnabled` di `SettingsModal.tsx` (fallback ke ikon Lucide standar saat off).
 
-   - Seragamkan hover/active state tombol (hapus pill biru/hijau mencolok pada tombol crosshair `+` dan timeframe).
+- Audit `<NumericInput/>` dan seluruh input angka di `SettingsModal.tsx` agar bisa dihapus sampai kosong/`0` serta memblokir karakter non-angka secara diam-diam tanpa alert.
 
-   - Perbaiki offset horizontal label harga live + countdown di sumbu kanan agar sejajar di dalam kolom price axis dan tidak terlalu ke kanan.
+#### Batch 2 — Borderless Layout, Unified Controls, Sidebar Matrix, & Fix Price Axis Label
 
-3. **Minimalist Modals, Hapus Preset Kaku, & Audit NumericInput (`useTerminalStore.ts`, `IndicatorSettingsModal.tsx`, `SettingsModal.tsx`, `NumericInput.tsx`)**
-   - Hapus chip angka cepat pada Big Trades (`25`, `50`, `100`, `120`, `150`, `200`) dan preset tick kaku pada Footprint; sisakan `<NumericInput/>`.
+- Ubah `src/components/Header.tsx` dan `src/components/LeftDrawingToolbar.tsx` menjadi borderless dengan pemisah garis hairline `1px` tunggal (`divide-x` / `divide-y`), seragamkan hover/active state tombol, dan hapus warna mencolok pada tombol crosshair `+`, timeframe pill, `DOM`, `T&S`, dan `Big Only`.
 
-   - Audit seluruh input angka di semua modal dan sidebar agar memakai `<NumericInput />` dengan silent non-numeric filter dan dukungan hapus sampai kosong/`0`.
+- Hilangkan double-border antar-panel di `src/App.tsx` dan `src/components/OrderflowSidebar.tsx`.
 
-   - Kosongkan `getBuiltInIndicatorPresets()` agar daftar template indikator murni berisi preset buatan user.
+- Tambah opsi segmented ASCII meteran Bid/Ask (`[■■■■□□]`) di `OrderflowSidebar.tsx` mengikuti toggle `asciiUiEnabled`.
 
-4. **Toggleable ASCII / Dot-Matrix Canvas Render Mode (`types/market.ts`, `FootprintPrimitive.ts`, `DrawingPrimitive.ts`, `ChartContainer.tsx`, `IndicatorSettingsModal.tsx`, `SettingsModal.tsx`)**
-   - Tambahkan opsi mode `ascii` / dot-matrix yang bisa di-on/off untuk bar Volume Profile (volume & delta), CVD histogram, Big Trades bubbles, Absorption diamond markers, dan body Candle (via transparent native body + custom matrix body renderer).
+- Perbaiki offset horizontal label harga live + countdown di sumbu kanan (`src/components/ChartContainer.tsx` / `src/plugins/FootprintPrimitive.ts`) agar sejajar di dalam kolom price axis.
 
-5. **Decouple Base Tick & Drawing Tool Templates (`CandleAggregator.ts`, `FootprintPrimitive.ts`, `useTerminalStore.ts`, `FloatingDrawingBar.tsx`, `DrawingSettingsModal.tsx`)**
-   - Pisahkan resolusi `candle.levels` di `CandleAggregator` (base tick halus) dari row grouping `tickSize` saat render Footprint agar sensitivitas Absorption independen dari tick Footprint.
+#### Batch 3 — Minimalist Indicator Modals & Drawing Tool Templates
 
-   - Tambahkan CRUD template style per `DrawingType` (simpan, muat, hapus preset drawing).
+- Hapus chip angka cepat pada Big Trades (`25`, `50`, `100`, `120`, `150`, `200`) dan preset tick kaku pada Footprint di `src/components/IndicatorSettingsModal.tsx`, sisakan `<NumericInput/>`.
+
+- Kosongkan `getBuiltInIndicatorPresets()` di `src/store/useTerminalStore.ts` agar daftar template indikator murni susunan user.
+
+- Tambah CRUD template style per `DrawingType` (simpan, muat, hapus preset drawing) di `src/store/useTerminalStore.ts`, `src/components/FloatingDrawingBar.tsx`, dan `src/components/DrawingSettingsModal.tsx`.
+
+#### Batch 4 — Toggleable ASCII Canvas Renderer & Decouple Base Tick Engine
+
+- Tambah opsi mode render `ascii` / dot-matrix (on/off per indikator) di `src/plugins/FootprintPrimitive.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/ChartContainer.tsx`, dan `src/components/IndicatorSettingsModal.tsx` untuk: Volume Profile bar (volume & delta), CVD histogram, Big Trades bubbles, Absorption diamond markers, dan Candle body.
+
+- Pisahkan resolusi `candle.levels` di `src/core/CandleAggregator.ts` (base tick halus) dari row grouping `tickSize` saat render Footprint di `src/plugins/FootprintPrimitive.ts` agar sensitivitas `Absorption` independen dari tick Footprint.
