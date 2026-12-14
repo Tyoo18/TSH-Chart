@@ -13,7 +13,6 @@ import {
   DEFAULT_VWAP_SETTINGS,
   type ExtendedFootprintSettings,
   getDefaultVpTicksPerRow,
-  getQuickTicks,
   getQuickVpTicksPerRow,
   useTerminalStore,
 } from "../store/useTerminalStore";
@@ -234,12 +233,6 @@ export const IndicatorSettingsModal: React.FC = () => {
     borderColor: theme.uiBorder,
   };
 
-  const quickTicks = getQuickTicks(
-    symbol,
-    activeInstance.footprint?.tickSize ??
-      activeInstance.volumeProfile?.tickSize,
-  );
-
   const footprint: ExtendedFootprintSettings = {
     ...DEFAULT_FOOTPRINT_SETTINGS,
     ...(activeInstance.footprint ?? {}),
@@ -374,52 +367,21 @@ export const IndicatorSettingsModal: React.FC = () => {
           {/* =============================================================== */}
           {activeInstance.id === "footprint" && (
             <>
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-zinc-200">
-                    Tick Size (Row Grouping)
-                  </span>
-                  <NumericInput
-                    value={footprint.tickSize}
-                    min={0.00001}
-                    onCommit={(val) =>
-                      updateIndicatorInstance(activeInstanceId, {
-                        footprint: { tickSize: val },
-                      })
-                    }
-                    className="w-28 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
-                    style={inputStyle}
-                  />
-                </div>
-                <div className="flex justify-end gap-1.5">
-                  {quickTicks.map((tick) => {
-                    const isSelected =
-                      Math.abs(footprint.tickSize - tick) < 1e-8;
-                    return (
-                      <button
-                        key={tick}
-                        type="button"
-                        onClick={() =>
-                          updateIndicatorInstance(activeInstanceId, {
-                            footprint: { tickSize: tick },
-                          })
-                        }
-                        className="rounded border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors"
-                        style={{
-                          backgroundColor: isSelected
-                            ? theme.uiAccent
-                            : theme.uiElevated,
-                          borderColor: isSelected
-                            ? theme.uiAccent
-                            : theme.uiBorder,
-                          color: isSelected ? "#ffffff" : "#d4d4d8",
-                        }}
-                      >
-                        {tick}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-zinc-200">
+                  Tick Size (Row Grouping)
+                </span>
+                <NumericInput
+                  value={footprint.tickSize}
+                  min={0.00001}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      footprint: { tickSize: val },
+                    })
+                  }
+                  className="w-28 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
               </div>
 
               <div
@@ -1095,57 +1057,19 @@ export const IndicatorSettingsModal: React.FC = () => {
                     </select>
                   </div>
 
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-zinc-300">Minimum trade size</span>
-                      <NumericInput
-                        value={bigTrades.filterMin}
-                        min={0.0001}
-                        onCommit={(val) =>
-                          updateIndicatorInstance(activeInstanceId, {
-                            bigTrades: { filterMin: val },
-                          })
-                        }
-                        className="w-32 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
-                        style={inputStyle}
-                      />
-                    </div>
-                    <div className="flex justify-end gap-1.5">
-                      {(bigTrades.inputMode === "quote_usd"
-                        ? [100000, 250000, 500000, 1000000]
-                        : [50, 100, 120, 150, 200]
-                      ).map((preset) => {
-                        const isSelected =
-                          Math.abs(bigTrades.filterMin - preset) < 1e-6;
-                        const label =
-                          bigTrades.inputMode === "quote_usd"
-                            ? `$${preset / 1000}k`
-                            : String(preset);
-                        return (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() =>
-                              updateIndicatorInstance(activeInstanceId, {
-                                bigTrades: { filterMin: preset },
-                              })
-                            }
-                            className="rounded border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors"
-                            style={{
-                              backgroundColor: isSelected
-                                ? theme.uiAccent
-                                : theme.uiElevated,
-                              borderColor: isSelected
-                                ? theme.uiAccent
-                                : theme.uiBorder,
-                              color: isSelected ? "#ffffff" : "#d4d4d8",
-                            }}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-zinc-300">Minimum trade size</span>
+                    <NumericInput
+                      value={bigTrades.filterMin}
+                      min={0.0001}
+                      onCommit={(val) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          bigTrades: { filterMin: val },
+                        })
+                      }
+                      className="w-32 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      style={inputStyle}
+                    />
                   </div>
 
                   <div className="flex items-center justify-between">
@@ -2846,7 +2770,10 @@ export const IndicatorSettingsModal: React.FC = () => {
               type="button"
               onClick={handleApply}
               className="rounded px-4 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
-              style={{ backgroundColor: theme.uiAccent }}
+              style={{
+                backgroundColor: theme.uiAccent,
+                color: "var(--tsh-accent-fg, #ffffff)",
+              }}
             >
               Apply
             </button>

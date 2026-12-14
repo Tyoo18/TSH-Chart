@@ -7,6 +7,8 @@ import type {
   ConnectionStatus,
   DeltaSettings,
   DrawingObject,
+  DrawingStylePreset,
+  DrawingStyleValues,
   DrawingToolId,
   FootprintSettings,
   FootprintTableSettings,
@@ -165,6 +167,7 @@ const TICK_MAP_STORAGE_KEY = "tsh-chart-tick-map-v1";
 const BIG_TRADES_STORAGE_KEY = "tsh-chart-bigtrades-v4";
 const INDICATORS_STORAGE_KEY = "tsh-chart-indicators-v9";
 const INDICATOR_PRESETS_STORAGE_KEY = "tsh-chart-indicator-presets-v1";
+const DRAWING_PRESETS_STORAGE_KEY = "tsh-chart-drawing-presets-v1";
 const SAVED_COLORS_KEY = "tsh-chart-saved-colors-v1";
 const FAV_TIMEFRAMES_KEY = "tsh-chart-fav-timeframes-v1";
 const FAV_SYMBOLS_KEY = "tsh-chart-fav-symbols-v1";
@@ -192,6 +195,22 @@ function cloneIndicatorInstances(
   list: IndicatorInstance[],
 ): IndicatorInstance[] {
   return JSON.parse(JSON.stringify(list)) as IndicatorInstance[];
+}
+
+function extractDrawingStyle(drawing: DrawingObject): DrawingStyleValues {
+  const clone = { ...drawing } as Partial<DrawingObject>;
+  delete clone.id;
+  delete clone.type;
+  delete clone.symbol;
+  delete clone.points;
+  delete clone.visible;
+  delete clone.locked;
+  delete clone.stopPrice;
+  delete clone.targetPrice;
+  if (clone.fibLevels) {
+    clone.fibLevels = [...clone.fibLevels];
+  }
+  return clone as DrawingStyleValues;
 }
 
 export interface SymbolBigTradesFilter {
@@ -789,44 +808,10 @@ function createDefaultInstance(
   };
 }
 
-export function getBuiltInIndicatorPresets(symbol: string): IndicatorPreset[] {
-  return [
-    {
-      id: "builtin-scalp-orderflow",
-      name: "Scalp Orderflow",
-      builtIn: true,
-      createdAt: 0,
-      indicators: [
-        createDefaultInstance("footprint", symbol),
-        createDefaultInstance("big_trades", symbol),
-        createDefaultInstance("absorption", symbol),
-        createDefaultInstance("delta", symbol),
-      ],
-    },
-    {
-      id: "builtin-intraday-vp",
-      name: "Intraday Auction",
-      builtIn: true,
-      createdAt: 0,
-      indicators: [
-        createDefaultInstance("footprint", symbol),
-        createDefaultInstance("volume_profile", symbol),
-        createDefaultInstance("vwap", symbol),
-        createDefaultInstance("delta", symbol),
-      ],
-    },
-    {
-      id: "builtin-clean-vp",
-      name: "Clean VP + VWAP",
-      builtIn: true,
-      createdAt: 0,
-      indicators: [
-        createDefaultInstance("volume_profile", symbol),
-        createDefaultInstance("vwap", symbol),
-        createDefaultInstance("big_trades", symbol),
-      ],
-    },
-  ];
+export function getBuiltInIndicatorPresets(
+  _symbol?: string,
+): IndicatorPreset[] {
+  return [];
 }
 
 // Default kosong (Indicators 0) saat pertama kali buka chart bersih
@@ -933,6 +918,7 @@ interface TerminalState {
   // Phase 4C: Workspace Snapshot & Indicator Presets
   snapshotTrigger: number;
   indicatorPresets: IndicatorPreset[];
+  drawingPresets: DrawingStylePreset[];
 
   setSymbol: (symbol: PairSymbol, referencePrice?: number) => void;
   setTimeframe: (timeframe: Timeframe) => void;
@@ -988,6 +974,14 @@ interface TerminalState {
   saveIndicatorPreset: (name: string) => IndicatorPreset;
   applyIndicatorPreset: (presetId: string) => void;
   deleteIndicatorPreset: (presetId: string) => void;
+
+  // Drawing Style Templates
+  saveDrawingPreset: (
+    drawingId: string,
+    name: string,
+  ) => DrawingStylePreset | null;
+  applyDrawingPreset: (drawingId: string, presetId: string) => void;
+  deleteDrawingPreset: (presetId: string) => void;
 
   // Drawing Actions
   setActiveTool: (tool: DrawingToolId) => void;
@@ -1280,6 +1274,10 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   snapshotTrigger: 0,
   indicatorPresets: loadJson<IndicatorPreset[]>(
     INDICATOR_PRESETS_STORAGE_KEY,
+    [],
+  ),
+  drawingPresets: loadJson<DrawingStylePreset[]>(
+    DRAWING_PRESETS_STORAGE_KEY,
     [],
   ),
 
@@ -1913,6 +1911,94 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       const nextPresets = s.indicatorPresets.filter((p) => p.id !== presetId);
       saveJson(INDICATOR_PRESETS_STORAGE_KEY, nextPresets);
       return { indicatorPresets: nextPresets };
+    }),
+
+  saveDrawingPreset: (drawingId, rawName) => {
+    const s = get();
+    const list = s.drawingsBySymbol[s.symbol] ?? [];
+    const target = list.find((d) => d.id === drawingId);
+    if (!target) return null;
+
+    const trimmed = rawName.trim() || "Custom Template";
+    const existingIdx = s.drawingPresets.findIndex(
+      (p) =>
+        p.drawingType === target.type &&
+        p.name.toLowerCase() === trimmed.toLowerCase(),
+    );
+
+    const preset: DrawingStylePreset = {
+      id:
+        existingIdx >= 0
+          ? s.drawingPresets[existingIdx].id
+          : `dpreset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed,
+      drawingType: target.type,
+      createdAt: Date.now(),
+      style: extractDrawingStyle(target),
+    };
+
+    const nextPresets =
+      existingIdx >= 0
+        ? s.drawingPresets.map((p, idx) => (idx === existingIdx ? preset : p))
+        : [...s.drawingPresets, preset];
+
+    saveJson(DRAWING_PRESETS_STORAGE_KEY, nextPresets);
+    set({ drawingPresets: nextPresets });
+    return preset;
+  },
+
+  applyDrawingPreset: (drawingId, presetId) =>
+    set((s) => {
+      const sym = s.symbol.toUpperCase();
+      const existing = s.drawingsBySymbol[sym] ?? [];
+      const target = existing.find((d) => d.id === drawingId);
+      if (!target || target.locked) return s;
+
+      const preset = s.drawingPresets.find(
+        (p) => p.id === presetId && p.drawingType === target.type,
+      );
+      if (!preset) return s;
+
+      const prevHist = s.drawingHistoryBySymbol[sym] ?? {
+        past: [],
+        future: [],
+      };
+      const appliedStyle: DrawingStyleValues = {
+        ...preset.style,
+        ...(preset.style.fibLevels
+          ? { fibLevels: [...preset.style.fibLevels] }
+          : {}),
+      };
+
+      const nextList = existing.map((d) =>
+        d.id === drawingId ? { ...d, ...appliedStyle } : d,
+      );
+      const nextBySym = {
+        ...s.drawingsBySymbol,
+        [sym]: nextList,
+      };
+
+      saveJson(DRAWINGS_STORAGE_KEY, nextBySym);
+      return {
+        drawingsBySymbol: nextBySym,
+        drawingHistoryBySymbol: {
+          ...s.drawingHistoryBySymbol,
+          [sym]: {
+            past: [
+              ...prevHist.past.slice(-(MAX_DRAWING_HISTORY - 1)),
+              cloneDrawingList(existing),
+            ],
+            future: [],
+          },
+        },
+      };
+    }),
+
+  deleteDrawingPreset: (presetId) =>
+    set((s) => {
+      const nextPresets = s.drawingPresets.filter((p) => p.id !== presetId);
+      saveJson(DRAWING_PRESETS_STORAGE_KEY, nextPresets);
+      return { drawingPresets: nextPresets };
     }),
 
   // ---------------------------------------------------------------

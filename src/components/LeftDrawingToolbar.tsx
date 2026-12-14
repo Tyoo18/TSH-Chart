@@ -1,7 +1,7 @@
 import React from "react";
 import { EMPTY_DRAWINGS, useTerminalStore } from "../store/useTerminalStore";
 import type { DrawingToolId } from "../types/market";
-import { TerminalIcon } from "./AsciiIcons";
+import { AsciiDrawingToolIcon, TerminalIcon } from "./AsciiIcons";
 
 interface ToolIconProps {
   className?: string;
@@ -188,126 +188,6 @@ const AvwapToolIcon: React.FC<ToolIconProps> = ({ className }) => (
     />
   </svg>
 );
-
-const AsciiDrawingToolIcon: React.FC<{
-  id: DrawingToolId;
-  className?: string;
-}> = ({ id, className }) => {
-  const renderPixels = () => {
-    switch (id) {
-      case "cursor":
-        return (
-          <>
-            <rect x="7" y="2" width="2" height="4" />
-            <rect x="7" y="10" width="2" height="4" />
-            <rect x="2" y="7" width="4" height="2" />
-            <rect x="10" y="7" width="4" height="2" />
-            <rect x="7" y="7" width="2" height="2" />
-          </>
-        );
-      case "trendline":
-        return (
-          <>
-            <rect x="2" y="12" width="2" height="2" />
-            <rect x="4" y="10" width="2" height="2" />
-            <rect x="6" y="8" width="2" height="2" />
-            <rect x="8" y="6" width="2" height="2" />
-            <rect x="10" y="4" width="2" height="2" />
-            <rect x="12" y="2" width="2" height="2" />
-          </>
-        );
-      case "hline":
-        return (
-          <>
-            <rect x="2" y="7" width="4" height="2" />
-            <rect x="7" y="6.5" width="2" height="3" />
-            <rect x="10" y="7" width="4" height="2" />
-          </>
-        );
-      case "ray":
-        return (
-          <>
-            <rect x="2.5" y="6.5" width="3" height="3" />
-            <rect x="6" y="7" width="8" height="2" />
-          </>
-        );
-      case "rect":
-        return (
-          <>
-            <rect x="2" y="3" width="12" height="2" />
-            <rect x="2" y="11" width="12" height="2" />
-            <rect x="2" y="5" width="2" height="6" />
-            <rect x="12" y="5" width="2" height="6" />
-          </>
-        );
-      case "fib":
-        return (
-          <>
-            <rect x="2" y="2" width="12" height="1.5" />
-            <rect x="2" y="5.5" width="12" height="1.5" />
-            <rect x="2" y="9" width="12" height="1.5" />
-            <rect x="2" y="12.5" width="12" height="1.5" />
-          </>
-        );
-      case "long_position":
-        return (
-          <>
-            <rect x="3" y="2.5" width="10" height="4.5" opacity="0.45" />
-            <rect x="2" y="7.5" width="12" height="2" />
-            <rect x="3" y="10" width="10" height="3.5" />
-          </>
-        );
-      case "short_position":
-        return (
-          <>
-            <rect x="3" y="2.5" width="10" height="3.5" />
-            <rect x="2" y="6.5" width="12" height="2" />
-            <rect x="3" y="9" width="10" height="4.5" opacity="0.45" />
-          </>
-        );
-      case "frvp":
-        return (
-          <>
-            <rect x="2" y="2" width="1.5" height="12" />
-            <rect x="12.5" y="2" width="1.5" height="12" />
-            <rect x="4.5" y="3.5" width="4" height="2" />
-            <rect x="4.5" y="6.5" width="7" height="2" />
-            <rect x="4.5" y="9.5" width="5" height="2" />
-          </>
-        );
-      case "avp":
-        return (
-          <>
-            <rect x="3" y="2" width="2" height="12" />
-            <rect x="6" y="3.5" width="5" height="2" />
-            <rect x="6" y="7" width="8" height="2" />
-            <rect x="6" y="10.5" width="6" height="2" />
-          </>
-        );
-      case "avwap":
-        return (
-          <>
-            <rect x="2" y="11" width="3" height="2" />
-            <rect x="5" y="9" width="3" height="2" />
-            <rect x="8" y="7" width="3" height="2" />
-            <rect x="11" y="4" width="3" height="2" />
-          </>
-        );
-    }
-  };
-
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="currentColor"
-      shapeRendering="crispEdges"
-      aria-hidden="true"
-      className={className}
-    >
-      {renderPixels()}
-    </svg>
-  );
-};
 
 interface ToolItem {
   id: DrawingToolId;

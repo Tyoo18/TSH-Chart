@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { EMPTY_DRAWINGS, useTerminalStore } from "../store/useTerminalStore";
 import type {
   DrawingObject,
@@ -42,16 +42,41 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
   const drawings = useTerminalStore(
     (s) => s.drawingsBySymbol[symbol] ?? EMPTY_DRAWINGS,
   );
+  const allDrawingPresets = useTerminalStore((s) => s.drawingPresets);
 
   const tickSize = useTerminalStore((s) => s.footprint.tickSize);
   const updateDrawing = useTerminalStore((s) => s.updateDrawing);
   const removeDrawing = useTerminalStore((s) => s.removeDrawing);
   const cloneDrawing = useTerminalStore((s) => s.cloneDrawing);
+  const saveDrawingPreset = useTerminalStore((s) => s.saveDrawingPreset);
+  const applyDrawingPreset = useTerminalStore((s) => s.applyDrawingPreset);
+  const deleteDrawingPreset = useTerminalStore((s) => s.deleteDrawingPreset);
 
-  if (!selectedDrawingId || hideAllDrawings) return null;
+  const [isPresetOpen, setIsPresetOpen] = useState(false);
+  const [presetName, setPresetName] = useState("");
 
-  const drawing = drawings.find((d) => d.id === selectedDrawingId);
-  if (!drawing) return null;
+  useEffect(() => {
+    setIsPresetOpen(false);
+    setPresetName("");
+  }, [selectedDrawingId]);
+
+  const drawing = useMemo(
+    () =>
+      selectedDrawingId
+        ? (drawings.find((d) => d.id === selectedDrawingId) ?? null)
+        : null,
+    [selectedDrawingId, drawings],
+  );
+
+  const typePresets = useMemo(
+    () =>
+      drawing
+        ? allDrawingPresets.filter((p) => p.drawingType === drawing.type)
+        : [],
+    [allDrawingPresets, drawing],
+  );
+
+  if (!drawing || hideAllDrawings) return null;
 
   const isVpTool = drawing.type === "frvp" || drawing.type === "avp";
   const isPositionTool =
@@ -60,6 +85,13 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
   const hasLineControls = !isVpTool && !isPositionTool;
 
   const currentRows = drawing.vpTicksPerRow ?? 50;
+
+  const handleSaveTemplate = () => {
+    const name = presetName.trim();
+    if (!name) return;
+    saveDrawingPreset(drawing.id, name);
+    setPresetName("");
+  };
 
   return (
     <div
@@ -260,6 +292,126 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
       )}
 
       <div className="h-4 w-px" style={{ backgroundColor: theme.uiBorder }} />
+
+      {/* Drawing Style Templates Dropdown */}
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setIsPresetOpen((v) => !v)}
+          title="Style Templates"
+          className="flex h-6 cursor-pointer items-center gap-1 rounded-xs px-1.5 text-[11px] transition-colors hover:bg-zinc-500/10"
+          style={{
+            backgroundColor: isPresetOpen ? theme.uiSubtle : "transparent",
+            color: isPresetOpen ? theme.uiTextPrimary : theme.uiTextSecondary,
+          }}
+        >
+          <TerminalIcon name="bookmark" className="h-3 w-3" />
+          <span className="font-mono text-[10px]">
+            {typePresets.length > 0 ? typePresets.length : "Tpl"}
+          </span>
+        </button>
+
+        {isPresetOpen && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: theme.uiSurface,
+              borderColor: theme.uiBorder,
+              color: theme.uiTextPrimary,
+            }}
+            className="absolute top-full right-0 z-40 mt-1.5 w-56 rounded-md border p-2 text-xs shadow-xl"
+          >
+            <div
+              className="mb-1.5 text-[10px] font-medium tracking-wider uppercase"
+              style={{ color: theme.uiTextMuted }}
+            >
+              {TOOL_LABELS[drawing.type]} Templates
+            </div>
+
+            <div className="flex items-center gap-1">
+              <input
+                type="text"
+                value={presetName}
+                onChange={(e) => setPresetName(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") handleSaveTemplate();
+                  if (e.key === "Escape") setIsPresetOpen(false);
+                }}
+                placeholder="Save style as..."
+                style={{
+                  backgroundColor: theme.uiElevated,
+                  borderColor: theme.uiBorder,
+                  color: theme.uiTextPrimary,
+                }}
+                className="min-w-0 flex-1 rounded-xs border px-2 py-1 text-[11px] outline-none"
+              />
+              <button
+                type="button"
+                disabled={!presetName.trim()}
+                onClick={handleSaveTemplate}
+                style={{
+                  backgroundColor: theme.uiAccent,
+                  color: "var(--tsh-accent-fg, #ffffff)",
+                }}
+                className="cursor-pointer rounded-xs px-2 py-1 text-[11px] font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Save
+              </button>
+            </div>
+
+            <div
+              className="my-2 h-px w-full"
+              style={{ backgroundColor: theme.uiBorder }}
+            />
+
+            {typePresets.length === 0 ? (
+              <div
+                className="py-1 text-center text-[11px]"
+                style={{ color: theme.uiTextMuted }}
+              >
+                No saved templates
+              </div>
+            ) : (
+              <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                {typePresets.map((preset) => (
+                  <div
+                    key={preset.id}
+                    className="flex items-center justify-between gap-1 rounded-xs px-1.5 py-1 transition-colors hover:bg-zinc-500/10"
+                  >
+                    <button
+                      type="button"
+                      disabled={drawing.locked}
+                      onClick={() => {
+                        applyDrawingPreset(drawing.id, preset.id);
+                        setIsPresetOpen(false);
+                      }}
+                      title={
+                        drawing.locked
+                          ? "Unlock drawing to apply template"
+                          : `Apply "${preset.name}"`
+                      }
+                      className="min-w-0 flex-1 cursor-pointer truncate text-left text-[11px] disabled:cursor-not-allowed disabled:opacity-40"
+                      style={{ color: theme.uiTextPrimary }}
+                    >
+                      {preset.name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteDrawingPreset(preset.id)}
+                      title="Delete template"
+                      className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-xs transition-colors hover:bg-rose-500/10 hover:text-rose-400"
+                      style={{ color: theme.uiTextMuted }}
+                    >
+                      <TerminalIcon name="trash" className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Clone Drawing */}
       <button

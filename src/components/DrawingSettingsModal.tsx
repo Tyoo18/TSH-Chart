@@ -14,6 +14,7 @@ import type {
   VolumeProfileDisplayMode,
   VwapSource,
 } from "../types/market";
+import { TerminalIcon } from "./AsciiIcons";
 import { NumericInput } from "./NumericInput";
 import { TvColorPicker } from "./TvColorPicker";
 
@@ -67,9 +68,20 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
   );
   const updateDrawing = useTerminalStore((s) => s.updateDrawing);
   const removeDrawing = useTerminalStore((s) => s.removeDrawing);
+  const allDrawingPresets = useTerminalStore((s) => s.drawingPresets);
+  const saveDrawingPreset = useTerminalStore((s) => s.saveDrawingPreset);
+  const applyDrawingPreset = useTerminalStore((s) => s.applyDrawingPreset);
+  const deleteDrawingPreset = useTerminalStore((s) => s.deleteDrawingPreset);
 
   const [activeTab, setActiveTab] = useState<ModalTab>("style");
   const [customFibInput, setCustomFibInput] = useState<string>("");
+  const [isPresetOpen, setIsPresetOpen] = useState(false);
+  const [presetName, setPresetName] = useState("");
+
+  useEffect(() => {
+    setIsPresetOpen(false);
+    setPresetName("");
+  }, [drawingId]);
 
   const drawing = useMemo(
     () =>
@@ -1279,36 +1291,171 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
           </div>
         </div>
 
-        {/* Navigation Tabs */}
+        {/* Navigation Tabs + Style Templates */}
         <div
-          className="flex border-b px-4"
+          className="relative flex items-center justify-between border-b px-4"
           style={{ borderColor: theme.uiBorder }}
         >
-          {(
-            [
-              { id: "style", label: isVpTool ? "Inputs & Style" : "Style" },
-              { id: "coordinates", label: "Coordinates" },
-            ] as Array<{ id: ModalTab; label: string }>
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
-                  active
-                    ? "text-white"
-                    : "border-transparent text-zinc-400 hover:text-zinc-200"
-                }`}
-                style={
-                  active ? { borderBottomColor: theme.uiAccent } : undefined
-                }
-              >
-                {tab.label}
-              </button>
+          <div className="flex">
+            {(
+              [
+                { id: "style", label: isVpTool ? "Inputs & Style" : "Style" },
+                { id: "coordinates", label: "Coordinates" },
+              ] as Array<{ id: ModalTab; label: string }>
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+                    active
+                      ? "text-white"
+                      : "border-transparent text-zinc-400 hover:text-zinc-200"
+                  }`}
+                  style={
+                    active ? { borderBottomColor: theme.uiAccent } : undefined
+                  }
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {(() => {
+            const typePresets = allDrawingPresets.filter(
+              (p) => p.drawingType === drawing.type,
             );
-          })}
+            const handleSave = () => {
+              const trimmed = presetName.trim();
+              if (!trimmed) return;
+              saveDrawingPreset(drawing.id, trimmed);
+              setPresetName("");
+            };
+            return (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsPresetOpen((v) => !v)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded border px-2 py-1 text-[11px] transition-colors hover:bg-white/5"
+                  style={{
+                    backgroundColor: isPresetOpen
+                      ? theme.uiSubtle
+                      : theme.uiElevated,
+                    borderColor: theme.uiBorder,
+                    color: theme.uiTextPrimary,
+                  }}
+                >
+                  <TerminalIcon name="bookmark" className="h-3 w-3" />
+                  <span>
+                    Templates
+                    {typePresets.length > 0 ? ` (${typePresets.length})` : ""}
+                  </span>
+                </button>
+
+                {isPresetOpen && (
+                  <div
+                    style={{
+                      backgroundColor: theme.uiSurface,
+                      borderColor: theme.uiBorder,
+                      color: theme.uiTextPrimary,
+                    }}
+                    className="absolute top-full right-0 z-30 mt-1.5 w-60 rounded-md border p-2.5 text-xs shadow-xl"
+                  >
+                    <div
+                      className="mb-1.5 text-[10px] font-medium tracking-wider uppercase"
+                      style={{ color: theme.uiTextMuted }}
+                    >
+                      Save Current Style
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={presetName}
+                        onChange={(e) => setPresetName(e.target.value)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter") handleSave();
+                          if (e.key === "Escape") setIsPresetOpen(false);
+                        }}
+                        placeholder="Template name..."
+                        style={{
+                          backgroundColor: theme.uiElevated,
+                          borderColor: theme.uiBorder,
+                          color: theme.uiTextPrimary,
+                        }}
+                        className="min-w-0 flex-1 rounded border px-2 py-1 text-xs outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={!presetName.trim()}
+                        onClick={handleSave}
+                        style={{
+                          backgroundColor: theme.uiAccent,
+                          color: "var(--tsh-accent-fg, #ffffff)",
+                        }}
+                        className="cursor-pointer rounded px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Save
+                      </button>
+                    </div>
+
+                    <div
+                      className="my-2 h-px w-full"
+                      style={{ backgroundColor: theme.uiBorder }}
+                    />
+
+                    {typePresets.length === 0 ? (
+                      <div
+                        className="py-1 text-center text-[11px]"
+                        style={{ color: theme.uiTextMuted }}
+                      >
+                        No saved templates for this tool
+                      </div>
+                    ) : (
+                      <div className="max-h-44 space-y-1 overflow-y-auto">
+                        {typePresets.map((preset) => (
+                          <div
+                            key={preset.id}
+                            className="flex items-center justify-between gap-1.5 rounded px-2 py-1 transition-colors hover:bg-white/5"
+                          >
+                            <button
+                              type="button"
+                              disabled={drawing.locked}
+                              onClick={() => {
+                                applyDrawingPreset(drawing.id, preset.id);
+                                setIsPresetOpen(false);
+                              }}
+                              title={
+                                drawing.locked
+                                  ? "Unlock drawing to apply template"
+                                  : `Apply "${preset.name}"`
+                              }
+                              className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs disabled:cursor-not-allowed disabled:opacity-40"
+                              style={{ color: theme.uiTextPrimary }}
+                            >
+                              {preset.name}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteDrawingPreset(preset.id)}
+                              title="Delete template"
+                              className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 transition-colors hover:bg-rose-500/10 hover:text-rose-400"
+                            >
+                              <TerminalIcon name="trash" className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Body */}
@@ -1365,8 +1512,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded px-4 py-1 text-xs font-semibold text-white transition-opacity hover:opacity-90"
-            style={{ backgroundColor: theme.uiAccent }}
+            className="rounded px-4 py-1 text-xs font-semibold transition-opacity hover:opacity-90"
+            style={{
+              backgroundColor: theme.uiAccent,
+              color: "var(--tsh-accent-fg, #ffffff)",
+            }}
           >
             Done
           </button>

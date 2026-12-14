@@ -94,6 +94,8 @@ export type DrawingToolId =
   | "avp"
   | "avwap";
 
+export type DrawingType = Exclude<DrawingToolId, "cursor">;
+
 export interface DrawingPoint {
   time: number; // Unix timestamp dalam DETIK
   price: number;
@@ -101,7 +103,7 @@ export interface DrawingPoint {
 
 export interface DrawingObject {
   id: string;
-  type: Exclude<DrawingToolId, "cursor">;
+  type: DrawingType;
   symbol: PairSymbol;
   points: DrawingPoint[];
   color: string;
@@ -161,6 +163,26 @@ export interface DrawingObject {
   std1Color?: string;
   showStd2?: boolean;
   std2Color?: string;
+}
+
+export type DrawingStyleValues = Omit<
+  DrawingObject,
+  | "id"
+  | "type"
+  | "symbol"
+  | "points"
+  | "visible"
+  | "locked"
+  | "stopPrice"
+  | "targetPrice"
+>;
+
+export interface DrawingStylePreset {
+  id: string;
+  name: string;
+  drawingType: DrawingType;
+  createdAt: number;
+  style: DrawingStyleValues;
 }
 
 export interface PriceAlert {
