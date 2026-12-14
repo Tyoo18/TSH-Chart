@@ -1370,6 +1370,17 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             ctx.lineWidth = Math.max(1, d.lineWidth) * vRatio;
             applyCanvasLineDash(ctx, d.lineStyle, hRatio);
             ctx.strokeRect(left, top, width, height);
+
+            if (d.showMidline) {
+              const midY = top + height / 2;
+              ctx.beginPath();
+              ctx.strokeStyle = hexToRgba(d.color, 0.85);
+              ctx.lineWidth = Math.max(1, d.lineWidth * 0.85) * vRatio;
+              ctx.setLineDash([4 * hRatio, 4 * hRatio]);
+              ctx.moveTo(left, midY);
+              ctx.lineTo(left + width, midY);
+              ctx.stroke();
+            }
             ctx.restore();
           } else if (d.type === "fib") {
             if (x0Css === null || x1Css === null) continue;
@@ -1822,6 +1833,7 @@ export function createInitialDrawingObject(
     lineWidth: 1.5,
     lineStyle: "solid",
     fillOpacity: type === "rect" ? 16 : 52,
+    showMidline: type === "rect" ? false : undefined,
     visible: true,
     locked: false,
     fibLevels: type === "fib" ? [...DEFAULT_FIB_LEVELS] : undefined,

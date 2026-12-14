@@ -300,7 +300,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const snapshotTrigger = useTerminalStore((s) => s.snapshotTrigger);
     const [snapshotToast, setSnapshotToast] = useState<string | null>(null);
 
-    const captureChartSnapshot = useCallback(() => {
+    const captureChartSnapshot = useCallback(async () => {
       const container = containerRef.current;
       const series = candleSeriesRef.current;
       if (!container) return;
@@ -308,21 +308,264 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       const rootRect = container.getBoundingClientRect();
       if (rootRect.width <= 0 || rootRect.height <= 0) return;
 
+      const storeState = useTerminalStore.getState();
+      const snapshotMode = storeState.snapshotMode ?? "chart_only";
+      const snapshotAction = storeState.snapshotAction ?? "download";
+
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const outCanvas = document.createElement("canvas");
-      outCanvas.width = Math.round(rootRect.width * dpr);
-      outCanvas.height = Math.round(rootRect.height * dpr);
-
-      const ctx = outCanvas.getContext("2d");
-      if (!ctx) return;
-
       const t = themeRef.current;
       const sym = symbolRef.current;
       const tf = timeframeRef.current;
 
+      const drawRoundedRectPath = (
+        ctx: CanvasRenderingContext2D,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        r: number,
+      ) => {
+        const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+        ctx.beginPath();
+        if (radius <= 0) {
+          ctx.rect(x, y, w, h);
+          return;
+        }
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      };
+
+      const loadSvgImage = (svgEl: SVGSVGElement, color: string, w: number, h: number) =>
+        new Promise<HTMLImageElement | null>((resolve) => {
+          try {
+            const clone = svgEl.cloneNode(true) as SVGSVGElement;
+            clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+            clone.setAttribute("width", String(Math.max(1, w)));
+            clone.setAttribute("height", String(Math.max(1, h)));
+            if (!clone.getAttribute("viewBox")) {
+              clone.setAttribute("viewBox", "0 0 24 24");
+            }
+            clone.style.color = color;
+            const rawXml = new XMLSerializer().serializeToString(clone);
+            const xml = rawXml.replace(/currentColor/g, color);
+            const img = new Image();
+            let settled = false;
+            const finish = (res: HTMLImageElement | null) => {
+              if (settled) return;
+              settled = true;
+              resolve(res);
+            };
+            const timer = window.setTimeout(() => finish(null), 400);
+            img.onload = () => {
+              window.clearTimeout(timer);
+              finish(img);
+            };
+            img.onerror = () => {
+              window.clearTimeout(timer);
+              finish(null);
+            };
+            img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
+          } catch {
+            resolve(null);
+          }
+        });
+
+      const isVisibleColor = (c: string) =>
+        Boolean(c) && c !== "transparent" && c !== "rgba(0, 0, 0, 0)";
+
+      const paintDomSubtreeToCanvas = async (
+        ctx: CanvasRenderingContext2D,
+        rootEl: HTMLElement,
+        originRect: DOMRect,
+        scale: number,
+      ) => {
+        const walk = async (el: HTMLElement) => {
+          const cs = window.getComputedStyle(el);
+          if (
+            cs.display === "none" ||
+            cs.visibility === "hidden" ||
+            parseFloat(cs.opacity || "1") <= 0.01
+          ) {
+            return;
+          }
+
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return;
+
+          const x = (rect.left - originRect.left) * scale;
+          const y = (rect.top - originRect.top) * scale;
+          const w = rect.width * scale;
+          const h = rect.height * scale;
+          const radius = (parseFloat(cs.borderTopLeftRadius) || 0) * scale;
+
+          // Background
+          if (isVisibleColor(cs.backgroundColor)) {
+            ctx.save();
+            ctx.fillStyle = cs.backgroundColor;
+            drawRoundedRectPath(ctx, x, y, w, h, radius);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Borders
+          const bt = parseFloat(cs.borderTopWidth) || 0;
+          const br = parseFloat(cs.borderRightWidth) || 0;
+          const bb = parseFloat(cs.borderBottomWidth) || 0;
+          const bl = parseFloat(cs.borderLeftWidth) || 0;
+
+          if (
+            bt > 0 &&
+            bt === br &&
+            bt === bb &&
+            bt === bl &&
+            isVisibleColor(cs.borderTopColor)
+          ) {
+            ctx.save();
+            ctx.strokeStyle = cs.borderTopColor;
+            ctx.lineWidth = Math.max(1, bt * scale);
+            const inset = ctx.lineWidth / 2;
+            drawRoundedRectPath(
+              ctx,
+              x + inset,
+              y + inset,
+              Math.max(0, w - ctx.lineWidth),
+              Math.max(0, h - ctx.lineWidth),
+              radius,
+            );
+            ctx.stroke();
+            ctx.restore();
+          } else {
+            ctx.save();
+            if (bt > 0 && isVisibleColor(cs.borderTopColor)) {
+              ctx.strokeStyle = cs.borderTopColor;
+              ctx.lineWidth = Math.max(1, bt * scale);
+              ctx.beginPath();
+              ctx.moveTo(x, y + ctx.lineWidth / 2);
+              ctx.lineTo(x + w, y + ctx.lineWidth / 2);
+              ctx.stroke();
+            }
+            if (bb > 0 && isVisibleColor(cs.borderBottomColor)) {
+              ctx.strokeStyle = cs.borderBottomColor;
+              ctx.lineWidth = Math.max(1, bb * scale);
+              ctx.beginPath();
+              ctx.moveTo(x, y + h - ctx.lineWidth / 2);
+              ctx.lineTo(x + w, y + h - ctx.lineWidth / 2);
+              ctx.stroke();
+            }
+            if (bl > 0 && isVisibleColor(cs.borderLeftColor)) {
+              ctx.strokeStyle = cs.borderLeftColor;
+              ctx.lineWidth = Math.max(1, bl * scale);
+              ctx.beginPath();
+              ctx.moveTo(x + ctx.lineWidth / 2, y);
+              ctx.lineTo(x + ctx.lineWidth / 2, y + h);
+              ctx.stroke();
+            }
+            if (br > 0 && isVisibleColor(cs.borderRightColor)) {
+              ctx.strokeStyle = cs.borderRightColor;
+              ctx.lineWidth = Math.max(1, br * scale);
+              ctx.beginPath();
+              ctx.moveTo(x + w - ctx.lineWidth / 2, y);
+              ctx.lineTo(x + w - ctx.lineWidth / 2, y + h);
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+
+          const shouldClip =
+            cs.overflowX === "hidden" ||
+            cs.overflowX === "auto" ||
+            cs.overflowX === "scroll" ||
+            cs.overflowY === "hidden" ||
+            cs.overflowY === "auto" ||
+            cs.overflowY === "scroll";
+
+          if (shouldClip) {
+            ctx.save();
+            drawRoundedRectPath(ctx, x, y, w, h, radius);
+            ctx.clip();
+          }
+
+          for (const child of Array.from(el.childNodes)) {
+            if (child.nodeType === Node.TEXT_NODE) {
+              const rawText = child.textContent;
+              if (!rawText || !rawText.trim()) continue;
+              const range = document.createRange();
+              range.selectNodeContents(child);
+              const tRect = range.getBoundingClientRect();
+              if (tRect.width <= 0 || tRect.height <= 0) continue;
+
+              const fontSize = (parseFloat(cs.fontSize) || 11) * scale;
+              const fontStyle =
+                cs.fontStyle && cs.fontStyle !== "normal" ? `${cs.fontStyle} ` : "";
+              const fontWeight = cs.fontWeight || "400";
+              const fontFamily =
+                cs.fontFamily || "ui-monospace, SFMono-Regular, Menlo, monospace";
+
+              ctx.save();
+              ctx.font = `${fontStyle}${fontWeight} ${fontSize}px ${fontFamily}`;
+              ctx.fillStyle = cs.color;
+              ctx.textBaseline = "middle";
+              ctx.textAlign = "left";
+              ctx.fillText(
+                rawText.replace(/\s+/g, " "),
+                (tRect.left - originRect.left) * scale,
+                (tRect.top + tRect.height / 2 - originRect.top) * scale,
+              );
+              ctx.restore();
+            } else if (child.nodeType === Node.ELEMENT_NODE) {
+              const childEl = child as Element;
+              if (childEl instanceof SVGSVGElement) {
+                const sCs = window.getComputedStyle(childEl);
+                if (sCs.display === "none" || sCs.visibility === "hidden") continue;
+                const sRect = childEl.getBoundingClientRect();
+                if (sRect.width <= 0 || sRect.height <= 0) continue;
+                const img = await loadSvgImage(
+                  childEl,
+                  sCs.color || cs.color,
+                  sRect.width,
+                  sRect.height,
+                );
+                if (img) {
+                  ctx.drawImage(
+                    img,
+                    (sRect.left - originRect.left) * scale,
+                    (sRect.top - originRect.top) * scale,
+                    sRect.width * scale,
+                    sRect.height * scale,
+                  );
+                }
+              } else if (childEl instanceof HTMLElement) {
+                await walk(childEl);
+              }
+            }
+          }
+
+          if (shouldClip) {
+            ctx.restore();
+          }
+        };
+
+        await walk(rootEl);
+      };
+
+      // Render composite Chart Only terlebih dahulu ke chartCanvas
+      const chartCanvas = document.createElement("canvas");
+      chartCanvas.width = Math.round(rootRect.width * dpr);
+      chartCanvas.height = Math.round(rootRect.height * dpr);
+      const chartCtx = chartCanvas.getContext("2d");
+      if (!chartCtx) return;
+
       // 1. Background chart
-      ctx.fillStyle = t.background;
-      ctx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+      chartCtx.fillStyle = t.background;
+      chartCtx.fillRect(0, 0, chartCanvas.width, chartCanvas.height);
 
       // 2. Gabungkan semua layer canvas Lightweight Charts & primitives
       const canvases = Array.from(container.querySelectorAll("canvas"));
@@ -341,12 +584,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         const dy = (rect.top - rootRect.top) * dpr;
         const dw = rect.width * dpr;
         const dh = rect.height * dpr;
-        ctx.drawImage(canvas, dx, dy, dw, dh);
+        chartCtx.drawImage(canvas, dx, dy, dw, dh);
       }
 
       // 3. Gambar garis Price Alert aktif ke snapshot
       if (series && priceAlertsRef.current.length > 0) {
-        const tickSize = useTerminalStore.getState().footprint.tickSize;
+        const tickSize = storeState.footprint.tickSize;
         const decimals = Math.max(
           0,
           Math.min(8, Math.round(-Math.log10(tickSize || 0.01))),
@@ -360,36 +603,47 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           }
 
           const y = Math.round(yCoord * dpr) + 0.5;
-          ctx.save();
-          ctx.strokeStyle = alert.triggered
+          chartCtx.save();
+          chartCtx.strokeStyle = alert.triggered
             ? "rgba(161, 161, 170, 0.7)"
             : "rgba(251, 191, 36, 0.85)";
-          ctx.lineWidth = Math.max(1, dpr);
-          ctx.setLineDash([4 * dpr, 4 * dpr]);
-          ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(outCanvas.width - rightMarginPx, y);
-          ctx.stroke();
+          chartCtx.lineWidth = Math.max(1, dpr);
+          chartCtx.setLineDash([4 * dpr, 4 * dpr]);
+          chartCtx.beginPath();
+          chartCtx.moveTo(0, y);
+          chartCtx.lineTo(chartCanvas.width - rightMarginPx, y);
+          chartCtx.stroke();
 
           const tag = `${alert.triggered ? "Triggered" : "Alert"} ${alert.price.toFixed(decimals)}`;
-          ctx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-          const textW = ctx.measureText(tag).width;
+          chartCtx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          const textW = chartCtx.measureText(tag).width;
           const padX = 6 * dpr;
           const boxW = textW + padX * 2;
           const boxH = 16 * dpr;
-          const boxX = outCanvas.width - rightMarginPx - boxW - 8 * dpr;
+          const boxX = chartCanvas.width - rightMarginPx - boxW - 8 * dpr;
           const boxY = y - boxH / 2;
 
-          ctx.setLineDash([]);
-          ctx.fillStyle = t.uiElevated;
-          ctx.fillRect(boxX, boxY, boxW, boxH);
-          ctx.strokeStyle = alert.triggered ? t.uiBorder : "#f59e0b";
-          ctx.strokeRect(boxX, boxY, boxW, boxH);
+          chartCtx.setLineDash([]);
+          chartCtx.fillStyle = t.uiElevated;
+          chartCtx.fillRect(boxX, boxY, boxW, boxH);
+          chartCtx.strokeStyle = alert.triggered ? t.uiBorder : "#f59e0b";
+          chartCtx.strokeRect(boxX, boxY, boxW, boxH);
 
-          ctx.fillStyle = alert.triggered ? "#a1a1aa" : "#fcd34d";
-          ctx.textBaseline = "middle";
-          ctx.fillText(tag, boxX + padX, y);
-          ctx.restore();
+          chartCtx.fillStyle = alert.triggered ? "#a1a1aa" : "#fcd34d";
+          chartCtx.textBaseline = "middle";
+          chartCtx.fillText(tag, boxX + padX, y);
+          chartCtx.restore();
+        }
+      }
+
+      // 3b. Render overlay HTML badge sumbu harga kanan (Last + Timer, Ask, Bid)
+      for (const badgeEl of [
+        askBadgeElRef.current,
+        bidBadgeElRef.current,
+        lastBadgeElRef.current,
+      ]) {
+        if (badgeEl && badgeEl.style.display !== "none") {
+          await paintDomSubtreeToCanvas(chartCtx, badgeEl, rootRect, dpr);
         }
       }
 
@@ -398,26 +652,574 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
       const label = `${sym} · ${tf.toUpperCase()} · ${stamp} · TSH-Chart`;
 
-      ctx.save();
-      ctx.font = `600 ${Math.round(11 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-      const labelWidth = ctx.measureText(label).width;
+      chartCtx.save();
+      chartCtx.font = `600 ${Math.round(11 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const labelWidth = chartCtx.measureText(label).width;
       const labelX = 12 * dpr;
       const labelY = 12 * dpr;
       const labelHeight = 22 * dpr;
 
-      ctx.fillStyle = "rgba(15, 17, 21, 0.82)";
-      ctx.fillRect(labelX, labelY, labelWidth + 16 * dpr, labelHeight);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
-      ctx.lineWidth = Math.max(1, dpr);
-      ctx.strokeRect(labelX, labelY, labelWidth + 16 * dpr, labelHeight);
-      ctx.fillStyle = "#e4e4e7";
-      ctx.textBaseline = "middle";
-      ctx.fillText(label, labelX + 8 * dpr, labelY + labelHeight / 2);
-      ctx.restore();
+      chartCtx.fillStyle = "rgba(15, 17, 21, 0.82)";
+      chartCtx.fillRect(labelX, labelY, labelWidth + 16 * dpr, labelHeight);
+      chartCtx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+      chartCtx.lineWidth = Math.max(1, dpr);
+      chartCtx.strokeRect(labelX, labelY, labelWidth + 16 * dpr, labelHeight);
+      chartCtx.fillStyle = "#e4e4e7";
+      chartCtx.textBaseline = "middle";
+      chartCtx.fillText(label, labelX + 8 * dpr, labelY + labelHeight / 2);
+      chartCtx.restore();
 
-      const filename = `TSH_${sym}_${tf}_${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}.png`;
+      let outCanvas = chartCanvas;
 
-      const triggerDownload = (url: string, revokeAfter: boolean) => {
+      // 5. Mode Full Workspace: komposit Header + Toolbar + Chart + DOM + T&S + Footer
+      if (snapshotMode === "full_workspace") {
+        const wsEl = document.querySelector(
+          "[data-tsh-workspace]",
+        ) as HTMLElement | null;
+        if (wsEl) {
+          const wsRect = wsEl.getBoundingClientRect();
+          if (wsRect.width > 0 && wsRect.height > 0) {
+            const wsCanvas = document.createElement("canvas");
+            wsCanvas.width = Math.round(wsRect.width * dpr);
+            wsCanvas.height = Math.round(wsRect.height * dpr);
+            const wsCtx = wsCanvas.getContext("2d");
+
+            if (wsCtx) {
+              wsCtx.fillStyle = t.uiSurface;
+              wsCtx.fillRect(0, 0, wsCanvas.width, wsCanvas.height);
+
+              // Chart area
+              const cx = Math.round((rootRect.left - wsRect.left) * dpr);
+              const cy = Math.round((rootRect.top - wsRect.top) * dpr);
+              wsCtx.drawImage(chartCanvas, cx, cy);
+
+              // Header bar (live DOM + SVG icons)
+              const headerEl = document.querySelector(
+                "[data-tsh-header]",
+              ) as HTMLElement | null;
+              if (headerEl) {
+                await paintDomSubtreeToCanvas(wsCtx, headerEl, wsRect, dpr);
+              }
+
+              // Left drawing toolbar (live DOM + SVG/ASCII icons)
+              const toolbarEl = document.querySelector(
+                "[data-tsh-toolbar]",
+              ) as HTMLElement | null;
+              if (toolbarEl) {
+                await paintDomSubtreeToCanvas(wsCtx, toolbarEl, wsRect, dpr);
+              }
+
+              // Helper format untuk DOM & T&S
+              const depthSnap = internalDepthRef.current;
+              const priceDecimals = getPriceDecimals(
+                sym,
+                depthSnap?.bids?.[0]?.price ?? depthSnap?.asks?.[0]?.price,
+              );
+              const fmtUsd = (val: number) =>
+                val >= 1_000_000
+                  ? `$${(val / 1_000_000).toFixed(2)}M`
+                  : val >= 1_000
+                    ? `$${(val / 1_000).toFixed(1)}K`
+                    : `$${val.toFixed(0)}`;
+              const fmtQty = (q: number) =>
+                q >= 1000 ? q.toFixed(0) : q >= 10 ? q.toFixed(2) : q.toFixed(3);
+              const fmtTime = (tsMs: number) =>
+                new Date(tsMs).toLocaleTimeString("en-GB", {
+                  timeZone: "Asia/Jakarta",
+                  hour12: false,
+                });
+
+              // DOM Panel
+              const domEl = document.querySelector(
+                "[data-tsh-dom-panel]",
+              ) as HTMLElement | null;
+              if (domEl && storeState.showDomPanel) {
+                const dRect = domEl.getBoundingClientRect();
+                if (dRect.width > 0 && dRect.height > 0) {
+                  const dx = (dRect.left - wsRect.left) * dpr;
+                  const dy = (dRect.top - wsRect.top) * dpr;
+                  const dw = dRect.width * dpr;
+                  const dh = dRect.height * dpr;
+                  const domThreshold =
+                    storeState.domVolumeThresholdBySymbol[sym] ?? 15_000;
+
+                  wsCtx.save();
+                  wsCtx.beginPath();
+                  wsCtx.rect(dx, dy, dw, dh);
+                  wsCtx.clip();
+
+                  wsCtx.fillStyle = t.uiSurface;
+                  wsCtx.fillRect(dx, dy, dw, dh);
+                  wsCtx.strokeStyle = t.uiBorder;
+                  wsCtx.lineWidth = Math.max(1, dpr);
+                  wsCtx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
+
+                  // Header DOM (36px)
+                  const hdrH = 36 * dpr;
+                  wsCtx.fillStyle = t.uiTextPrimary;
+                  wsCtx.font = `600 ${Math.round(11 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                  wsCtx.textBaseline = "middle";
+                  wsCtx.textAlign = "left";
+                  wsCtx.fillText("DOM", dx + 12 * dpr, dy + hdrH / 2);
+
+                  // Badge Wall threshold
+                  const wallLabel =
+                    domThreshold > 0
+                      ? `Wall ≥ ${fmtUsd(domThreshold)} ▾`
+                      : "Wall Off ▾";
+                  wsCtx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                  const wallW = wsCtx.measureText(wallLabel).width + 14 * dpr;
+                  const wallX = dx + 44 * dpr;
+                  const wallH = 20 * dpr;
+                  const wallY = dy + (hdrH - wallH) / 2;
+                  wsCtx.fillStyle = t.uiElevated;
+                  drawRoundedRectPath(wsCtx, wallX, wallY, wallW, wallH, 2 * dpr);
+                  wsCtx.fill();
+                  wsCtx.strokeStyle = t.uiBorder;
+                  wsCtx.stroke();
+                  wsCtx.fillStyle =
+                    domThreshold > 0 ? t.uiTextPrimary : t.uiTextMuted;
+                  wsCtx.fillText(wallLabel, wallX + 7 * dpr, dy + hdrH / 2);
+
+                  // 100ms + close X
+                  wsCtx.fillStyle = t.uiTextMuted;
+                  wsCtx.textAlign = "right";
+                  wsCtx.fillText("100ms  ×", dx + dw - 12 * dpr, dy + hdrH / 2);
+
+                  wsCtx.beginPath();
+                  wsCtx.moveTo(dx, dy + hdrH);
+                  wsCtx.lineTo(dx + dw, dy + hdrH);
+                  wsCtx.stroke();
+
+                  // Bid/Ask meter
+                  const asks = depthSnap ? [...depthSnap.asks].reverse() : [];
+                  const bids = depthSnap ? depthSnap.bids : [];
+                  const totalAskQty = asks.reduce((acc, l) => acc + l.qty, 0);
+                  const totalBidQty = bids.reduce((acc, l) => acc + l.qty, 0);
+                  const totalBookQty = totalAskQty + totalBidQty;
+                  const bidRatioPct =
+                    totalBookQty > 0 ? (totalBidQty / totalBookQty) * 100 : 50;
+
+                  const meterTop = dy + hdrH;
+                  const meterH = 34 * dpr;
+                  wsCtx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                  wsCtx.fillStyle = t.upColor;
+                  wsCtx.textAlign = "left";
+                  wsCtx.fillText(
+                    `${bidRatioPct.toFixed(0)}% (${totalBidQty.toFixed(1)})`,
+                    dx + 12 * dpr,
+                    meterTop + 11 * dpr,
+                  );
+                  wsCtx.fillStyle = t.downColor;
+                  wsCtx.textAlign = "right";
+                  wsCtx.fillText(
+                    `(${totalAskQty.toFixed(1)}) ${(100 - bidRatioPct).toFixed(0)}%`,
+                    dx + dw - 12 * dpr,
+                    meterTop + 11 * dpr,
+                  );
+
+                  if (storeState.asciiUiEnabled) {
+                    const segs = 12;
+                    const filled = Math.max(
+                      0,
+                      Math.min(segs, Math.round((bidRatioPct / 100) * segs)),
+                    );
+                    const meterY = meterTop + 24 * dpr;
+                    wsCtx.font = `${Math.round(11 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                    wsCtx.fillStyle = t.uiTextMuted;
+                    wsCtx.textAlign = "left";
+                    wsCtx.fillText("[", dx + 12 * dpr, meterY);
+                    wsCtx.textAlign = "right";
+                    wsCtx.fillText("]", dx + dw - 12 * dpr, meterY);
+
+                    const barStrBid = "■".repeat(filled);
+                    const barStrAsk = "□".repeat(segs - filled);
+                    const totalCharsW = wsCtx.measureText(
+                      barStrBid + barStrAsk,
+                    ).width;
+                    const startX = dx + dw / 2 - totalCharsW / 2;
+                    wsCtx.textAlign = "left";
+                    wsCtx.fillStyle = t.upColor;
+                    wsCtx.fillText(barStrBid, startX, meterY);
+                    wsCtx.fillStyle = t.downColor;
+                    wsCtx.fillText(
+                      barStrAsk,
+                      startX + wsCtx.measureText(barStrBid).width,
+                      meterY,
+                    );
+                  } else {
+                    const barX = dx + 12 * dpr;
+                    const barW = dw - 24 * dpr;
+                    const barY = meterTop + 22 * dpr;
+                    const barH = 4 * dpr;
+                    wsCtx.fillStyle = hexToRgba(t.downColor, 0.35);
+                    wsCtx.fillRect(barX, barY, barW, barH);
+                    wsCtx.fillStyle = t.upColor;
+                    wsCtx.fillRect(barX, barY, (barW * bidRatioPct) / 100, barH);
+                  }
+
+                  wsCtx.strokeStyle = t.uiBorder;
+                  wsCtx.beginPath();
+                  wsCtx.moveTo(dx, meterTop + meterH);
+                  wsCtx.lineTo(dx + dw, meterTop + meterH);
+                  wsCtx.stroke();
+
+                  // Column header: Price | Size | Total
+                  const colHdrTop = meterTop + meterH;
+                  const colHdrH = 22 * dpr;
+                  const colSizeX = dx + dw * 0.64;
+                  const colTotalX = dx + dw - 12 * dpr;
+
+                  wsCtx.font = `500 ${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                  wsCtx.fillStyle = t.uiTextMuted;
+                  wsCtx.textAlign = "left";
+                  wsCtx.fillText("Price", dx + 12 * dpr, colHdrTop + colHdrH / 2);
+                  wsCtx.textAlign = "right";
+                  wsCtx.fillText("Size", colSizeX, colHdrTop + colHdrH / 2);
+                  wsCtx.fillText("Total", colTotalX, colHdrTop + colHdrH / 2);
+
+                  wsCtx.beginPath();
+                  wsCtx.moveTo(dx, colHdrTop + colHdrH);
+                  wsCtx.lineTo(dx + dw, colHdrTop + colHdrH);
+                  wsCtx.stroke();
+
+                  if (depthSnap) {
+                    const maxQty = Math.max(
+                      ...asks.map((a) => a.qty),
+                      ...bids.map((b) => b.qty),
+                      0.0001,
+                    );
+                    const bodyTop = colHdrTop + colHdrH;
+                    const spreadH = 22 * dpr;
+                    const halfH = Math.max(
+                      20,
+                      (dy + dh - bodyTop - spreadH) / 2,
+                    );
+                    const maxRowCount = Math.max(1, Math.max(asks.length, bids.length));
+                    const rowH = Math.max(
+                      14 * dpr,
+                      Math.min(28 * dpr, halfH / maxRowCount),
+                    );
+
+                    wsCtx.font = `${Math.round(10.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+
+                    const visibleAsks = asks.slice(
+                      Math.max(0, asks.length - Math.floor(halfH / rowH)),
+                    );
+                    visibleAsks.forEach((lvl, i) => {
+                      const ry =
+                        bodyTop + halfH - (visibleAsks.length - i) * rowH;
+                      const notionalUsd = lvl.price * lvl.qty;
+                      const isWall =
+                        domThreshold > 0 && notionalUsd >= domThreshold;
+                      const intensity = isWall
+                        ? Math.min(
+                            1,
+                            Math.max(0, (notionalUsd / domThreshold - 1) / 3),
+                          )
+                        : 0;
+                      const barAlpha = isWall ? 0.28 + intensity * 0.22 : 0.16;
+
+                      if (isWall) {
+                        wsCtx.fillStyle = hexToRgba(
+                          t.downColor,
+                          0.08 + intensity * 0.08,
+                        );
+                        wsCtx.fillRect(dx, ry, dw, rowH);
+                        wsCtx.fillStyle = t.downColor;
+                        wsCtx.fillRect(dx, ry, 2 * dpr, rowH);
+                      }
+
+                      const barW = Math.min(1, lvl.qty / maxQty) * dw;
+                      wsCtx.fillStyle = hexToRgba(t.downColor, barAlpha);
+                      wsCtx.fillRect(dx + dw - barW, ry, barW, rowH - 1);
+
+                      wsCtx.font = `${isWall ? "600 " : ""}${Math.round(10.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                      wsCtx.fillStyle = t.downColor;
+                      wsCtx.textAlign = "left";
+                      wsCtx.fillText(
+                        lvl.price.toFixed(priceDecimals),
+                        dx + 12 * dpr,
+                        ry + rowH / 2,
+                      );
+                      wsCtx.fillStyle = isWall
+                        ? t.uiTextPrimary
+                        : t.uiTextSecondary;
+                      wsCtx.textAlign = "right";
+                      wsCtx.fillText(fmtQty(lvl.qty), colSizeX, ry + rowH / 2);
+                      wsCtx.fillStyle = isWall ? t.uiTextPrimary : t.uiTextMuted;
+                      wsCtx.fillText(
+                        fmtUsd(notionalUsd),
+                        colTotalX,
+                        ry + rowH / 2,
+                      );
+                    });
+
+                    // Spread bar
+                    const spreadY = bodyTop + halfH;
+                    wsCtx.fillStyle = t.uiElevated;
+                    wsCtx.fillRect(dx, spreadY, dw, spreadH);
+                    wsCtx.strokeStyle = t.uiBorder;
+                    wsCtx.beginPath();
+                    wsCtx.moveTo(dx, spreadY);
+                    wsCtx.lineTo(dx + dw, spreadY);
+                    wsCtx.moveTo(dx, spreadY + spreadH);
+                    wsCtx.lineTo(dx + dw, spreadY + spreadH);
+                    wsCtx.stroke();
+
+                    const bestAsk =
+                      asks.length > 0 ? asks[asks.length - 1].price : 0;
+                    const bestBid = bids.length > 0 ? bids[0].price : 0;
+                    wsCtx.font = `600 ${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                    wsCtx.fillStyle = t.uiTextPrimary;
+                    wsCtx.textAlign = "left";
+                    wsCtx.fillText(
+                      bestBid > 0 ? bestBid.toFixed(priceDecimals) : "-",
+                      dx + 12 * dpr,
+                      spreadY + spreadH / 2,
+                    );
+                    wsCtx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                    wsCtx.fillStyle = t.uiTextMuted;
+                    wsCtx.textAlign = "right";
+                    wsCtx.fillText(
+                      `Spread ${bestAsk > 0 && bestBid > 0 ? (bestAsk - bestBid).toFixed(priceDecimals) : "-"}`,
+                      colTotalX,
+                      spreadY + spreadH / 2,
+                    );
+
+                    // Bids
+                    const visibleBids = bids.slice(
+                      0,
+                      Math.floor(halfH / rowH),
+                    );
+                    visibleBids.forEach((lvl, i) => {
+                      const ry = spreadY + spreadH + i * rowH;
+                      const notionalUsd = lvl.price * lvl.qty;
+                      const isWall =
+                        domThreshold > 0 && notionalUsd >= domThreshold;
+                      const intensity = isWall
+                        ? Math.min(
+                            1,
+                            Math.max(0, (notionalUsd / domThreshold - 1) / 3),
+                          )
+                        : 0;
+                      const barAlpha = isWall ? 0.28 + intensity * 0.22 : 0.14;
+
+                      if (isWall) {
+                        wsCtx.fillStyle = hexToRgba(
+                          t.upColor,
+                          0.08 + intensity * 0.08,
+                        );
+                        wsCtx.fillRect(dx, ry, dw, rowH);
+                        wsCtx.fillStyle = t.upColor;
+                        wsCtx.fillRect(dx, ry, 2 * dpr, rowH);
+                      }
+
+                      const barW = Math.min(1, lvl.qty / maxQty) * dw;
+                      wsCtx.fillStyle = hexToRgba(t.upColor, barAlpha);
+                      wsCtx.fillRect(dx + dw - barW, ry, barW, rowH - 1);
+
+                      wsCtx.font = `${isWall ? "600 " : ""}${Math.round(10.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                      wsCtx.fillStyle = t.upColor;
+                      wsCtx.textAlign = "left";
+                      wsCtx.fillText(
+                        lvl.price.toFixed(priceDecimals),
+                        dx + 12 * dpr,
+                        ry + rowH / 2,
+                      );
+                      wsCtx.fillStyle = isWall
+                        ? t.uiTextPrimary
+                        : t.uiTextSecondary;
+                      wsCtx.textAlign = "right";
+                      wsCtx.fillText(fmtQty(lvl.qty), colSizeX, ry + rowH / 2);
+                      wsCtx.fillStyle = isWall ? t.uiTextPrimary : t.uiTextMuted;
+                      wsCtx.fillText(
+                        fmtUsd(notionalUsd),
+                        colTotalX,
+                        ry + rowH / 2,
+                      );
+                    });
+                  }
+                  wsCtx.restore();
+                }
+              }
+
+              // T&S Panel
+              const tapeEl = document.querySelector(
+                "[data-tsh-tape-panel]",
+              ) as HTMLElement | null;
+              if (tapeEl && storeState.showTapePanel) {
+                const tRect = tapeEl.getBoundingClientRect();
+                if (tRect.width > 0 && tRect.height > 0) {
+                  const tx = (tRect.left - wsRect.left) * dpr;
+                  const ty = (tRect.top - wsRect.top) * dpr;
+                  const tw = tRect.width * dpr;
+                  const th = tRect.height * dpr;
+
+                  wsCtx.save();
+                  wsCtx.beginPath();
+                  wsCtx.rect(tx, ty, tw, th);
+                  wsCtx.clip();
+
+                  wsCtx.fillStyle = t.uiSurface;
+                  wsCtx.fillRect(tx, ty, tw, th);
+                  wsCtx.strokeStyle = t.uiBorder;
+                  wsCtx.lineWidth = Math.max(1, dpr);
+                  wsCtx.strokeRect(tx + 0.5, ty + 0.5, tw - 1, th - 1);
+
+                  const hdrH = 36 * dpr;
+                  wsCtx.fillStyle = t.uiTextPrimary;
+                  wsCtx.font = `600 ${Math.round(11 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                  wsCtx.textBaseline = "middle";
+                  wsCtx.textAlign = "left";
+                  wsCtx.fillText("Time & Sales", tx + 12 * dpr, ty + hdrH / 2);
+
+                  // Filter pill ("Big Only" / "All Ticks") + close X
+                  const filterLabel = storeState.tapeOnlyBigTrades
+                    ? "Big Only"
+                    : "All Ticks";
+                  wsCtx.font = `500 ${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                  const pillW = wsCtx.measureText(filterLabel).width + 14 * dpr;
+                  const pillH = 20 * dpr;
+                  const pillX = tx + tw - 28 * dpr - pillW;
+                  const pillY = ty + (hdrH - pillH) / 2;
+                  wsCtx.fillStyle = storeState.tapeOnlyBigTrades
+                    ? t.uiSubtle
+                    : t.uiElevated;
+                  drawRoundedRectPath(wsCtx, pillX, pillY, pillW, pillH, 2 * dpr);
+                  wsCtx.fill();
+                  wsCtx.strokeStyle = storeState.tapeOnlyBigTrades
+                    ? t.uiBorderStrong
+                    : t.uiBorder;
+                  wsCtx.stroke();
+                  wsCtx.fillStyle = storeState.tapeOnlyBigTrades
+                    ? t.uiTextPrimary
+                    : t.uiTextSecondary;
+                  wsCtx.textAlign = "center";
+                  wsCtx.fillText(
+                    filterLabel,
+                    pillX + pillW / 2,
+                    ty + hdrH / 2,
+                  );
+
+                  wsCtx.fillStyle = t.uiTextSecondary;
+                  wsCtx.textAlign = "right";
+                  wsCtx.fillText("×", tx + tw - 12 * dpr, ty + hdrH / 2);
+
+                  wsCtx.strokeStyle = t.uiBorder;
+                  wsCtx.beginPath();
+                  wsCtx.moveTo(tx, ty + hdrH);
+                  wsCtx.lineTo(tx + tw, ty + hdrH);
+                  wsCtx.stroke();
+
+                  // Column headers: Time | Price | Qty | Value
+                  const colHdrTop = ty + hdrH;
+                  const colHdrH = 22 * dpr;
+                  const colTimeX = tx + 12 * dpr;
+                  const colPriceX = tx + tw * 0.28;
+                  const colQtyX = tx + tw * 0.74;
+                  const colValX = tx + tw - 12 * dpr;
+
+                  wsCtx.font = `500 ${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                  wsCtx.fillStyle = t.uiTextMuted;
+                  wsCtx.textAlign = "left";
+                  wsCtx.fillText("Time", colTimeX, colHdrTop + colHdrH / 2);
+                  wsCtx.fillText("Price", colPriceX, colHdrTop + colHdrH / 2);
+                  wsCtx.textAlign = "right";
+                  wsCtx.fillText("Qty", colQtyX, colHdrTop + colHdrH / 2);
+                  wsCtx.fillText("Value", colValX, colHdrTop + colHdrH / 2);
+
+                  wsCtx.beginPath();
+                  wsCtx.moveTo(tx, colHdrTop + colHdrH);
+                  wsCtx.lineTo(tx + tw, colHdrTop + colHdrH);
+                  wsCtx.stroke();
+
+                  const trades = storeState.tapeOnlyBigTrades
+                    ? aggregatorRef.current.getBigTrades(
+                        storeState.bigTrades.filterMin,
+                        storeState.bigTrades.filterMax,
+                        storeState.bigTrades.inputMode,
+                        60,
+                      )
+                    : aggregatorRef.current.getRecentTrades().slice(0, 60);
+
+                  const bodyTop = colHdrTop + colHdrH;
+                  const rowH = 21 * dpr;
+                  const maxRows = Math.floor((ty + th - bodyTop) / rowH);
+
+                  trades.slice(0, maxRows).forEach((tr, i) => {
+                    const ry = bodyTop + i * rowH;
+                    const isBuy = !tr.isBuyerMaker;
+                    const sideColor = isBuy ? t.upColor : t.downColor;
+                    const metric =
+                      storeState.bigTrades.inputMode === "quote_usd"
+                        ? tr.quoteQty
+                        : tr.qty;
+                    const isBig =
+                      metric >= storeState.bigTrades.filterMin &&
+                      (storeState.bigTrades.filterMax <= 0 ||
+                        metric <= storeState.bigTrades.filterMax);
+
+                    if (isBig) {
+                      wsCtx.fillStyle = hexToRgba(sideColor, 0.16);
+                      wsCtx.fillRect(tx, ry, tw, rowH);
+                    }
+
+                    wsCtx.strokeStyle = t.uiBorder;
+                    wsCtx.beginPath();
+                    wsCtx.moveTo(tx, ry + rowH - 0.5);
+                    wsCtx.lineTo(tx + tw, ry + rowH - 0.5);
+                    wsCtx.stroke();
+
+                    wsCtx.font = `${isBig ? "600 " : ""}${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                    wsCtx.fillStyle = t.uiTextMuted;
+                    wsCtx.textAlign = "left";
+                    wsCtx.fillText(
+                      fmtTime(tr.time),
+                      colTimeX,
+                      ry + rowH / 2,
+                    );
+
+                    wsCtx.font = `${isBig ? "600 " : ""}${Math.round(10.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                    wsCtx.fillStyle = sideColor;
+                    wsCtx.fillText(
+                      tr.price.toFixed(priceDecimals),
+                      colPriceX,
+                      ry + rowH / 2,
+                    );
+
+                    wsCtx.fillStyle = t.uiTextPrimary;
+                    wsCtx.textAlign = "right";
+                    wsCtx.fillText(fmtQty(tr.qty), colQtyX, ry + rowH / 2);
+
+                    wsCtx.fillStyle = isBig
+                      ? t.uiTextPrimary
+                      : t.uiTextSecondary;
+                    wsCtx.fillText(fmtUsd(tr.quoteQty), colValX, ry + rowH / 2);
+                  });
+
+                  wsCtx.restore();
+                }
+              }
+
+              // Footer bar
+              const footerEl = document.querySelector(
+                "[data-tsh-footer]",
+              ) as HTMLElement | null;
+              if (footerEl) {
+                await paintDomSubtreeToCanvas(wsCtx, footerEl, wsRect, dpr);
+              }
+
+              outCanvas = wsCanvas;
+            }
+          }
+        }
+      }
+
+      const prefix = snapshotMode === "full_workspace" ? "TSH_Workspace" : "TSH";
+      const filename = `${prefix}_${sym}_${tf}_${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}.png`;
+
+      const triggerDownload = (url: string, revokeAfter: boolean, toastMsg?: string) => {
         const anchor = document.createElement("a");
         anchor.href = url;
         anchor.download = filename;
@@ -429,25 +1231,63 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
 
-        setSnapshotToast(`Saved ${filename}`);
+        setSnapshotToast(toastMsg ?? `Saved ${filename}`);
       };
 
-      try {
-        outCanvas.toBlob((blob) => {
-          if (blob) {
-            triggerDownload(URL.createObjectURL(blob), true);
-          } else {
-            triggerDownload(outCanvas.toDataURL("image/png"), false);
-          }
-        }, "image/png");
-      } catch {
-        triggerDownload(outCanvas.toDataURL("image/png"), false);
+      const downloadCanvas = (toastMsg?: string) => {
+        try {
+          outCanvas.toBlob((blob) => {
+            if (blob) {
+              triggerDownload(URL.createObjectURL(blob), true, toastMsg);
+            } else {
+              triggerDownload(outCanvas.toDataURL("image/png"), false, toastMsg);
+            }
+          }, "image/png");
+        } catch {
+          triggerDownload(outCanvas.toDataURL("image/png"), false, toastMsg);
+        }
+      };
+
+      if (snapshotAction === "clipboard") {
+        if (
+          typeof navigator !== "undefined" &&
+          navigator.clipboard &&
+          typeof ClipboardItem !== "undefined"
+        ) {
+          outCanvas.toBlob(async (blob) => {
+            if (!blob) {
+              downloadCanvas(`Clipboard unavailable — saved ${filename}`);
+              return;
+            }
+            try {
+              await navigator.clipboard.write([
+                new ClipboardItem({ "image/png": blob }),
+              ]);
+              setSnapshotToast(
+                snapshotMode === "full_workspace"
+                  ? "Copied workspace snapshot to clipboard"
+                  : "Copied chart snapshot to clipboard",
+              );
+            } catch {
+              triggerDownload(
+                URL.createObjectURL(blob),
+                true,
+                `Clipboard blocked — saved ${filename}`,
+              );
+            }
+          }, "image/png");
+        } else {
+          downloadCanvas(`Clipboard unsupported — saved ${filename}`);
+        }
+        return;
       }
-    }, []);
+
+      downloadCanvas();
+    }, [aggregatorRef]);
 
     useEffect(() => {
       if (snapshotTrigger <= 0) return;
-      captureChartSnapshot();
+      void captureChartSnapshot();
     }, [snapshotTrigger, captureChartSnapshot]);
 
     useEffect(() => {

@@ -212,6 +212,7 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
         {/* PANEL KIRI: ORDER BOOK (DOM) */}
         {showDomPanel && (
           <div
+            data-tsh-dom-panel
             style={
               isSplitSideBySide ? { borderColor: theme.uiBorder } : undefined
             }
@@ -564,7 +565,9 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
 
         {/* PANEL KANAN: TIME & SALES (LIVE TAPE) */}
         {showTapePanel && (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div
+            data-tsh-tape-panel
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <div
               className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3"
               style={{ borderColor: theme.uiBorder }}

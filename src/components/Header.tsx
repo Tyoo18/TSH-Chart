@@ -4,7 +4,7 @@ import {
   getBuiltInIndicatorPresets,
   useTerminalStore,
 } from "../store/useTerminalStore";
-import type { IndicatorCategory, Timeframe } from "../types/market";
+import type { IndicatorCategory, SnapshotAction, SnapshotMode, Timeframe } from "../types/market";
 import { TerminalIcon } from "./AsciiIcons";
 import { SymbolSearchModal } from "./SymbolSearchModal";
 
@@ -116,6 +116,7 @@ export const Header: React.FC = () => {
   const [appliedPresetId, setAppliedPresetId] = useState<string | null>(null);
 
   const [isFullscreen, setIsFullscreen] = React.useState(false);
+  const [snapshotMenuOpen, setSnapshotMenuOpen] = useState(false);
 
   const canFullscreen =
     typeof document !== "undefined" &&
@@ -170,6 +171,7 @@ export const Header: React.FC = () => {
   const tfDropdownRef = useRef<HTMLDivElement | null>(null);
   const indDropdownRef = useRef<HTMLDivElement | null>(null);
   const indSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const snapshotMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -188,7 +190,7 @@ export const Header: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!indDropdownOpen && !tfDropdownOpen) {
+    if (!indDropdownOpen && !tfDropdownOpen && !snapshotMenuOpen) {
       setShowAddPicker(false);
       setIndSearch("");
       return;
@@ -202,11 +204,19 @@ export const Header: React.FC = () => {
       if (tfDropdownRef.current && !tfDropdownRef.current.contains(node)) {
         setTfDropdownOpen(false);
       }
+      if (snapshotMenuRef.current && !snapshotMenuRef.current.contains(node)) {
+        setSnapshotMenuOpen(false);
+      }
     };
 
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
-  }, [indDropdownOpen, tfDropdownOpen]);
+  }, [indDropdownOpen, tfDropdownOpen, snapshotMenuOpen]);
+
+  const triggerSnapshot = (mode: SnapshotMode, action: SnapshotAction) => {
+    setSnapshotMenuOpen(false);
+    requestChartSnapshot(mode, action);
+  };
 
   useEffect(() => {
     if (showAddPicker) {
@@ -248,6 +258,7 @@ export const Header: React.FC = () => {
   return (
     <>
       <header
+        data-tsh-header
         style={{
           backgroundColor: theme.uiSurface,
           borderColor: theme.uiBorder,
@@ -945,18 +956,112 @@ export const Header: React.FC = () => {
             <span className="hidden md:inline">{statusConfig.label}</span>
           </div>
 
-          <button
-            type="button"
-            onClick={requestChartSnapshot}
-            title="Take Chart Snapshot (.png)"
-            className="flex h-full w-7 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10 sm:w-9"
-            style={{
-              borderColor: theme.uiBorder,
-              color: theme.uiTextSecondary,
-            }}
+          <div
+            ref={snapshotMenuRef}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="relative h-full"
           >
-            <TerminalIcon name="camera" className="h-3.5 w-3.5" />
-          </button>
+            <button
+              type="button"
+              onClick={() => setSnapshotMenuOpen((v) => !v)}
+              title="Take Snapshot (Chart / Workspace)"
+              className="flex h-full w-7 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10 sm:w-9"
+              style={{
+                borderColor: theme.uiBorder,
+                backgroundColor: snapshotMenuOpen ? theme.uiSubtle : "transparent",
+                color: snapshotMenuOpen
+                  ? theme.uiTextPrimary
+                  : theme.uiTextSecondary,
+              }}
+            >
+              <TerminalIcon name="camera" className="h-3.5 w-3.5" />
+            </button>
+
+            {snapshotMenuOpen && (
+              <div
+                className="fixed top-9 right-2 z-50 mt-1 w-60 rounded-md border p-2 shadow-xl md:absolute md:top-full md:right-0"
+                style={{
+                  backgroundColor: theme.uiSurface,
+                  borderColor: theme.uiBorder,
+                  color: theme.uiTextPrimary,
+                }}
+              >
+                <div
+                  className="mb-1.5 px-1 text-[10px] font-semibold tracking-wider uppercase"
+                  style={{ color: theme.uiTextMuted }}
+                >
+                  Snapshot
+                </div>
+
+                {(
+                  [
+                    {
+                      mode: "chart_only" as SnapshotMode,
+                      title: "Chart Only",
+                      desc: "Canvas, alerts & stamp",
+                    },
+                    {
+                      mode: "full_workspace" as SnapshotMode,
+                      title: "Full Workspace",
+                      desc: "Header, chart, DOM & T&S",
+                    },
+                  ] as const
+                ).map((item, idx) => (
+                  <div
+                    key={item.mode}
+                    className={`rounded-xs border p-2 ${idx > 0 ? "mt-1.5" : ""}`}
+                    style={{
+                      backgroundColor: theme.uiElevated,
+                      borderColor: theme.uiBorder,
+                    }}
+                  >
+                    <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                      <span
+                        className="text-[11px] font-semibold"
+                        style={{ color: theme.uiTextPrimary }}
+                      >
+                        {item.title}
+                      </span>
+                      <span
+                        className="text-[9px]"
+                        style={{ color: theme.uiTextMuted }}
+                      >
+                        {item.desc}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => triggerSnapshot(item.mode, "download")}
+                        className="flex cursor-pointer items-center justify-center gap-1 rounded-xs border px-2 py-1 text-[10px] font-medium transition-colors hover:bg-zinc-500/10"
+                        style={{
+                          backgroundColor: theme.uiSurface,
+                          borderColor: theme.uiBorder,
+                          color: theme.uiTextPrimary,
+                        }}
+                      >
+                        <TerminalIcon name="camera" className="h-3 w-3" />
+                        <span>Save .png</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => triggerSnapshot(item.mode, "clipboard")}
+                        className="flex cursor-pointer items-center justify-center gap-1 rounded-xs border px-2 py-1 text-[10px] font-medium transition-colors hover:bg-zinc-500/10"
+                        style={{
+                          backgroundColor: theme.uiSurface,
+                          borderColor: theme.uiBorder,
+                          color: theme.uiTextPrimary,
+                        }}
+                      >
+                        <TerminalIcon name="copy" className="h-3 w-3" />
+                        <span>Copy</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {canFullscreen && (
             <button

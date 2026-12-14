@@ -25,6 +25,10 @@ export type LineStyleType = "solid" | "dashed" | "dotted";
 
 export type ThemeMode = "dark" | "light";
 
+export type SnapshotMode = "chart_only" | "full_workspace";
+
+export type SnapshotAction = "download" | "clipboard";
+
 export type FootprintPosition = "right" | "overlay" | "left";
 
 export type FootprintDisplayMode =
@@ -113,9 +117,10 @@ export interface DrawingObject {
   fillOpacity: number; // 0 - 100
   visible: boolean;
   locked: boolean;
-  // Line extensions
+  // Line extensions & Rectangle
   extendLeft?: boolean;
   extendRight?: boolean;
+  showMidline?: boolean;
   // Fib Retracement
   fibLevels?: number[];
   fibExtendRight?: boolean;

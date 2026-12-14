@@ -94,6 +94,7 @@ export const App: React.FC = () => {
         backgroundColor: theme.uiSurface,
         color: theme.uiTextPrimary,
       }}
+      data-tsh-workspace
       className="flex h-dvh w-screen flex-col overflow-hidden"
     >
       <Header />
@@ -110,6 +111,7 @@ export const App: React.FC = () => {
           </div>
 
           <footer
+            data-tsh-footer
             style={{
               backgroundColor: theme.uiSurface,
               borderColor: theme.uiBorder,

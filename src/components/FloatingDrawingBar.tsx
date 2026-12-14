@@ -265,6 +265,33 @@ export const FloatingDrawingBar: React.FC<FloatingDrawingBarProps> = ({
         </>
       )}
 
+      {/* Rectangle 50% Midline Toggle */}
+      {drawing.type === "rect" && (
+        <button
+          type="button"
+          disabled={drawing.locked}
+          onClick={() =>
+            updateDrawing(symbol, drawing.id, {
+              showMidline: !(drawing.showMidline ?? false),
+            })
+          }
+          title="Toggle 50% Equilibrium Midline"
+          className="cursor-pointer rounded-xs border px-2 py-0.5 font-mono text-[10px] transition-colors"
+          style={{
+            backgroundColor: drawing.showMidline
+              ? theme.uiSubtle
+              : theme.uiElevated,
+            borderColor: theme.uiBorder,
+            color: drawing.showMidline
+              ? theme.uiTextPrimary
+              : theme.uiTextSecondary,
+            fontWeight: drawing.showMidline ? 600 : 400,
+          }}
+        >
+          50%
+        </button>
+      )}
+
       {/* AVWAP ±1σ Toggle */}
       {isAvwapTool && (
         <button

@@ -494,6 +494,7 @@ export const LeftDrawingToolbar: React.FC = () => {
     <>
       {/* Desktop: Permanent Left Rail */}
       <aside
+        data-tsh-toolbar
         style={{
           backgroundColor: theme.uiSurface,
           borderColor: theme.uiBorder,

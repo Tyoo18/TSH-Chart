@@ -136,7 +136,20 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
   - **Toggleable ASCII UI Icons (`asciiUiEnabled`):** 30 glyph UI (`<TerminalIcon/>`) dan 11 glyph drawing tools (`<AsciiDrawingToolIcon/>`) pada grid `24x24` di `src/components/AsciiIcons.tsx` dengan fallback `lucide-react`.
 
-  - **Dot-Matrix / ASCII Canvas Renderer (`src/utils/asciiCanvas.ts`):** Render dot-matrix presisi DPR pada **Candle Body** (`theme.asciiCandles`), **CVD / Volume Delta Histogram** (`DeltaAsciiPrimitive`), **Auto Volume Profile** (`volume`, `delta`, `bid_ask`, `volume_delta_side`), **FRVP / AVP** (`vpAsciiRender`), **Big Trades** (`circle` & `square`), dan **Absorption** (`diamond`), lengkap dengan toggle di `SettingsModal.tsx` & `IndicatorSettingsModal.tsx`.
+  - **Dot-Matrix / ASCII Canvas Renderer (`src/utils/asciiCanvas.ts`):** Render dot-matrix presisi DPR pada **Candle Body** (`theme.asciiCandles`), **CVD / Volume Delta Histogram** (`DeltaAsciiPrimitive`), **Auto Volume Profile** (`volume`, `delta`, `bid_ask`, `volume_delta_side`), **FRVP / AVP** (`vpAsciiRender`), **Big Trades** (`circle` & `square`), **Absorption** (`diamond`), dan **Delta Divergence & Exhaustion** (`drawDotMatrixTriangle`), lengkap dengan toggle di `SettingsModal.tsx` & `IndicatorSettingsModal.tsx`.
+
+- **CVD Line Overlay & Delta Divergence / Exhaustion:**
+  - **CVD Line Overlay (Sub-Pane Volume Delta):** Layer `LineSeries` (`priceScaleId: "cvd-overlay"`) di sub-pane Volume Delta dengan skala independen, toggle `Show Delta Bars` / `Show CVD Line`, warna kustom, serta opsi `Reset CVD per Session (UTC)` dengan sinkronisasi real-time, rollover, dan backfill (`cvdTrackerRef`).
+  - **Delta Divergence & Exhaustion (`delta_exhaustion`):** Indikator terpisah di main chart (`ALL_INDICATOR_CATALOG`) dengan `getDeltaExhaustionEvents()` di `CandleAggregator.ts` berbasis `baseTick` untuk mendeteksi Delta Divergence di swing high/low lokal dan Aggressive Exhaustion di ujung wick, lengkap dengan marker segitiga reguler & dot-matrix ASCII, tag label (`DIV` / `EXH` / `DIV+EXH`), dan hover tooltip interaktif di `FootprintPrimitive.ts`.
+
+- **PWA Standalone, Fullscreen & Responsive Mobile Layout:**
+  - **PWA Standalone:** Konfigurasi `public/manifest.webmanifest` (`standalone`), service worker network-first (`public/sw.js`) khusus same-origin shell, meta tags iOS/Android di `index.html`, dan generator ikon (`scripts/generate-pwa-icons.mjs`).
+  - **Fullscreen Toggle:** Tombol toggle Fullscreen (`maximize`/`minimize`) di `Header.tsx` dengan listener `fullscreenchange` / `webkitfullscreenchange`.
+  - **Responsive Mobile Layout (`< md`):** Root height `100dvh` & `@utility no-scrollbar` di `src/index.css`, header compact dengan dropdown `fixed` anti-clip di `Header.tsx`, toolbar drawing collapsible dengan floating toggle di `LeftDrawingToolbar.tsx`, serta bottom-split panel `DOM` & `T&S` (`h-[42dvh] border-t`) di `OrderflowSidebar.tsx` dan `App.tsx`.
+
+- **Upgraded Snapshot & Rectangle 50% Midline:**
+  - **Snapshot (`Chart Only` & `Full Workspace`):** Popover menu di `Header.tsx` untuk memilih `Chart Only` vs `Full Workspace` (komposit penuh Header, Toolbar, Chart + badge sumbu harga + Price Alerts, DOM, T&S, Footer) dengan aksi `Save .png` maupun `Copy to Clipboard` (`ClipboardItem` + fallback download).
+  - **Rectangle 50% Equilibrium Midline:** Opsi `showMidline` pada `DrawingObject` (`DrawingPrimitive.ts`) yang menggambar garis putus-putus horizontal 50%, disertai checkbox `Show Midline (50%)` di `DrawingSettingsModal.tsx` dan tombol toggle cepat `50%` di `FloatingDrawingBar.tsx`.
 
 ## 6. Architectural Notes
 
@@ -152,73 +165,11 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 7. Pending TODOs
 
-1. **Fix PWA Standalone**
+Semua item TODO (1–6) telah selesai diimplementasikan dan dipindahkan ke bagian **Implemented Features**:
 
-   $$
-   DONE
-   $$
-   - **File diubah:** `index.html` (tambah `<link rel="manifest">`, `theme-color` `#0D0D11`, `mobile-web-app-capable`, `apple-mobile-web-app-*`, `apple-touch-icon`, `viewport-fit=cover`, dan registrasi `/sw.js`).
-
-   - **File baru:**
-     - `public/manifest.webmanifest` (Web App Manifest `standalone`, `start_url: "/"`, icon `192x192`, `512x512`, `maskable`).
-
-     - `public/sw.js` (service worker minimal network-first khusus same-origin shell tanpa menyentuh endpoint Binance).
-
-     - `scripts/generate-pwa-icons.mjs` + `public/icon-192.png`, `public/icon-512.png`, `public/icon-maskable-512.png`.
-
-2. **Toggle Fullscreen di Header**
-
-   $$
-   DONE
-   $$
-   - **File diubah:**
-     - `src/components/AsciiIcons.tsx` — Menambah glyph dot-matrix `"maximize"` dan `"minimize"` pada `renderAsciiGlyph()` serta mapping `Maximize2` / `Minimize2` di `LUCIDE_MAP`.
-
-     - `src/components/Header.tsx` — Menambah state `isFullscreen`, listener `fullscreenchange` / `webkitfullscreenchange`, handler `toggleFullscreen()`, dan tombol toggle Fullscreen di topbar kanan.
-
-3. **Responsive Mobile Layout (Header, Toolbar & Drawer)**
-
-   $$
-   DONE
-   $$
-   - **File diubah:**
-     - `src/index.css` — Menambah `@utility no-scrollbar` dan mengubah root height ke `100dvh`.
-
-     - `src/components/Header.tsx` — Mode compact di `< md` (`whitespace-nowrap`, ringkas label brand & indikator, timeframe aktif tunggal di mobile) serta positioning `fixed` pada dropdown timeframe dan indikator agar tidak ter-clip.
-
-     - `src/components/LeftDrawingToolbar.tsx` — Toolbar kiri collapsible di mobile (`< md`) dengan tombol toggle floating di pojok kiri bawah.
-
-     - `src/components/OrderflowSidebar.tsx` — Menambah deteksi viewport `< 768px` (`isMobileViewport`) agar panel `DOM` & `T&S` tampil full-width (`h-[42dvh] border-t`) sebagai bottom split di mobile.
-
-     - `src/App.tsx` — Mengubah `<main>` menjadi `flex-col md:flex-row`, menyembunyikan resize handle vertikal dan footer di `< md`.
-
-4. ~~**Konfirmasi Pelemahan Buyer/Seller (CVD + Delta Divergence / Exhaustion)**~~ **[DONE]**
-
-   Arsitektur dibagi dua jalur sesuai posisi di layar dan dieksekusi bertahap:
-   - **Batch 04A — CVD Line Overlay (Sub-Pane Volume Delta)** **\[DONE\]**
-     - **File diubah (Batch 04A):**
-       - `src/types/market.ts` — Menambah `showHistogram`, `showCvdLine`, `cvdColor`, dan `cvdSessionReset` pada `DeltaSettings`.
-
-       - `src/store/useTerminalStore.ts` — Menambah default values CVD pada `DEFAULT_DELTA_SETTINGS`.
-
-       - `src/components/ChartContainer.tsx` — Menambah `buildCvdSeriesData()`, `cvdSeries` (`LineSeries`) dengan `priceScaleId: "cvd-overlay"` dan `scaleMargins` selaras dengan sub-pane `"delta"`, serta sinkronisasi real-time/rollover/backfill via `cvdTrackerRef`.
-
-       - `src/components/IndicatorSettingsModal.tsx` — Menambah kontrol `Show Delta Bars`, `Show CVD Line`, `CVD Line Color`, dan `Reset CVD per Session (UTC)` pada tab Volume Delta.
-
-   - ~~**Batch 04B — Delta Divergence & Exhaustion (Indikator Terpisah di Main Chart)**~~ **[DONE]**
-     - **File diubah (Batch 04B):**
-       - `src/types/market.ts` — Menambah `"delta_exhaustion"` ke `IndicatorId`, tipe `DeltaExhaustionSide`, `DeltaExhaustionKind`, `DeltaExhaustionEvent`, `DeltaExhaustionSettings`, dan field `deltaExhaustion` pada `IndicatorInstance`.
-
-       - `src/store/useTerminalStore.ts` — Daftarkan `delta_exhaustion` di `ALL_INDICATOR_CATALOG`, `DEFAULT_DELTA_EXHAUSTION_SETTINGS`, serta handler format/create/update instance.
-
-       - `src/core/CandleAggregator.ts` — Menambah `getDeltaExhaustionEvents()` dengan caching berbasis `dataRevision` untuk deteksi Delta Divergence di swing high/low lokal dan Aggressive Exhaustion di ujung wick pada resolusi `baseTick`.
-
-       - `src/plugins/FootprintPrimitive.ts` — Menambah render marker segitiga reguler & dot-matrix ASCII (`drawDotMatrixTriangle`), tag label (`DIV` / `EXH` / `DIV+EXH`), serta hover tooltip interaktif.
-
-       - `src/components/ChartContainer.tsx` & `src/components/IndicatorSettingsModal.tsx` — Menambah memo `visibleDeltaExhaustions` + sinkronisasi primitive dan panel pengaturan parameter/warna/ASCII render.
-
-5. **Upgrade Fitur Snapshot (Full Workspace + Copy to Clipboard)**
-   - Tambah pilihan mode capture pada `snapshotTrigger` (`Chart Only` vs `Full Workspace` termasuk Header dan panel DOM/T&S) serta opsi **Copy Image to Clipboard** selain download file `.png`.
-
-6. **Polish Tool Rectangle (Garis Tengah 50% / Equilibrium)**
-   - Tambah opsi toggle `Show Midline (50%)` di `DrawingSettingsModal.tsx` dan `DrawingPrimitive.ts` khusus untuk Rectangle tool agar praktis menandai titik tengah zona supply/demand.
+- [x] **1. Fix PWA Standalone** (`index.html`, `public/manifest.webmanifest`, `public/sw.js`, `scripts/generate-pwa-icons.mjs`)
+- [x] **2. Toggle Fullscreen di Header** (`src/components/AsciiIcons.tsx`, `src/components/Header.tsx`)
+- [x] **3. Responsive Mobile Layout** (`src/index.css`, `src/components/Header.tsx`, `src/components/LeftDrawingToolbar.tsx`, `src/components/OrderflowSidebar.tsx`, `src/App.tsx`)
+- [x] **4. Konfirmasi Pelemahan Buyer/Seller — Batch 04A (CVD Line Overlay) & Batch 04B (Delta Divergence & Exhaustion)** (`src/types/market.ts`, `src/store/useTerminalStore.ts`, `src/core/CandleAggregator.ts`, `src/plugins/FootprintPrimitive.ts`, `src/components/ChartContainer.tsx`, `src/components/IndicatorSettingsModal.tsx`)
+- [x] **5. Upgrade Fitur Snapshot — Full Workspace & Copy to Clipboard** (`src/types/market.ts`, `src/store/useTerminalStore.ts`, `src/components/Header.tsx`, `src/App.tsx`, `src/components/LeftDrawingToolbar.tsx`, `src/components/OrderflowSidebar.tsx`, `src/components/ChartContainer.tsx`)
+- [x] **6. Polish Tool Rectangle — Garis Tengah 50% / Equilibrium** (`src/types/market.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/DrawingSettingsModal.tsx`, `src/components/FloatingDrawingBar.tsx`)

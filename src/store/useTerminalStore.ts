@@ -21,6 +21,8 @@ import type {
   OpenInterestSettings,
   PairSymbol,
   PriceAlert,
+  SnapshotAction,
+  SnapshotMode,
   Timeframe,
   VolumeProfileSettings,
   VwapSettings,
@@ -969,6 +971,8 @@ interface TerminalState {
 
   // Phase 4C: Workspace Snapshot & Indicator Presets
   snapshotTrigger: number;
+  snapshotMode: SnapshotMode;
+  snapshotAction: SnapshotAction;
   indicatorPresets: IndicatorPreset[];
   drawingPresets: DrawingStylePreset[];
 
@@ -1023,7 +1027,7 @@ interface TerminalState {
   resetAllSettings: () => void;
 
   // Phase 4C: Workspace Snapshot & Indicator Presets
-  requestChartSnapshot: () => void;
+  requestChartSnapshot: (mode?: SnapshotMode, action?: SnapshotAction) => void;
   saveIndicatorPreset: (name: string) => IndicatorPreset;
   applyIndicatorPreset: (presetId: string) => void;
   deleteIndicatorPreset: (presetId: string) => void;
@@ -1340,6 +1344,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
 
   // Phase 4C: Workspace Snapshot & Indicator Presets
   snapshotTrigger: 0,
+  snapshotMode: "chart_only",
+  snapshotAction: "download",
   indicatorPresets: loadJson<IndicatorPreset[]>(
     INDICATOR_PRESETS_STORAGE_KEY,
     [],
@@ -1892,8 +1898,12 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     }),
 
   // Phase 4C: Workspace Snapshot & Indicator Presets
-  requestChartSnapshot: () =>
-    set((s) => ({ snapshotTrigger: s.snapshotTrigger + 1 })),
+  requestChartSnapshot: (mode = "chart_only", action = "download") =>
+    set((s) => ({
+      snapshotMode: mode,
+      snapshotAction: action,
+      snapshotTrigger: s.snapshotTrigger + 1,
+    })),
 
   saveIndicatorPreset: (rawName) => {
     const trimmed = rawName.trim() || "Custom Preset";

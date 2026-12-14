@@ -1103,23 +1103,38 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
       </div>
 
       {drawing.type === "rect" && (
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-xs text-zinc-300">Fill Opacity (%)</span>
-          <div className="flex items-center gap-2">
-            <input
-              type="range"
-              min={0}
-              max={90}
-              disabled={drawing.locked}
-              value={drawing.fillOpacity}
-              onChange={(e) => patch({ fillOpacity: Number(e.target.value) })}
-              className="w-28 accent-[#2962ff]"
-            />
-            <span className="w-10 text-right font-mono text-xs text-zinc-200">
-              {drawing.fillOpacity}%
-            </span>
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs text-zinc-300">Fill Opacity (%)</span>
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={0}
+                max={90}
+                disabled={drawing.locked}
+                value={drawing.fillOpacity}
+                onChange={(e) => patch({ fillOpacity: Number(e.target.value) })}
+                className="w-28 accent-[#2962ff]"
+              />
+              <span className="w-10 text-right font-mono text-xs text-zinc-200">
+                {drawing.fillOpacity}%
+              </span>
+            </div>
           </div>
-        </div>
+
+          <div className="flex items-center justify-between pt-1">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+              <input
+                type="checkbox"
+                disabled={drawing.locked}
+                checked={drawing.showMidline ?? false}
+                onChange={(e) => patch({ showMidline: e.target.checked })}
+                className="accent-[#2962ff]"
+              />
+              <span>Show Midline (50%)</span>
+            </label>
+          </div>
+        </>
       )}
 
       {drawing.type === "trendline" && (
