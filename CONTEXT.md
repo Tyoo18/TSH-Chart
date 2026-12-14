@@ -149,3 +149,26 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 - **Unfinished Auction (AU) Di-drop:** Untuk market crypto (`BTCUSDT`) dan gold (`XAUUSDT`) di Binance, tick rapat dan order ritel membuat UA menghasilkan terlalu banyak noise dibanding CME futures (`ES`/`NQ`).
 
 - **Absorption vs Footprint Tick:** `CandleAggregator` menyimpan `candle.levels` pada resolusi `baseTick` halus (`getSymbolBaseTick(symbol)`) sehingga sensitivitas `getAbsorptionEvents()` independen dari `tickSize` Footprint, sementara `FootprintPrimitive` melakukan merge ke `effectiveStep` saat render.
+
+## 7. Pending TODOs
+
+1. **Fix PWA Standalone**
+   - Tambah atau perbaiki `manifest.webmanifest` (`display: "standalone"`, `start_url`, `scope`, serta icon `192x192` & `512x512` maskable) dan meta tag PWA di `index.html` supaya Android/iOS membuka TSH-Chart sebagai aplikasi full-screen tanpa bar URL di atas.
+
+2. **Toggle Fullscreen di Header**
+   - Tambah tombol toggle Fullscreen di topbar kanan (`Header.tsx`) memakai Browser Fullscreen API (`requestFullscreen` / `exitFullscreen`) lengkap dengan listener `fullscreenchange` (agar status ikon tetap sinkron jika keluar via tombol `Esc`) serta support mode `asciiUiEnabled`.
+
+3. **Responsive Mobile Layout (Header, Toolbar & Drawer)**
+   - Rapikan `Header.tsx` di layar `< 768px` (cegah teks `TSH-Chart` wrap 2 baris, gunakan compact icon mode / horizontal scroll agar tombol `Indicators`, Snapshot, Fullscreen, Settings, `DOM`, dan `T&S` tidak terpotong di pinggir kanan).
+   - Ubah `LeftDrawingToolbar.tsx` di mobile menjadi collapsible atau tombol floating pojok layar agar area chart mendapat lebar penuh.
+   - Ubah `OrderflowSidebar.tsx` (`DOM` & `T&S`) tampil sebagai slide-over drawer atau bottom sheet di viewport kecil agar tidak menjepit canvas chart.
+
+4. **Konfirmasi Pelemahan Buyer/Seller (CVD + Delta Divergence / Exhaustion)**
+   - **CVD Line Overlay:** Tambah opsi garis Cumulative Volume Delta di dalam sub-pane Volume Delta yang sudah ada (`ChartContainer.tsx` & `IndicatorSettingsModal.tsx`) untuk membaca _swing divergence_ antara struktur harga di zona dan akumulasi delta.
+   - **Delta Divergence & Exhaustion Marker:** Tambah deteksi pelemahan agresor di ujung candle/zona (harga membuat _new high/low_ lokal tetapi Delta candle berlawanan arah, atau volume agresif menipis tajam di ujung wick saat menyentuh zona) sebagai filter pendamping Absorption.
+
+5. **Upgrade Fitur Snapshot (Full Workspace + Copy to Clipboard)**
+   - Tambah pilihan mode capture pada `snapshotTrigger` (`Chart Only` vs `Full Workspace` termasuk Header dan panel DOM/T&S) serta opsi **Copy Image to Clipboard** selain download file `.png`.
+
+6. **Polish Tool Rectangle (Garis Tengah 50% / Equilibrium)**
+   - Tambah opsi toggle `Show Midline (50%)` di `DrawingSettingsModal.tsx` dan `DrawingPrimitive.ts` khusus untuk Rectangle tool agar praktis menandai titik tengah zona supply/demand.
