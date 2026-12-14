@@ -166,24 +166,56 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
      - `scripts/generate-pwa-icons.mjs` + `public/icon-192.png`, `public/icon-512.png`, `public/icon-maskable-512.png`.
 
-2. **Toggle Fullscreen di Header** **\[DONE\]**
+2. **Toggle Fullscreen di Header**
+
+   $$
+   DONE
+   $$
    - **File diubah:**
      - `src/components/AsciiIcons.tsx` — Menambah glyph dot-matrix `"maximize"` dan `"minimize"` pada `renderAsciiGlyph()` serta mapping `Maximize2` / `Minimize2` di `LUCIDE_MAP`.
 
      - `src/components/Header.tsx` — Menambah state `isFullscreen`, listener `fullscreenchange` / `webkitfullscreenchange`, handler `toggleFullscreen()`, dan tombol toggle Fullscreen di topbar kanan.
 
-3. ~~**Responsive Mobile Layout (Header, Toolbar & Drawer)**~~ **[DONE]**
+3. **Responsive Mobile Layout (Header, Toolbar & Drawer)**
+
+   $$
+   DONE
+   $$
    - **File diubah:**
      - `src/index.css` — Menambah `@utility no-scrollbar` dan mengubah root height ke `100dvh`.
+
      - `src/components/Header.tsx` — Mode compact di `< md` (`whitespace-nowrap`, ringkas label brand & indikator, timeframe aktif tunggal di mobile) serta positioning `fixed` pada dropdown timeframe dan indikator agar tidak ter-clip.
+
      - `src/components/LeftDrawingToolbar.tsx` — Toolbar kiri collapsible di mobile (`< md`) dengan tombol toggle floating di pojok kiri bawah.
+
      - `src/components/OrderflowSidebar.tsx` — Menambah deteksi viewport `< 768px` (`isMobileViewport`) agar panel `DOM` & `T&S` tampil full-width (`h-[42dvh] border-t`) sebagai bottom split di mobile.
+
      - `src/App.tsx` — Mengubah `<main>` menjadi `flex-col md:flex-row`, menyembunyikan resize handle vertikal dan footer di `< md`.
 
-4. **Konfirmasi Pelemahan Buyer/Seller (CVD + Delta Divergence / Exhaustion)**
-   - **CVD Line Overlay:** Tambah opsi garis Cumulative Volume Delta di dalam sub-pane Volume Delta yang sudah ada (`ChartContainer.tsx` & `IndicatorSettingsModal.tsx`) untuk membaca _swing divergence_ antara struktur harga di zona dan akumulasi delta.
+4. ~~**Konfirmasi Pelemahan Buyer/Seller (CVD + Delta Divergence / Exhaustion)**~~ **[DONE]**
 
-   - **Delta Divergence & Exhaustion Marker:** Tambah deteksi pelemahan agresor di ujung candle/zona (harga membuat _new high/low_ lokal tetapi Delta candle berlawanan arah, atau volume agresif menipis tajam di ujung wick saat menyentuh zona) sebagai filter pendamping Absorption.
+   Arsitektur dibagi dua jalur sesuai posisi di layar dan dieksekusi bertahap:
+   - **Batch 04A — CVD Line Overlay (Sub-Pane Volume Delta)** **\[DONE\]**
+     - **File diubah (Batch 04A):**
+       - `src/types/market.ts` — Menambah `showHistogram`, `showCvdLine`, `cvdColor`, dan `cvdSessionReset` pada `DeltaSettings`.
+
+       - `src/store/useTerminalStore.ts` — Menambah default values CVD pada `DEFAULT_DELTA_SETTINGS`.
+
+       - `src/components/ChartContainer.tsx` — Menambah `buildCvdSeriesData()`, `cvdSeries` (`LineSeries`) dengan `priceScaleId: "cvd-overlay"` dan `scaleMargins` selaras dengan sub-pane `"delta"`, serta sinkronisasi real-time/rollover/backfill via `cvdTrackerRef`.
+
+       - `src/components/IndicatorSettingsModal.tsx` — Menambah kontrol `Show Delta Bars`, `Show CVD Line`, `CVD Line Color`, dan `Reset CVD per Session (UTC)` pada tab Volume Delta.
+
+   - ~~**Batch 04B — Delta Divergence & Exhaustion (Indikator Terpisah di Main Chart)**~~ **[DONE]**
+     - **File diubah (Batch 04B):**
+       - `src/types/market.ts` — Menambah `"delta_exhaustion"` ke `IndicatorId`, tipe `DeltaExhaustionSide`, `DeltaExhaustionKind`, `DeltaExhaustionEvent`, `DeltaExhaustionSettings`, dan field `deltaExhaustion` pada `IndicatorInstance`.
+
+       - `src/store/useTerminalStore.ts` — Daftarkan `delta_exhaustion` di `ALL_INDICATOR_CATALOG`, `DEFAULT_DELTA_EXHAUSTION_SETTINGS`, serta handler format/create/update instance.
+
+       - `src/core/CandleAggregator.ts` — Menambah `getDeltaExhaustionEvents()` dengan caching berbasis `dataRevision` untuk deteksi Delta Divergence di swing high/low lokal dan Aggressive Exhaustion di ujung wick pada resolusi `baseTick`.
+
+       - `src/plugins/FootprintPrimitive.ts` — Menambah render marker segitiga reguler & dot-matrix ASCII (`drawDotMatrixTriangle`), tag label (`DIV` / `EXH` / `DIV+EXH`), serta hover tooltip interaktif.
+
+       - `src/components/ChartContainer.tsx` & `src/components/IndicatorSettingsModal.tsx` — Menambah memo `visibleDeltaExhaustions` + sinkronisasi primitive dan panel pengaturan parameter/warna/ASCII render.
 
 5. **Upgrade Fitur Snapshot (Full Workspace + Copy to Clipboard)**
    - Tambah pilihan mode capture pada `snapshotTrigger` (`Chart Only` vs `Full Workspace` termasuk Header dan panel DOM/T&S) serta opsi **Copy Image to Clipboard** selain download file `.png`.

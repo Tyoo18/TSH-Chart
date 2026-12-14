@@ -195,12 +195,50 @@ function rulerRgba(hex: string, alpha: number): string {
 // selector loop di Zustand ketika fallback `[]` dibuat inline.
 const EMPTY_PRICE_ALERTS: PriceAlert[] = [];
 
+const UTC_DAY_SEC = 86_400;
+
+function buildCvdSeriesData(
+  candles: readonly { time: number; delta: number }[],
+  sessionReset: boolean,
+): { time: Time; value: number }[] {
+  let cumulative = 0;
+  let prevDayBucket = -1;
+  const result: { time: Time; value: number }[] = new Array(candles.length);
+
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (sessionReset) {
+      const dayBucket = Math.floor(c.time / UTC_DAY_SEC);
+      if (prevDayBucket !== -1 && dayBucket !== prevDayBucket) {
+        cumulative = 0;
+      }
+      prevDayBucket = dayBucket;
+    }
+    cumulative += c.delta;
+    result[i] = {
+      time: c.time as Time,
+      value: cumulative,
+    };
+  }
+  return result;
+}
+
 export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
   ({ aggregatorRef, onDepthUpdate }) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const chartRef = useRef<IChartApi | null>(null);
     const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
     const deltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+    const cvdSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+    const cvdTrackerRef = useRef<{
+      baseCvd: number;
+      currentCandleTime: number;
+      lastCvdValue: number;
+    }>({
+      baseCvd: 0,
+      currentCandleTime: 0,
+      lastCvdValue: 0,
+    });
     const deltaAsciiPrimitiveRef = useRef<DeltaAsciiPrimitive | null>(null);
     const oiDeltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
     const oiLineSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -492,8 +530,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       () => indicators.find((i) => i.id === "delta" && i.visible),
       [indicators],
     );
-    const showDeltaHistogram = Boolean(activeDeltaInstance);
     const deltaStyle = activeDeltaInstance?.delta ?? DEFAULT_DELTA_SETTINGS;
+    const showDeltaBars =
+      Boolean(activeDeltaInstance) && (deltaStyle.showHistogram ?? true);
+    const showCvdLine =
+      Boolean(activeDeltaInstance) && Boolean(deltaStyle.showCvdLine);
+    const showDeltaPane = showDeltaBars || showCvdLine;
 
     const activeOpenInterestInstance = useMemo(
       () => indicators.find((i) => i.id === "open_interest" && i.visible),
@@ -525,7 +567,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     themeRef.current = theme;
 
     const deltaStyleRef = useRef(deltaStyle);
-    deltaStyleRef.current = deltaStyle;
+    deltaStyleRef.current = {
+      ...deltaStyle,
+      asciiRender: showDeltaBars ? Boolean(deltaStyle.asciiRender) : false,
+    };
 
     const openInterestStyleRef = useRef(openInterestStyle);
     openInterestStyleRef.current = openInterestStyle;
@@ -1030,6 +1075,24 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       const deltaSeries = chart.addSeries(HistogramSeries, {
         priceScaleId: "delta",
         priceFormat: { type: "volume" },
+      });
+
+      const cvdSeries = chart.addSeries(LineSeries, {
+        priceScaleId: "cvd-overlay",
+        color:
+          deltaStyleRef.current.cvdColor ?? DEFAULT_DELTA_SETTINGS.cvdColor,
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: true,
+        crosshairMarkerRadius: 3,
+        priceFormat: { type: "volume" },
+      });
+      cvdSeriesRef.current = cvdSeries;
+
+      chart.priceScale("cvd-overlay").applyOptions({
+        visible: false,
+        scaleMargins: { top: 0.83, bottom: 0.01 },
       });
 
       const deltaAsciiPrimitive = new DeltaAsciiPrimitive(
@@ -1616,6 +1679,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       chartRef.current = chart;
       candleSeriesRef.current = candleSeries;
       deltaSeriesRef.current = deltaSeries;
+      cvdSeriesRef.current = cvdSeries;
       oiDeltaSeriesRef.current = oiDeltaSeries;
       oiLineSeriesRef.current = oiLineSeries;
       primitiveRef.current = primitive;
@@ -1638,6 +1702,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         chartRef.current = null;
         candleSeriesRef.current = null;
         deltaSeriesRef.current = null;
+        cvdSeriesRef.current = null;
+        cvdTrackerRef.current = {
+          baseCvd: 0,
+          currentCandleTime: 0,
+          lastCvdValue: 0,
+        };
         deltaAsciiPrimitiveRef.current = null;
         oiDeltaSeriesRef.current = null;
         oiLineSeriesRef.current = null;
@@ -1658,7 +1728,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       const chart = chartRef.current;
       const candleSeries = candleSeriesRef.current;
       const deltaSeries = deltaSeriesRef.current;
-      if (!chart || !candleSeries || !deltaSeries) return;
+      const cvdSeries = cvdSeriesRef.current;
+      if (!chart || !candleSeries || !deltaSeries || !cvdSeries) return;
 
       chart.applyOptions({
         layout: {
@@ -1678,7 +1749,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
       applyCandleAppearance.current();
 
-      const isAsciiDelta = Boolean(deltaStyle.asciiRender);
+      const showBars = deltaStyle.showHistogram ?? true;
+      const isAsciiDelta = showBars && Boolean(deltaStyle.asciiRender);
       const alpha = Math.max(0.1, Math.min(1, deltaStyle.opacity / 100));
       const candles = aggregatorRef.current.getCandles();
       if (candles.length > 0) {
@@ -1686,13 +1758,34 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           candles.map((c) => ({
             time: c.time as Time,
             value: c.delta,
-            color: isAsciiDelta
-              ? "rgba(0,0,0,0)"
-              : c.delta >= 0
-                ? hexToRgba(deltaStyle.upColor, alpha)
-                : hexToRgba(deltaStyle.downColor, alpha),
+            color:
+              !showBars || isAsciiDelta
+                ? "rgba(0,0,0,0)"
+                : c.delta >= 0
+                  ? hexToRgba(deltaStyle.upColor, alpha)
+                  : hexToRgba(deltaStyle.downColor, alpha),
           })),
         );
+
+        const cvdData = buildCvdSeriesData(
+          candles,
+          Boolean(deltaStyle.cvdSessionReset),
+        );
+        cvdSeries.setData(cvdData);
+        const lastCandle = candles[candles.length - 1];
+        const lastCvd = cvdData[cvdData.length - 1].value;
+        cvdTrackerRef.current = {
+          baseCvd: lastCvd - lastCandle.delta,
+          currentCandleTime: lastCandle.time,
+          lastCvdValue: lastCvd,
+        };
+      } else {
+        cvdSeries.setData([]);
+        cvdTrackerRef.current = {
+          baseCvd: 0,
+          currentCandleTime: 0,
+          lastCvdValue: 0,
+        };
       }
 
       oiLineSeriesRef.current?.applyOptions({
@@ -1737,17 +1830,24 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     useEffect(() => {
       const chart = chartRef.current;
       const deltaSeries = deltaSeriesRef.current;
+      const cvdSeries = cvdSeriesRef.current;
       const oiDeltaSeries = oiDeltaSeriesRef.current;
       const oiLineSeries = oiLineSeriesRef.current;
-      if (!chart || !deltaSeries || !oiDeltaSeries || !oiLineSeries) return;
+      if (
+        !chart ||
+        !deltaSeries ||
+        !cvdSeries ||
+        !oiDeltaSeries ||
+        !oiLineSeries
+      )
+        return;
 
       const tableHeightPx = activeTableRows * 17;
       const safeHeight = Math.max(300, containerHeight);
       const tableMarginRatio =
         tableHeightPx > 0 ? Math.min(0.42, tableHeightPx / safeHeight) : 0;
 
-      const subPaneHeight =
-        showDeltaHistogram && showOpenInterest ? 0.13 : 0.16;
+      const subPaneHeight = showDeltaPane && showOpenInterest ? 0.13 : 0.16;
       let cursorBottom = tableMarginRatio > 0 ? tableMarginRatio + 0.01 : 0.01;
 
       const showOiHist =
@@ -1770,14 +1870,27 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         cursorBottom += subPaneHeight + 0.01;
       }
 
-      deltaSeries.applyOptions({ visible: showDeltaHistogram });
-      if (showDeltaHistogram) {
+      deltaSeries.applyOptions({
+        visible: showDeltaPane,
+        lastValueVisible: showDeltaBars,
+      });
+      cvdSeries.applyOptions({
+        visible: showCvdLine,
+        color: deltaStyle.cvdColor ?? DEFAULT_DELTA_SETTINGS.cvdColor,
+        lastValueVisible: showCvdLine && !showDeltaBars,
+      });
+      if (showDeltaPane) {
         const deltaTop = Math.max(0.45, 1 - cursorBottom - subPaneHeight);
+        const margins = {
+          top: deltaTop,
+          bottom: cursorBottom,
+        };
         chart.priceScale("delta").applyOptions({
-          scaleMargins: {
-            top: deltaTop,
-            bottom: cursorBottom,
-          },
+          scaleMargins: margins,
+        });
+        chart.priceScale("cvd-overlay").applyOptions({
+          visible: false,
+          scaleMargins: margins,
         });
         cursorBottom += subPaneHeight + 0.01;
       }
@@ -1792,7 +1905,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
       syncAxisBadgesDom.current();
     }, [
-      showDeltaHistogram,
+      showDeltaBars,
+      showCvdLine,
+      showDeltaPane,
+      deltaStyle.cvdColor,
       showOpenInterest,
       openInterestStyle.displayMode,
       activeTableRows,
@@ -1809,6 +1925,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       aggregatorRef.current.reset(timeframe, currentTick, symbol);
       candleSeries.setData([]);
       deltaSeries.setData([]);
+      cvdSeriesRef.current?.setData([]);
+      cvdTrackerRef.current = {
+        baseCvd: 0,
+        currentCandleTime: 0,
+        lastCvdValue: 0,
+      };
       deltaAsciiPrimitiveRef.current?.requestUpdate();
       oiDeltaSeriesRef.current?.setData([]);
       oiLineSeriesRef.current?.setData([]);
@@ -1851,12 +1973,33 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             low: rolled.low,
             close: rolled.close,
           });
+          const showBars = deltaStyleRef.current.showHistogram ?? true;
           deltaSeries.update({
             time: rolled.time as Time,
             value: 0,
-            color: deltaStyleRef.current.asciiRender
-              ? "rgba(0,0,0,0)"
-              : hexToRgba(deltaStyleRef.current.upColor, 0.5),
+            color:
+              !showBars || deltaStyleRef.current.asciiRender
+                ? "rgba(0,0,0,0)"
+                : hexToRgba(deltaStyleRef.current.upColor, 0.5),
+          });
+
+          const sessionReset = Boolean(deltaStyleRef.current.cvdSessionReset);
+          const crossedDay =
+            sessionReset &&
+            cvdTrackerRef.current.currentCandleTime > 0 &&
+            Math.floor(rolled.time / UTC_DAY_SEC) !==
+              Math.floor(cvdTrackerRef.current.currentCandleTime / UTC_DAY_SEC);
+          const nextBaseCvd = crossedDay
+            ? 0
+            : cvdTrackerRef.current.lastCvdValue;
+          cvdTrackerRef.current = {
+            baseCvd: nextBaseCvd,
+            currentCandleTime: rolled.time,
+            lastCvdValue: nextBaseCvd,
+          };
+          cvdSeriesRef.current?.update({
+            time: rolled.time as Time,
+            value: nextBaseCvd,
           });
           deltaAsciiPrimitiveRef.current?.requestUpdate();
           primitiveDirtyRef.current = true;
@@ -1874,6 +2017,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           const allCandles = aggregatorRef.current.getCandles();
           const dl = deltaStyleRef.current;
           const isAsciiDl = Boolean(dl.asciiRender);
+          const showBars = dl.showHistogram ?? true;
           const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           if (allCandles.length > 0) {
@@ -1903,13 +2047,28 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             allCandles.map((c) => ({
               time: c.time as Time,
               value: c.delta,
-              color: isAsciiDl
-                ? "rgba(0,0,0,0)"
-                : c.delta >= 0
-                  ? hexToRgba(dl.upColor, alpha)
-                  : hexToRgba(dl.downColor, alpha),
+              color:
+                !showBars || isAsciiDl
+                  ? "rgba(0,0,0,0)"
+                  : c.delta >= 0
+                    ? hexToRgba(dl.upColor, alpha)
+                    : hexToRgba(dl.downColor, alpha),
             })),
           );
+          const cvdData = buildCvdSeriesData(
+            allCandles,
+            Boolean(deltaStyleRef.current.cvdSessionReset),
+          );
+          cvdSeriesRef.current?.setData(cvdData);
+          if (allCandles.length > 0) {
+            const last = allCandles[allCandles.length - 1];
+            const lastCvd = cvdData[cvdData.length - 1].value;
+            cvdTrackerRef.current = {
+              baseCvd: lastCvd - last.delta,
+              currentCandleTime: last.time,
+              lastCvdValue: lastCvd,
+            };
+          }
           deltaAsciiPrimitiveRef.current?.requestUpdate();
 
           chartRef.current
@@ -1934,6 +2093,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           const addedCount = allCandles.length - prevCount;
           const dl = deltaStyleRef.current;
           const isAsciiDl = Boolean(dl.asciiRender);
+          const showBars = dl.showHistogram ?? true;
           const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           candleSeries.setData(
@@ -1950,13 +2110,28 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             allCandles.map((c) => ({
               time: c.time as Time,
               value: c.delta,
-              color: isAsciiDl
-                ? "rgba(0,0,0,0)"
-                : c.delta >= 0
-                  ? hexToRgba(dl.upColor, alpha)
-                  : hexToRgba(dl.downColor, alpha),
+              color:
+                !showBars || isAsciiDl
+                  ? "rgba(0,0,0,0)"
+                  : c.delta >= 0
+                    ? hexToRgba(dl.upColor, alpha)
+                    : hexToRgba(dl.downColor, alpha),
             })),
           );
+          const cvdData = buildCvdSeriesData(
+            allCandles,
+            Boolean(deltaStyleRef.current.cvdSessionReset),
+          );
+          cvdSeriesRef.current?.setData(cvdData);
+          if (allCandles.length > 0) {
+            const last = allCandles[allCandles.length - 1];
+            const lastCvd = cvdData[cvdData.length - 1].value;
+            cvdTrackerRef.current = {
+              baseCvd: lastCvd - last.delta,
+              currentCandleTime: last.time,
+              lastCvdValue: lastCvd,
+            };
+          }
           deltaAsciiPrimitiveRef.current?.requestUpdate();
 
           if (prevRange && addedCount > 0 && timeScale) {
@@ -1977,6 +2152,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           const allCandles = aggregatorRef.current.getCandles();
           const dl = deltaStyleRef.current;
           const isAsciiDl = Boolean(dl.asciiRender);
+          const showBars = dl.showHistogram ?? true;
           const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           if (allCandles.length > 0) {
@@ -1994,13 +2170,26 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
               allCandles.map((c) => ({
                 time: c.time as Time,
                 value: c.delta,
-                color: isAsciiDl
-                  ? "rgba(0,0,0,0)"
-                  : c.delta >= 0
-                    ? hexToRgba(dl.upColor, alpha)
-                    : hexToRgba(dl.downColor, alpha),
+                color:
+                  !showBars || isAsciiDl
+                    ? "rgba(0,0,0,0)"
+                    : c.delta >= 0
+                      ? hexToRgba(dl.upColor, alpha)
+                      : hexToRgba(dl.downColor, alpha),
               })),
             );
+            const cvdData = buildCvdSeriesData(
+              allCandles,
+              Boolean(deltaStyleRef.current.cvdSessionReset),
+            );
+            cvdSeriesRef.current?.setData(cvdData);
+            const last = allCandles[allCandles.length - 1];
+            const lastCvd = cvdData[cvdData.length - 1].value;
+            cvdTrackerRef.current = {
+              baseCvd: lastCvd - last.delta,
+              currentCandleTime: last.time,
+              lastCvdValue: lastCvd,
+            };
           }
           deltaAsciiPrimitiveRef.current?.requestUpdate();
 
@@ -2012,6 +2201,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           const updatedCandle = aggregatorRef.current.processTrade(trade);
           const dl = deltaStyleRef.current;
           const isAsciiDl = Boolean(dl.asciiRender);
+          const showBars = dl.showHistogram ?? true;
           const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           const safeTime = Math.max(
@@ -2035,11 +2225,33 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             deltaSeries.update({
               time: safeTime as Time,
               value: latestCandle.delta,
-              color: isAsciiDl
-                ? "rgba(0,0,0,0)"
-                : latestCandle.delta >= 0
-                  ? hexToRgba(dl.upColor, alpha)
-                  : hexToRgba(dl.downColor, alpha),
+              color:
+                !showBars || isAsciiDl
+                  ? "rgba(0,0,0,0)"
+                  : latestCandle.delta >= 0
+                    ? hexToRgba(dl.upColor, alpha)
+                    : hexToRgba(dl.downColor, alpha),
+            });
+
+            const sessionReset = Boolean(dl.cvdSessionReset);
+            if (safeTime !== cvdTrackerRef.current.currentCandleTime) {
+              const crossedDay =
+                sessionReset &&
+                cvdTrackerRef.current.currentCandleTime > 0 &&
+                Math.floor(safeTime / UTC_DAY_SEC) !==
+                  Math.floor(
+                    cvdTrackerRef.current.currentCandleTime / UTC_DAY_SEC,
+                  );
+              cvdTrackerRef.current.baseCvd = crossedDay
+                ? 0
+                : cvdTrackerRef.current.lastCvdValue;
+              cvdTrackerRef.current.currentCandleTime = safeTime;
+            }
+            const nextCvd = cvdTrackerRef.current.baseCvd + latestCandle.delta;
+            cvdTrackerRef.current.lastCvdValue = nextCvd;
+            cvdSeriesRef.current?.update({
+              time: safeTime as Time,
+              value: nextCvd,
             });
           } catch {
             const allCandles = aggregatorRef.current.getCandles();
@@ -2059,13 +2271,26 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                 allCandles.map((c) => ({
                   time: c.time as Time,
                   value: c.delta,
-                  color: isAsciiDl
-                    ? "rgba(0,0,0,0)"
-                    : c.delta >= 0
-                      ? hexToRgba(dl.upColor, alpha)
-                      : hexToRgba(dl.downColor, alpha),
+                  color:
+                    !showBars || isAsciiDl
+                      ? "rgba(0,0,0,0)"
+                      : c.delta >= 0
+                        ? hexToRgba(dl.upColor, alpha)
+                        : hexToRgba(dl.downColor, alpha),
                 })),
               );
+              const cvdData = buildCvdSeriesData(
+                allCandles,
+                Boolean(deltaStyleRef.current.cvdSessionReset),
+              );
+              cvdSeriesRef.current?.setData(cvdData);
+              const last = allCandles[allCandles.length - 1];
+              const lastCvd = cvdData[cvdData.length - 1].value;
+              cvdTrackerRef.current = {
+                baseCvd: lastCvd - last.delta,
+                currentCandleTime: last.time,
+                lastCvdValue: lastCvd,
+              };
             }
           }
           deltaAsciiPrimitiveRef.current?.requestUpdate();

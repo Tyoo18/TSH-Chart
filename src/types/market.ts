@@ -67,6 +67,7 @@ export type IndicatorId =
   | "volume_profile"
   | "vwap"
   | "absorption"
+  | "delta_exhaustion"
   | "open_interest"
   | "liquidations";
 
@@ -209,6 +210,10 @@ export interface DeltaSettings {
   downColor: string;
   opacity: number;
   asciiRender?: boolean;
+  showHistogram?: boolean;
+  showCvdLine?: boolean;
+  cvdColor?: string;
+  cvdSessionReset?: boolean;
 }
 
 export interface FootprintTableSettings {
@@ -433,6 +438,35 @@ export interface AbsorptionSettings {
 
 export type AbsorptionLabelStyle = "participant" | "direction";
 
+export type DeltaExhaustionSide = "bullish" | "bearish";
+export type DeltaExhaustionKind = "divergence" | "exhaustion" | "both";
+
+export interface DeltaExhaustionEvent {
+  candleTime: number;
+  side: DeltaExhaustionSide;
+  kind: DeltaExhaustionKind;
+  anchorPrice: number;
+  candleDelta: number;
+  candleVolume: number;
+  tipVolumeRatio: number; // Rasio volume agresif di ujung wick dibanding rata-rata bin candle (0..1)
+  swingBars: number;
+}
+
+export interface DeltaExhaustionSettings {
+  enableDivergence: boolean;
+  enableExhaustion: boolean;
+  swingLookback: number; // Jumlah bar untuk cek local high/low (mis. 5)
+  minDeltaPct: number; // Minimal |delta| / totalVolume (%) untuk divergence (mis. 8)
+  exhaustionZonePct: number; // Persentase tinggi wick/ekstrem candle yang dicek (mis. 25)
+  maxTipVolumeRatio: number; // Batas maksimal rasio volume agresif ujung wick vs rata-rata bin (mis. 0.45)
+  bullishColor: string;
+  bearishColor: string;
+  markerSize: number;
+  showLabels: boolean;
+  showTooltip?: boolean;
+  asciiRender?: boolean;
+}
+
 export type LiquidationSide = "BUY" | "SELL";
 
 export interface LiquidationEvent {
@@ -480,6 +514,7 @@ export interface IndicatorInstance {
   volumeProfile?: VolumeProfileSettings;
   vwap?: VwapSettings;
   absorption?: AbsorptionSettings;
+  deltaExhaustion?: DeltaExhaustionSettings;
   openInterest?: OpenInterestSettings;
   liquidations?: LiquidationsSettings;
 }

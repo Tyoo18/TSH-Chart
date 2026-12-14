@@ -2,6 +2,8 @@ import type {
   AbsorptionEvent,
   AbsorptionSettings,
   AggTrade,
+  DeltaExhaustionEvent,
+  DeltaExhaustionSettings,
   FootprintCandle,
   FootprintCell,
   LiquidationEvent,
@@ -108,6 +110,10 @@ export class CandleAggregator {
     sig: string;
     events: AbsorptionEvent[];
   } | null = null;
+  private deltaExhaustionCache: {
+    sig: string;
+    events: DeltaExhaustionEvent[];
+  } | null = null;
   private openInterestMap = new Map<number, OpenInterestPoint>();
   private liquidationsByCandle = new Map<number, LiquidationEvent[]>();
   private seenLiquidationIds = new Set<string>();
@@ -163,6 +169,7 @@ export class CandleAggregator {
     this.recentTrades = [];
     this.seenTradeIds.clear();
     this.absorptionCache = null;
+    this.deltaExhaustionCache = null;
     this.openInterestMap.clear();
     this.liquidationsByCandle.clear();
     this.seenLiquidationIds.clear();
@@ -196,6 +203,7 @@ export class CandleAggregator {
       }
     }
     this.absorptionCache = null;
+    this.deltaExhaustionCache = null;
     this.dataRevision++;
   }
 
@@ -974,6 +982,174 @@ export class CandleAggregator {
     }
 
     this.absorptionCache = { sig, events };
+    return events;
+  }
+
+  public getDeltaExhaustionEvents(
+    settings: Pick<
+      DeltaExhaustionSettings,
+      | "enableDivergence"
+      | "enableExhaustion"
+      | "swingLookback"
+      | "minDeltaPct"
+      | "exhaustionZonePct"
+      | "maxTipVolumeRatio"
+    >,
+  ): DeltaExhaustionEvent[] {
+    const useDiv = Boolean(settings.enableDivergence);
+    const useExh = Boolean(settings.enableExhaustion);
+    if (!useDiv && !useExh) return [];
+
+    const lookback = Math.max(
+      2,
+      Math.min(30, Math.round(settings.swingLookback)),
+    );
+    const minDeltaFrac = Math.max(
+      0.01,
+      Math.min(0.8, settings.minDeltaPct / 100),
+    );
+    const zonePct = Math.max(10, Math.min(45, settings.exhaustionZonePct));
+    const maxTipRatio = Math.max(
+      0.05,
+      Math.min(0.95, settings.maxTipVolumeRatio),
+    );
+
+    const sig = `${this.dataRevision}|${useDiv ? 1 : 0}|${useExh ? 1 : 0}|${lookback}|${minDeltaFrac}|${zonePct}|${maxTipRatio}`;
+    if (this.deltaExhaustionCache && this.deltaExhaustionCache.sig === sig) {
+      return this.deltaExhaustionCache.events;
+    }
+
+    const events: DeltaExhaustionEvent[] = [];
+
+    for (let i = lookback; i < this.candles.length; i++) {
+      const candle = this.candles[i];
+      const meta = this.candleMeta.get(candle.time);
+      const hasRealLevels =
+        (!candle.isHistoricalSeed && !this.isCandlePartial(candle.time)) ||
+        Boolean(meta?.hasRealVpLevels);
+
+      const range = candle.high - candle.low;
+      if (range <= 0) continue;
+
+      // Cek apakah candle membuat local swing high atau swing low dalam window lookback
+      let isLocalHigh = true;
+      let isLocalLow = true;
+      for (let j = i - lookback; j < i; j++) {
+        if (this.candles[j].high > candle.high) isLocalHigh = false;
+        if (this.candles[j].low < candle.low) isLocalLow = false;
+        if (!isLocalHigh && !isLocalLow) break;
+      }
+
+      if (!isLocalHigh && !isLocalLow) continue;
+
+      const totalVol = candle.buyVol + candle.sellVol;
+      const deltaFrac = totalVol > 0 ? Math.abs(candle.delta) / totalVol : 0;
+
+      // 1. Delta Divergence (memakai data volume/delta real, bukan seed sintetis)
+      let bullDiv = false;
+      let bearDiv = false;
+      if (
+        useDiv &&
+        hasRealLevels &&
+        totalVol > 0 &&
+        deltaFrac >= minDeltaFrac
+      ) {
+        if (isLocalHigh && candle.close >= candle.open && candle.delta < 0) {
+          bearDiv = true;
+        }
+        if (isLocalLow && candle.close <= candle.open && candle.delta > 0) {
+          bullDiv = true;
+        }
+      }
+
+      // 2. Aggressive Exhaustion di ujung wick (resolusi baseTick)
+      let bullExh = false;
+      let bearExh = false;
+      let bullTipRatio = 1;
+      let bearTipRatio = 1;
+
+      if (useExh && hasRealLevels && candle.levels.size >= 4) {
+        const zoneSpan = Math.max(this.baseTick, range * (zonePct / 100));
+        const lowCutoff = candle.low + zoneSpan;
+        const highCutoff = candle.high - zoneSpan;
+
+        let totalBuyAll = 0;
+        let totalSellAll = 0;
+        let tipSellLow = 0;
+        let lowBins = 0;
+        let tipBuyHigh = 0;
+        let highBins = 0;
+
+        for (const cell of candle.levels.values()) {
+          totalBuyAll += cell.buyVol;
+          totalSellAll += cell.sellVol;
+          if (cell.price <= lowCutoff) {
+            tipSellLow += cell.sellVol;
+            lowBins++;
+          }
+          if (cell.price + this.baseTick >= highCutoff) {
+            tipBuyHigh += cell.buyVol;
+            highBins++;
+          }
+        }
+
+        const binCount = candle.levels.size;
+        const avgBuyPerBin = totalBuyAll / binCount;
+        const avgSellPerBin = totalSellAll / binCount;
+
+        if (isLocalHigh && highBins > 0 && avgBuyPerBin > 0) {
+          const tipAvgBuy = tipBuyHigh / highBins;
+          bearTipRatio = tipAvgBuy / avgBuyPerBin;
+          if (
+            bearTipRatio <= maxTipRatio &&
+            candle.high > Math.max(candle.open, candle.close)
+          ) {
+            bearExh = true;
+          }
+        }
+
+        if (isLocalLow && lowBins > 0 && avgSellPerBin > 0) {
+          const tipAvgSell = tipSellLow / lowBins;
+          bullTipRatio = tipAvgSell / avgSellPerBin;
+          if (
+            bullTipRatio <= maxTipRatio &&
+            candle.low < Math.min(candle.open, candle.close)
+          ) {
+            bullExh = true;
+          }
+        }
+      }
+
+      if (bearDiv || bearExh) {
+        events.push({
+          candleTime: candle.time,
+          side: "bearish",
+          kind:
+            bearDiv && bearExh ? "both" : bearDiv ? "divergence" : "exhaustion",
+          anchorPrice: candle.high,
+          candleDelta: candle.delta,
+          candleVolume: totalVol,
+          tipVolumeRatio: bearTipRatio,
+          swingBars: lookback,
+        });
+      }
+
+      if (bullDiv || bullExh) {
+        events.push({
+          candleTime: candle.time,
+          side: "bullish",
+          kind:
+            bullDiv && bullExh ? "both" : bullDiv ? "divergence" : "exhaustion",
+          anchorPrice: candle.low,
+          candleDelta: candle.delta,
+          candleVolume: totalVol,
+          tipVolumeRatio: bullTipRatio,
+          swingBars: lookback,
+        });
+      }
+    }
+
+    this.deltaExhaustionCache = { sig, events };
     return events;
   }
 

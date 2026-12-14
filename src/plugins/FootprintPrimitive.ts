@@ -33,6 +33,8 @@ import {
 import type {
   AbsorptionEvent,
   AbsorptionSettings,
+  DeltaExhaustionEvent,
+  DeltaExhaustionSettings,
   AggTrade,
   BigTradesSettings,
   ChartThemeSettings,
@@ -65,6 +67,7 @@ export interface FootprintOverlayOptions {
   volumeProfiles: VolumeProfileSettings[];
   vwaps: VwapSettings[];
   absorptions?: AbsorptionSettings[];
+  deltaExhaustions?: DeltaExhaustionSettings[];
   liquidations?: LiquidationsSettings[];
   theme: ChartThemeSettings;
 }
@@ -345,6 +348,50 @@ function drawRoundedRect(
   ctx.lineTo(x, y + radius);
   ctx.quadraticCurveTo(x, y, x + radius, y);
   ctx.closePath();
+}
+
+function drawTriangleMarker(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  pointingUp: boolean,
+  fill: string,
+  stroke: string,
+): void {
+  const dir = pointingUp ? -1 : 1;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + dir * size);
+  ctx.lineTo(cx - size * 0.9, cy - dir * size * 0.75);
+  ctx.lineTo(cx + size * 0.9, cy - dir * size * 0.75);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = stroke;
+  ctx.stroke();
+}
+
+function drawDotMatrixTriangle(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  pointingUp: boolean,
+  color: string,
+): void {
+  const rows = Math.max(3, Math.round(size * 0.85));
+  const step = Math.max(1.5, (size * 1.7) / rows);
+  ctx.fillStyle = color;
+  for (let r = 0; r < rows; r++) {
+    const cols = r + 1;
+    const y = pointingUp ? cy - size + r * step : cy + size - r * step;
+    const rowWidth = (cols - 1) * step;
+    for (let c = 0; c < cols; c++) {
+      const x = cx - rowWidth / 2 + c * step;
+      ctx.fillRect(Math.round(x - 0.75), Math.round(y - 0.75), 1.5, 1.5);
+    }
+  }
 }
 
 function drawDiamond(
@@ -798,6 +845,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
       volumeProfiles,
       vwaps,
       absorptions = [],
+      deltaExhaustions = [],
       liquidations = [],
     } = opts;
     const aggregator = this.getAggregator();
@@ -3066,6 +3114,92 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
         }
 
         // =========================================================================
+        // 4.55. RENDER DELTA DIVERGENCE & EXHAUSTION MARKERS
+        // =========================================================================
+        interface HoveredDeltaExhInfo {
+          x: number;
+          y: number;
+          event: DeltaExhaustionEvent;
+          color: string;
+          radius: number;
+        }
+        let hoveredDeltaExh: HoveredDeltaExhInfo | null = null;
+        let bestDeHoverDist = Infinity;
+
+        if (deltaExhaustions.length > 0) {
+          const offsetY = (absorptions.length > 0 ? 18 : 10) * vRatio;
+          for (const deCfg of deltaExhaustions) {
+            const events = aggregator.getDeltaExhaustionEvents(deCfg);
+            for (const ev of events) {
+              const xCoord = timeScale.timeToCoordinate(ev.candleTime as Time);
+              const yRaw = this.series.priceToCoordinate(ev.anchorPrice);
+              if (xCoord === null || yRaw === null) continue;
+
+              const isBull = ev.side === "bullish";
+              const xCenter = xCoord * hRatio;
+              const yCenter = yRaw * vRatio + (isBull ? offsetY : -offsetY);
+              const color = isBull ? deCfg.bullishColor : deCfg.bearishColor;
+              const r = Math.max(3, deCfg.markerSize) * hRatio;
+
+              ctx.save();
+              if (deCfg.asciiRender) {
+                drawDotMatrixTriangle(ctx, xCenter, yCenter, r, isBull, color);
+              } else {
+                drawTriangleMarker(
+                  ctx,
+                  xCenter,
+                  yCenter,
+                  r,
+                  isBull,
+                  color,
+                  "rgba(9,9,11,0.85)",
+                );
+              }
+
+              if (deCfg.showLabels && barSpacing >= 12) {
+                const tag =
+                  ev.kind === "both"
+                    ? "DIV+EXH"
+                    : ev.kind === "divergence"
+                      ? "DIV"
+                      : "EXH";
+                ctx.font = `600 ${Math.round(9 * vRatio)}px ui-monospace, SFMono-Regular, monospace`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = isBull ? "top" : "bottom";
+                ctx.fillStyle = color;
+                ctx.fillText(
+                  tag,
+                  xCenter,
+                  isBull ? yCenter + r + 2 * vRatio : yCenter - r - 2 * vRatio,
+                );
+              }
+              ctx.restore();
+
+              if (
+                (deCfg.showTooltip ?? true) &&
+                hoverX !== null &&
+                hoverY !== null
+              ) {
+                const dist = Math.hypot(hoverX - xCenter, hoverY - yCenter);
+                if (
+                  dist <= Math.max(12 * hRatio, r + 6 * hRatio) &&
+                  dist < bestDeHoverDist
+                ) {
+                  bestDeHoverDist = dist;
+                  hoveredDeltaExh = {
+                    x: xCenter,
+                    y: yCenter,
+                    event: ev,
+                    color,
+                    radius: r,
+                  };
+                }
+              }
+            }
+          }
+        }
+
+        // =========================================================================
         // 4.6. RENDER FORCED LIQUIDATION MARKERS
         // =========================================================================
         let hoveredLiquidation: HoveredLiquidationInfo | null = null;
@@ -3777,6 +3911,70 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           ctx.restore();
         }
 
+        if (
+          !hoveredBubble &&
+          !hoveredAbsorption &&
+          !hoveredLiquidation &&
+          hoveredDeltaExh
+        ) {
+          const { x, y, event, color, radius } = hoveredDeltaExh;
+          const kindLabel =
+            event.kind === "both"
+              ? "Delta Div + Exhaustion"
+              : event.kind === "divergence"
+                ? "Delta Divergence"
+                : "Aggressive Exhaustion";
+          const sideLabel =
+            event.side === "bullish" ? "Bullish Reversal" : "Bearish Reversal";
+          const line1 = `${sideLabel} · ${kindLabel}`;
+          const line2 = `Candle Δ ${event.candleDelta >= 0 ? "+" : ""}${event.candleDelta.toFixed(2)} · Tip ${(event.tipVolumeRatio * 100).toFixed(0)}% avg`;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + 10 * hRatio, y - 8 * vRatio);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1 * hRatio;
+          ctx.stroke();
+
+          const fontSize = Math.round(10 * vRatio);
+          ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, monospace`;
+          const padX = 9 * hRatio;
+          const padY = 7 * vRatio;
+          const boxW =
+            Math.max(
+              ctx.measureText(line1).width,
+              ctx.measureText(line2).width,
+            ) +
+            padX * 2;
+          const boxH = 2 * fontSize + 3 * vRatio + padY * 2;
+          let boxX = x + 10 * hRatio;
+          let boxY = y - boxH - 8 * vRatio;
+          boxX = Math.max(
+            8 * hRatio,
+            Math.min(bitmapSize.width - boxW - 8 * hRatio, boxX),
+          );
+          boxY = Math.max(
+            8 * vRatio,
+            Math.min(bitmapSize.height - boxH - 8 * vRatio, boxY),
+          );
+
+          drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 4 * hRatio);
+          ctx.fillStyle = "rgba(12, 12, 14, 0.94)";
+          ctx.fill();
+          ctx.lineWidth = 1 * hRatio;
+          ctx.strokeStyle = color;
+          ctx.stroke();
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillStyle = color;
+          ctx.fillText(line1, boxX + padX, boxY + padY);
+          ctx.fillStyle = "#d4d4d8";
+          ctx.fillText(line2, boxX + padX, boxY + padY + fontSize + 3 * vRatio);
+          ctx.restore();
+          void radius;
+        }
+
         ctx.restore();
       },
     );
@@ -3963,6 +4161,9 @@ export class FootprintPrimitive implements ISeriesPrimitive<Time> {
     if (
       this._options.bigTradesList.some((bt) => bt.showTooltip ?? true) ||
       (this._options.absorptions ?? []).some((a) => a.showTooltip ?? true) ||
+      (this._options.deltaExhaustions ?? []).some(
+        (d) => d.showTooltip ?? true,
+      ) ||
       (this._options.liquidations ?? []).length > 0
     ) {
       this.requestUpdateCallback?.();

@@ -6,6 +6,7 @@ import type {
   ChartThemeSettings,
   ConnectionStatus,
   DeltaSettings,
+  DeltaExhaustionSettings,
   DrawingObject,
   DrawingStylePreset,
   DrawingStyleValues,
@@ -286,6 +287,13 @@ export const ALL_INDICATOR_CATALOG: Array<{
       "High-volume passive limit absorption detector with rejection zones & strength score",
   },
   {
+    id: "delta_exhaustion",
+    name: "Delta Divergence & Exhaustion",
+    category: "orderflow",
+    description:
+      "Detects delta-price swing divergence and aggressive volume exhaustion at candle extremes",
+  },
+  {
     id: "liquidations",
     name: "Liquidations",
     category: "orderflow",
@@ -522,11 +530,30 @@ export const DEFAULT_ABSORPTION_SETTINGS: AbsorptionSettings = {
   asciiRender: false,
 };
 
+export const DEFAULT_DELTA_EXHAUSTION_SETTINGS: DeltaExhaustionSettings = {
+  enableDivergence: true,
+  enableExhaustion: true,
+  swingLookback: 5,
+  minDeltaPct: 8,
+  exhaustionZonePct: 25,
+  maxTipVolumeRatio: 0.45,
+  bullishColor: "#10b981",
+  bearishColor: "#f43f5e",
+  markerSize: 5,
+  showLabels: true,
+  showTooltip: true,
+  asciiRender: false,
+};
+
 export const DEFAULT_DELTA_SETTINGS: DeltaSettings = {
   upColor: "#00e600",
   downColor: "#7e22ce",
   opacity: 70,
   asciiRender: false,
+  showHistogram: true,
+  showCvdLine: true,
+  cvdColor: "#f59e0b",
+  cvdSessionReset: false,
 };
 
 export const DEFAULT_VOLUME_PROFILE_SETTINGS: VolumeProfileSettings = {
@@ -618,6 +645,7 @@ export function formatIndicatorInstanceName(
     | "volumeProfile"
     | "vwap"
     | "absorption"
+    | "deltaExhaustion"
     | "openInterest"
     | "liquidations"
   >,
@@ -651,6 +679,12 @@ export function formatIndicatorInstanceName(
   if (inst.id === "absorption") {
     const abs = inst.absorption ?? DEFAULT_ABSORPTION_SETTINGS;
     return `Absorption (${abs.volumeMultiplier.toFixed(1)}x)`;
+  }
+  if (inst.id === "delta_exhaustion") {
+    const cfg = inst.deltaExhaustion ?? DEFAULT_DELTA_EXHAUSTION_SETTINGS;
+    if (cfg.enableDivergence && cfg.enableExhaustion) return "Delta Div & Exh";
+    if (cfg.enableDivergence) return "Delta Divergence";
+    return "Volume Exhaustion";
   }
   if (inst.id === "volume_profile") {
     const vp = inst.volumeProfile ?? DEFAULT_VOLUME_PROFILE_SETTINGS;
@@ -752,6 +786,18 @@ function createDefaultInstance(
       name: formatIndicatorInstanceName({ id, absorption }),
       visible: true,
       absorption,
+    };
+  }
+  if (id === "delta_exhaustion") {
+    const deltaExhaustion: DeltaExhaustionSettings = {
+      ...DEFAULT_DELTA_EXHAUSTION_SETTINGS,
+    };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, deltaExhaustion }),
+      visible: true,
+      deltaExhaustion,
     };
   }
   if (id === "volume_profile") {
@@ -954,6 +1000,7 @@ interface TerminalState {
       volumeProfile?: Partial<VolumeProfileSettings>;
       vwap?: Partial<VwapSettings>;
       absorption?: Partial<AbsorptionSettings>;
+      deltaExhaustion?: Partial<DeltaExhaustionSettings>;
       openInterest?: Partial<OpenInterestSettings>;
       liquidations?: Partial<LiquidationsSettings>;
     },
@@ -1112,6 +1159,21 @@ function loadInitialIndicators(): IndicatorInstance[] {
           name: formatIndicatorInstanceName({
             id: "absorption",
             absorption: abs,
+          }),
+        };
+      }
+      if (item.id === "delta_exhaustion") {
+        const deltaExhaustion: DeltaExhaustionSettings = {
+          ...DEFAULT_DELTA_EXHAUSTION_SETTINGS,
+          ...(item.deltaExhaustion ?? {}),
+        };
+        return {
+          ...item,
+          instanceId,
+          deltaExhaustion,
+          name: formatIndicatorInstanceName({
+            id: "delta_exhaustion",
+            deltaExhaustion,
           }),
         };
       }
@@ -1633,6 +1695,21 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
             name: formatIndicatorInstanceName({
               id: "absorption",
               absorption: updatedAbs,
+            }),
+          };
+        }
+
+        if (ind.id === "delta_exhaustion" && payload.deltaExhaustion) {
+          const updatedDe: DeltaExhaustionSettings = {
+            ...(ind.deltaExhaustion ?? DEFAULT_DELTA_EXHAUSTION_SETTINGS),
+            ...payload.deltaExhaustion,
+          };
+          return {
+            ...ind,
+            deltaExhaustion: updatedDe,
+            name: formatIndicatorInstanceName({
+              id: "delta_exhaustion",
+              deltaExhaustion: updatedDe,
             }),
           };
         }

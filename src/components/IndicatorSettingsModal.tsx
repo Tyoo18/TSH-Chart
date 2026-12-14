@@ -2513,6 +2513,19 @@ export const IndicatorSettingsModal: React.FC = () => {
           {activeInstance.id === "delta" && (
             <>
               <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Show Delta Bars</span>
+                <ToggleSwitch
+                  checked={delta.showHistogram ?? true}
+                  onChange={(showHistogram) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      delta: { showHistogram },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
                 <span className="text-zinc-300">Positive / Negative Delta</span>
                 <div className="flex items-center gap-2">
                   <TvColorPicker
@@ -2557,6 +2570,51 @@ export const IndicatorSettingsModal: React.FC = () => {
                   onChange={(asciiRender) =>
                     updateIndicatorInstance(activeInstanceId, {
                       delta: { asciiRender },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div
+                className="my-1 h-px w-full"
+                style={{ backgroundColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Show CVD Line</span>
+                <ToggleSwitch
+                  checked={Boolean(delta.showCvdLine)}
+                  onChange={(showCvdLine) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      delta: { showCvdLine },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">CVD Line Color</span>
+                <TvColorPicker
+                  value={delta.cvdColor ?? "#f59e0b"}
+                  onChange={(cvdColor) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      delta: { cvdColor },
+                    })
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Reset CVD per Session (UTC)
+                </span>
+                <ToggleSwitch
+                  checked={Boolean(delta.cvdSessionReset)}
+                  onChange={(cvdSessionReset) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      delta: { cvdSessionReset },
                     })
                   }
                   accentColor={theme.uiAccent}
