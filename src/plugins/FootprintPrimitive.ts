@@ -23,6 +23,12 @@ import {
   type VpNodeLevel,
 } from "../core/vpAnalytics";
 import { CandleAggregator } from "../core/CandleAggregator";
+import {
+  drawDotMatrixCircle,
+  drawDotMatrixDiamond,
+  drawDotMatrixHorizontalBar,
+  drawDotMatrixSquare,
+} from "../utils/asciiCanvas";
 import type {
   AbsorptionEvent,
   AbsorptionSettings,
@@ -421,19 +427,29 @@ function drawVpCenterRectLabel(
   ctx.restore();
 }
 
+function getStepDecimals(step: number): number {
+  if (step >= 1 || step <= 0) return 0;
+  const str = step.toString();
+  if (str.includes("e-")) {
+    return Number(str.split("e-")[1]) || 0;
+  }
+  const dotIdx = str.indexOf(".");
+  return dotIdx >= 0 ? str.length - dotIdx - 1 : 0;
+}
+
 function buildMergedCells(
   levels: Map<number, FootprintCell>,
-  tickSize: number,
+  baseTick: number,
   stepSize: number,
   imbalanceRatio: number,
   isSyntheticOrPartial: boolean,
 ): FootprintCell[] {
-  const decimals = stepSize < 1 ? Math.ceil(-Math.log10(stepSize)) : 0;
+  const decimals = getStepDecimals(stepSize);
   const grouped = new Map<number, FootprintCell>();
 
   for (const cell of levels.values()) {
     const rawBin =
-      Math.floor((cell.price + tickSize * 0.0001) / stepSize) * stepSize;
+      Math.floor((cell.price + baseTick * 0.0001) / stepSize) * stepSize;
     const bin = Number(rawBin.toFixed(decimals));
 
     let target = grouped.get(bin);
@@ -986,6 +1002,8 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     ? (vp.lvnColor ?? "#ef4444")
                     : null;
 
+                const isAsciiVp = Boolean(vp.asciiRender);
+
                 if (vp.displayMode === "volume") {
                   const ratio =
                     sess.maxTotalVol > 0 ? bin.totalVol / sess.maxTotalVol : 0;
@@ -995,11 +1013,26 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     : leftAnchorX;
 
                   if (colorMode === "net_delta" && !bin.isSynthetic) {
-                    ctx.fillStyle = hexToRgba(
+                    const col = hexToRgba(
                       bin.delta >= 0 ? vp.buyColor : vp.sellColor,
                       netDeltaAlpha,
                     );
-                    ctx.fillRect(barX, yTop, barW, rowH);
+                    if (isAsciiVp) {
+                      drawDotMatrixHorizontalBar(
+                        ctx,
+                        barX,
+                        yTop,
+                        barW,
+                        rowH,
+                        hRatio,
+                        vRatio,
+                        col,
+                        isRightAligned,
+                      );
+                    } else {
+                      ctx.fillStyle = col;
+                      ctx.fillRect(barX, yTop, barW, rowH);
+                    }
                   } else if ((vp.splitUpDown ?? true) && bin.totalVol > 0) {
                     const upRatio = bin.buyVol / bin.totalVol;
                     const upW = barW * upRatio;
@@ -1013,29 +1046,104 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
                     if (isRightAligned) {
                       if (downW > 0) {
-                        ctx.fillStyle = hexToRgba(downCol, baseRowAlpha);
-                        ctx.fillRect(barX, yTop, downW, rowH);
+                        const c = hexToRgba(downCol, baseRowAlpha);
+                        if (isAsciiVp) {
+                          drawDotMatrixHorizontalBar(
+                            ctx,
+                            barX,
+                            yTop,
+                            downW,
+                            rowH,
+                            hRatio,
+                            vRatio,
+                            c,
+                            true,
+                          );
+                        } else {
+                          ctx.fillStyle = c;
+                          ctx.fillRect(barX, yTop, downW, rowH);
+                        }
                       }
                       if (upW > 0) {
-                        ctx.fillStyle = hexToRgba(upCol, baseRowAlpha);
-                        ctx.fillRect(barX + downW, yTop, upW, rowH);
+                        const c = hexToRgba(upCol, baseRowAlpha);
+                        if (isAsciiVp) {
+                          drawDotMatrixHorizontalBar(
+                            ctx,
+                            barX + downW,
+                            yTop,
+                            upW,
+                            rowH,
+                            hRatio,
+                            vRatio,
+                            c,
+                            true,
+                          );
+                        } else {
+                          ctx.fillStyle = c;
+                          ctx.fillRect(barX + downW, yTop, upW, rowH);
+                        }
                       }
                     } else {
                       if (upW > 0) {
-                        ctx.fillStyle = hexToRgba(upCol, baseRowAlpha);
-                        ctx.fillRect(barX, yTop, upW, rowH);
+                        const c = hexToRgba(upCol, baseRowAlpha);
+                        if (isAsciiVp) {
+                          drawDotMatrixHorizontalBar(
+                            ctx,
+                            barX,
+                            yTop,
+                            upW,
+                            rowH,
+                            hRatio,
+                            vRatio,
+                            c,
+                            false,
+                          );
+                        } else {
+                          ctx.fillStyle = c;
+                          ctx.fillRect(barX, yTop, upW, rowH);
+                        }
                       }
                       if (downW > 0) {
-                        ctx.fillStyle = hexToRgba(downCol, baseRowAlpha);
-                        ctx.fillRect(barX + upW, yTop, downW, rowH);
+                        const c = hexToRgba(downCol, baseRowAlpha);
+                        if (isAsciiVp) {
+                          drawDotMatrixHorizontalBar(
+                            ctx,
+                            barX + upW,
+                            yTop,
+                            downW,
+                            rowH,
+                            hRatio,
+                            vRatio,
+                            c,
+                            false,
+                          );
+                        } else {
+                          ctx.fillStyle = c;
+                          ctx.fillRect(barX + upW, yTop, downW, rowH);
+                        }
                       }
                     }
                   } else {
-                    ctx.fillStyle = hexToRgba(
+                    const c = hexToRgba(
                       inVa ? vp.vaVolumeColor : vp.volumeColor,
                       baseRowAlpha,
                     );
-                    ctx.fillRect(barX, yTop, barW, rowH);
+                    if (isAsciiVp) {
+                      drawDotMatrixHorizontalBar(
+                        ctx,
+                        barX,
+                        yTop,
+                        barW,
+                        rowH,
+                        hRatio,
+                        vRatio,
+                        c,
+                        isRightAligned,
+                      );
+                    } else {
+                      ctx.fillStyle = c;
+                      ctx.fillRect(barX, yTop, barW, rowH);
+                    }
                   }
 
                   if (nodeColor) {
@@ -1059,11 +1167,26 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     const barX = isRightAligned
                       ? rightAnchorX - barW
                       : leftAnchorX;
-                    ctx.fillStyle = hexToRgba(
+                    const c = hexToRgba(
                       bin.delta >= 0 ? vp.buyColor : vp.sellColor,
                       baseRowAlpha,
                     );
-                    ctx.fillRect(barX, yTop, barW, rowH);
+                    if (isAsciiVp) {
+                      drawDotMatrixHorizontalBar(
+                        ctx,
+                        barX,
+                        yTop,
+                        barW,
+                        rowH,
+                        hRatio,
+                        vRatio,
+                        c,
+                        isRightAligned,
+                      );
+                    } else {
+                      ctx.fillStyle = c;
+                      ctx.fillRect(barX, yTop, barW, rowH);
+                    }
                     if (nodeColor) {
                       drawNodeBarHighlight(barX, yTop, barW, rowH, nodeColor);
                     }
@@ -1088,12 +1211,42 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                       : 0;
 
                   if (sellW > 0) {
-                    ctx.fillStyle = hexToRgba(vp.sellColor, baseRowAlpha);
-                    ctx.fillRect(axisX - sellW, yTop, sellW, rowH);
+                    const c = hexToRgba(vp.sellColor, baseRowAlpha);
+                    if (isAsciiVp) {
+                      drawDotMatrixHorizontalBar(
+                        ctx,
+                        axisX - sellW,
+                        yTop,
+                        sellW,
+                        rowH,
+                        hRatio,
+                        vRatio,
+                        c,
+                        true,
+                      );
+                    } else {
+                      ctx.fillStyle = c;
+                      ctx.fillRect(axisX - sellW, yTop, sellW, rowH);
+                    }
                   }
                   if (buyW > 0) {
-                    ctx.fillStyle = hexToRgba(vp.buyColor, baseRowAlpha);
-                    ctx.fillRect(axisX + 0.5 * hRatio, yTop, buyW, rowH);
+                    const c = hexToRgba(vp.buyColor, baseRowAlpha);
+                    if (isAsciiVp) {
+                      drawDotMatrixHorizontalBar(
+                        ctx,
+                        axisX + 0.5 * hRatio,
+                        yTop,
+                        buyW,
+                        rowH,
+                        hRatio,
+                        vRatio,
+                        c,
+                        false,
+                      );
+                    } else {
+                      ctx.fillStyle = c;
+                      ctx.fillRect(axisX + 0.5 * hRatio, yTop, buyW, rowH);
+                    }
                   }
                   if (nodeColor && (sellW > 0 || buyW > 0)) {
                     drawNodeBarHighlight(
@@ -1587,11 +1740,12 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
         // =========================================================================
         if (footprints.length > 0 && barSpacing >= FOOTPRINT_ZOOM_MIN_SPACING) {
           const isDeepZoom = barSpacing >= FOOTPRINT_TEXT_MIN_SPACING;
+          const baseTick = Math.max(0.00001, aggregator.getTickSize());
 
           for (let fpIdx = 0; fpIdx < footprints.length; fpIdx++) {
             const footprint: FootprintSettingsWithSummaryColors =
               footprints[fpIdx];
-            const activeTick = Math.max(0.0001, footprint.tickSize);
+            const activeTick = Math.max(baseTick, footprint.tickSize);
 
             const refPrice = latestCandle.close;
             const yRef1 = this.series.priceToCoordinate(refPrice);
@@ -1676,7 +1830,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 candle.levels.size > 0
                   ? buildMergedCells(
                       candle.levels,
-                      activeTick,
+                      baseTick,
                       effectiveStep,
                       footprint.imbalanceRatio,
                       isSyntheticOrPartial,
@@ -2555,26 +2709,56 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               }
 
               if (i >= startIdx) {
-                ctx.beginPath();
-                if (bigTrades.marker === "square") {
-                  ctx.rect(
-                    xCenter - radius,
-                    yCenter - radius,
-                    radius * 2,
-                    radius * 2,
-                  );
+                if (bigTrades.asciiRender) {
+                  const fillCol = hexToRgba(markerColor, fillAlpha);
+                  const strokeCol = hexToRgba(markerColor, 0.92);
+                  if (bigTrades.marker === "square") {
+                    drawDotMatrixSquare(
+                      ctx,
+                      xCenter,
+                      yCenter,
+                      radius,
+                      hRatio,
+                      vRatio,
+                      fillCol,
+                      strokeCol,
+                      Boolean(bigTrades.hollowFill),
+                    );
+                  } else {
+                    drawDotMatrixCircle(
+                      ctx,
+                      xCenter,
+                      yCenter,
+                      radius,
+                      hRatio,
+                      vRatio,
+                      fillCol,
+                      strokeCol,
+                      Boolean(bigTrades.hollowFill),
+                    );
+                  }
                 } else {
-                  ctx.arc(xCenter, yCenter, radius, 0, Math.PI * 2);
-                }
+                  ctx.beginPath();
+                  if (bigTrades.marker === "square") {
+                    ctx.rect(
+                      xCenter - radius,
+                      yCenter - radius,
+                      radius * 2,
+                      radius * 2,
+                    );
+                  } else {
+                    ctx.arc(xCenter, yCenter, radius, 0, Math.PI * 2);
+                  }
 
-                if (!bigTrades.hollowFill) {
-                  ctx.fillStyle = hexToRgba(markerColor, fillAlpha);
-                  ctx.fill();
-                }
+                  if (!bigTrades.hollowFill) {
+                    ctx.fillStyle = hexToRgba(markerColor, fillAlpha);
+                    ctx.fill();
+                  }
 
-                ctx.strokeStyle = hexToRgba(markerColor, 0.92);
-                ctx.lineWidth = 1.4 * hRatio;
-                ctx.stroke();
+                  ctx.strokeStyle = hexToRgba(markerColor, 0.92);
+                  ctx.lineWidth = 1.4 * hRatio;
+                  ctx.stroke();
+                }
 
                 if (bigTrades.showText) {
                   const label = formatCompactVol(metric);
@@ -2737,12 +2921,25 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 : yAnchorCoord * vRatio - offsetY;
 
               ctx.save();
-              drawDiamond(ctx, xCenter, yCenter, radius);
-              ctx.fillStyle = hexToRgba(markerColor, 0.88);
-              ctx.fill();
-              ctx.strokeStyle = "#ffffff";
-              ctx.lineWidth = 1.1 * hRatio;
-              ctx.stroke();
+              if (absCfg.asciiRender) {
+                drawDotMatrixDiamond(
+                  ctx,
+                  xCenter,
+                  yCenter,
+                  radius,
+                  hRatio,
+                  vRatio,
+                  hexToRgba(markerColor, 0.9),
+                  "#ffffff",
+                );
+              } else {
+                drawDiamond(ctx, xCenter, yCenter, radius);
+                ctx.fillStyle = hexToRgba(markerColor, 0.88);
+                ctx.fill();
+                ctx.strokeStyle = "#ffffff";
+                ctx.lineWidth = 1.1 * hRatio;
+                ctx.stroke();
+              }
 
               const showScoreLabels =
                 absCfg.showScoreLabels ?? absCfg.showLabels ?? true;

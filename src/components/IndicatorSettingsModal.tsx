@@ -1247,6 +1247,21 @@ export const IndicatorSettingsModal: React.FC = () => {
                       accentColor={theme.uiAccent}
                     />
                   </div>
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-zinc-300">
+                      Dot-matrix / ASCII render
+                    </span>
+                    <ToggleSwitch
+                      checked={Boolean(bigTrades.asciiRender)}
+                      onChange={(asciiRender) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          bigTrades: { asciiRender },
+                        })
+                      }
+                      accentColor={theme.uiAccent}
+                    />
+                  </div>
                 </>
               )}
 
@@ -1934,6 +1949,19 @@ export const IndicatorSettingsModal: React.FC = () => {
                 </>
               )}
 
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Dot-matrix / ASCII render</span>
+                <ToggleSwitch
+                  checked={Boolean(volumeProfile.asciiRender)}
+                  onChange={(asciiRender) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      volumeProfile: { asciiRender },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
               {/* HVN & LVN Nodes */}
               <div className="flex items-center justify-between">
                 <span className="text-zinc-300">HVN / LVN Nodes</span>
@@ -2493,6 +2521,19 @@ export const IndicatorSettingsModal: React.FC = () => {
                   }
                   className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
                   style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Dot-matrix / ASCII render</span>
+                <ToggleSwitch
+                  checked={Boolean(delta.asciiRender)}
+                  onChange={(asciiRender) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      delta: { asciiRender },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
                 />
               </div>
             </>

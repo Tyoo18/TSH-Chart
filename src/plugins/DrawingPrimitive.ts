@@ -29,6 +29,7 @@ import type {
   Timeframe,
   VolumeProfileDisplayMode,
 } from "../types/market";
+import { drawDotMatrixHorizontalBar } from "../utils/asciiCanvas";
 
 type CanvasTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -961,6 +962,8 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
       }
     }
 
+    const isAsciiVp = Boolean(d.vpAsciiRender);
+
     for (const bin of profile.bins) {
       const yTopCoord = this.priceToCssY(bin.price + stepSize);
       const yBotCoord = this.priceToCssY(bin.price);
@@ -983,16 +986,61 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             const upW = barW * (bin.buyVol / bin.totalVol);
             const downW = Math.max(0, barW - upW);
             if (upW > 0) {
-              ctx.fillStyle = hexToRgba(inVa ? vaUpCol : upVolCol, alpha);
-              ctx.fillRect(xStart, yTop, upW, rowH);
+              const c = hexToRgba(inVa ? vaUpCol : upVolCol, alpha);
+              if (isAsciiVp) {
+                drawDotMatrixHorizontalBar(
+                  ctx,
+                  xStart,
+                  yTop,
+                  upW,
+                  rowH,
+                  hRatio,
+                  vRatio,
+                  c,
+                  false,
+                );
+              } else {
+                ctx.fillStyle = c;
+                ctx.fillRect(xStart, yTop, upW, rowH);
+              }
             }
             if (downW > 0) {
-              ctx.fillStyle = hexToRgba(inVa ? vaDownCol : downVolCol, alpha);
-              ctx.fillRect(xStart + upW, yTop, downW, rowH);
+              const c = hexToRgba(inVa ? vaDownCol : downVolCol, alpha);
+              if (isAsciiVp) {
+                drawDotMatrixHorizontalBar(
+                  ctx,
+                  xStart + upW,
+                  yTop,
+                  downW,
+                  rowH,
+                  hRatio,
+                  vRatio,
+                  c,
+                  false,
+                );
+              } else {
+                ctx.fillStyle = c;
+                ctx.fillRect(xStart + upW, yTop, downW, rowH);
+              }
             }
           } else {
-            ctx.fillStyle = hexToRgba(inVa ? vaVolCol : volCol, alpha);
-            ctx.fillRect(xStart, yTop, barW, rowH);
+            const c = hexToRgba(inVa ? vaVolCol : volCol, alpha);
+            if (isAsciiVp) {
+              drawDotMatrixHorizontalBar(
+                ctx,
+                xStart,
+                yTop,
+                barW,
+                rowH,
+                hRatio,
+                vRatio,
+                c,
+                false,
+              );
+            } else {
+              ctx.fillStyle = c;
+              ctx.fillRect(xStart, yTop, barW, rowH);
+            }
           }
         }
       } else if (mode === "delta") {
@@ -1005,11 +1053,26 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             2 * hRatio,
             maxProfileW * Math.pow(deltaRatio, 0.7),
           );
-          ctx.fillStyle = hexToRgba(
+          const c = hexToRgba(
             bin.delta >= 0 ? askDeltaCol : bidDeltaCol,
             Math.min(0.95, fillAlpha + 0.14),
           );
-          ctx.fillRect(xStart, yTop, barW, rowH);
+          if (isAsciiVp) {
+            drawDotMatrixHorizontalBar(
+              ctx,
+              xStart,
+              yTop,
+              barW,
+              rowH,
+              hRatio,
+              vRatio,
+              c,
+              false,
+            );
+          } else {
+            ctx.fillStyle = c;
+            ctx.fillRect(xStart, yTop, barW, rowH);
+          }
         }
       } else if (mode === "bid_ask") {
         const sideMaxW = Math.max(18 * hRatio, maxProfileW * 0.75);
@@ -1026,12 +1089,42 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             ? Math.max(1.5 * hRatio, (sideMaxW - 1 * hRatio) * buyRatio)
             : 0;
         if (sellW > 0) {
-          ctx.fillStyle = hexToRgba(bidDeltaCol, fillAlpha + 0.08);
-          ctx.fillRect(mirrorAxisX - sellW, yTop, sellW, rowH);
+          const c = hexToRgba(bidDeltaCol, fillAlpha + 0.08);
+          if (isAsciiVp) {
+            drawDotMatrixHorizontalBar(
+              ctx,
+              mirrorAxisX - sellW,
+              yTop,
+              sellW,
+              rowH,
+              hRatio,
+              vRatio,
+              c,
+              true,
+            );
+          } else {
+            ctx.fillStyle = c;
+            ctx.fillRect(mirrorAxisX - sellW, yTop, sellW, rowH);
+          }
         }
         if (buyW > 0) {
-          ctx.fillStyle = hexToRgba(askDeltaCol, fillAlpha + 0.08);
-          ctx.fillRect(mirrorAxisX + 0.5 * hRatio, yTop, buyW, rowH);
+          const c = hexToRgba(askDeltaCol, fillAlpha + 0.08);
+          if (isAsciiVp) {
+            drawDotMatrixHorizontalBar(
+              ctx,
+              mirrorAxisX + 0.5 * hRatio,
+              yTop,
+              buyW,
+              rowH,
+              hRatio,
+              vRatio,
+              c,
+              false,
+            );
+          } else {
+            ctx.fillStyle = c;
+            ctx.fillRect(mirrorAxisX + 0.5 * hRatio, yTop, buyW, rowH);
+          }
         }
       } else {
         // volume_delta_side: Delta di luar (kiri garis start) | Volume di dalam (kanan garis start)
@@ -1044,20 +1137,50 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             2 * hRatio,
             deltaMaxW * Math.pow(deltaRatio, 0.7),
           );
-          ctx.fillStyle = hexToRgba(
+          const c = hexToRgba(
             bin.delta >= 0 ? askDeltaCol : bidDeltaCol,
             Math.min(0.95, fillAlpha + 0.14),
           );
-          ctx.fillRect(mirrorAxisX - deltaW, yTop, deltaW, rowH);
+          if (isAsciiVp) {
+            drawDotMatrixHorizontalBar(
+              ctx,
+              mirrorAxisX - deltaW,
+              yTop,
+              deltaW,
+              rowH,
+              hRatio,
+              vRatio,
+              c,
+              true,
+            );
+          } else {
+            ctx.fillStyle = c;
+            ctx.fillRect(mirrorAxisX - deltaW, yTop, deltaW, rowH);
+          }
         }
         const volRatio =
           profile.maxTotalVol > 0 ? bin.totalVol / profile.maxTotalVol : 0;
         const volW = Math.max(1.5 * hRatio, volMaxW * volRatio);
-        ctx.fillStyle = hexToRgba(
+        const volColResolved = hexToRgba(
           inVa ? vaVolCol : volCol,
           inVa ? Math.min(0.95, fillAlpha + 0.16) : fillAlpha,
         );
-        ctx.fillRect(mirrorAxisX + 0.5 * hRatio, yTop, volW, rowH);
+        if (isAsciiVp) {
+          drawDotMatrixHorizontalBar(
+            ctx,
+            mirrorAxisX + 0.5 * hRatio,
+            yTop,
+            volW,
+            rowH,
+            hRatio,
+            vRatio,
+            volColResolved,
+            false,
+          );
+        } else {
+          ctx.fillStyle = volColResolved;
+          ctx.fillRect(mirrorAxisX + 0.5 * hRatio, yTop, volW, rowH);
+        }
       }
     }
 

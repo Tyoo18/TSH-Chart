@@ -335,6 +335,7 @@ export const OBSIDIAN_DARK_THEME: ChartThemeSettings = {
   showWicks: true,
   wickUpColor: "#a1a1aa",
   wickDownColor: "#71717a",
+  asciiCandles: false,
 
   noOverlappingLabels: true,
   showLastPriceLine: true,
@@ -375,6 +376,7 @@ export const PAPER_LIGHT_THEME: ChartThemeSettings = {
   showWicks: true,
   wickUpColor: "#3f3f46",
   wickDownColor: "#18181b",
+  asciiCandles: false,
 
   noOverlappingLabels: true,
   showLastPriceLine: true,
@@ -492,6 +494,7 @@ export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
   plotTextOnlyInside: true,
   textColor: "#ffffff",
   showTooltip: true,
+  asciiRender: false,
 
   enableZones: true,
   biggestOnly: false,
@@ -516,12 +519,14 @@ export const DEFAULT_ABSORPTION_SETTINGS: AbsorptionSettings = {
   zoneBars: 0,
   zoneOpacity: 18,
   showTooltip: true,
+  asciiRender: false,
 };
 
 export const DEFAULT_DELTA_SETTINGS: DeltaSettings = {
   upColor: "#00e600",
   downColor: "#7e22ce",
   opacity: 70,
+  asciiRender: false,
 };
 
 export const DEFAULT_VOLUME_PROFILE_SETTINGS: VolumeProfileSettings = {
@@ -550,6 +555,7 @@ export const DEFAULT_VOLUME_PROFILE_SETTINGS: VolumeProfileSettings = {
   vwapLineStyle: "solid",
   vwapLineWidth: 2,
   vwapHistogramOnly: false,
+  asciiRender: false,
   extendNakedVwap: false,
   showHvn: false,
   showLvn: false,

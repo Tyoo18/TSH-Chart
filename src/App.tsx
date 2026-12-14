@@ -49,6 +49,7 @@ export const App: React.FC = () => {
     new CandleAggregator(
       useTerminalStore.getState().timeframe,
       useTerminalStore.getState().footprint.tickSize,
+      useTerminalStore.getState().symbol,
     ),
   );
   const latestDepthRef = useRef<OrderBookSnapshot | null>(null);

@@ -146,6 +146,7 @@ export interface DrawingObject {
   vaLineStyle?: LineStyleType;
   vpExtendRight?: boolean;
   showVpLabels?: boolean;
+  vpAsciiRender?: boolean;
   volumeColor?: string;
   vaVolumeColor?: string;
   buyColor?: string;
@@ -207,6 +208,7 @@ export interface DeltaSettings {
   upColor: string;
   downColor: string;
   opacity: number;
+  asciiRender?: boolean;
 }
 
 export interface FootprintTableSettings {
@@ -263,6 +265,7 @@ export interface VolumeProfileSettings {
   vwapLineStyle: LineStyleType;
   vwapLineWidth: number;
   vwapHistogramOnly: boolean;
+  asciiRender?: boolean;
   extendNakedVwap: boolean;
   showHvn: boolean;
   showLvn: boolean;
@@ -382,6 +385,7 @@ export interface BigTradesSettings {
   plotTextOnlyInside: boolean;
   textColor: string;
   showTooltip?: boolean;
+  asciiRender?: boolean;
 
   // Zones Settings
   enableZones: boolean;
@@ -424,6 +428,7 @@ export interface AbsorptionSettings {
   zoneBars: number; // 0 = extend sampai tertembus harga
   zoneOpacity: number;
   showTooltip?: boolean;
+  asciiRender?: boolean;
 }
 
 export type AbsorptionLabelStyle = "participant" | "direction";
@@ -491,6 +496,7 @@ export interface ChartThemeSettings {
   showWicks: boolean;
   wickUpColor: string;
   wickDownColor: string;
+  asciiCandles?: boolean;
 
   // Scales & Lines
   noOverlappingLabels: boolean;

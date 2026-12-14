@@ -10,6 +10,7 @@ import type {
   Timeframe,
 } from "../types/market";
 import {
+  getSymbolBaseTick,
   getSymbolNotableTrades,
   getSymbolVpBuckets,
   isRangeCoveredByTrades,
@@ -49,6 +50,26 @@ function getBucketTimestampSec(timeMs: number, timeframe: Timeframe): number {
   return Math.floor(sec / tfSec) * tfSec;
 }
 
+function getTickDecimals(tick: number): number {
+  if (tick >= 1 || tick <= 0) return 0;
+  const str = tick.toString();
+  if (str.includes("e-")) {
+    return Number(str.split("e-")[1]) || 0;
+  }
+  const dotIdx = str.indexOf(".");
+  return dotIdx >= 0 ? str.length - dotIdx - 1 : 0;
+}
+
+function resolveBaseTick(
+  symbol: PairSymbol | null,
+  fallbackTick: number,
+): number {
+  if (symbol) {
+    return Math.max(0.00001, getSymbolBaseTick(symbol));
+  }
+  return Math.max(0.00001, fallbackTick);
+}
+
 export interface HistoricalKline {
   time: number;
   open: number;
@@ -76,7 +97,7 @@ const MAX_SEEN_IDS = 600000;
 export class CandleAggregator {
   private symbol: PairSymbol | null = null;
   private timeframe: Timeframe;
-  private tickSize: number;
+  private baseTick: number;
   private candles: FootprintCandle[] = [];
   private candleMap = new Map<number, FootprintCandle>();
   private candleMeta = new Map<number, CandleTrackMeta>();
@@ -109,12 +130,13 @@ export class CandleAggregator {
 
   constructor(timeframe: Timeframe, tickSize: number, symbol?: PairSymbol) {
     this.timeframe = timeframe;
-    this.tickSize = Math.max(0.0001, tickSize);
     this.symbol = symbol ?? null;
+    this.baseTick = resolveBaseTick(this.symbol, tickSize);
   }
 
   public setSymbol(symbol: PairSymbol): void {
     this.symbol = symbol;
+    this.baseTick = resolveBaseTick(symbol, this.baseTick);
   }
 
   public getDataRevision(): number {
@@ -122,7 +144,7 @@ export class CandleAggregator {
   }
 
   public getTickSize(): number {
-    return this.tickSize;
+    return this.baseTick;
   }
 
   public reset(
@@ -131,10 +153,10 @@ export class CandleAggregator {
     symbol?: PairSymbol,
   ): void {
     this.timeframe = timeframe;
-    this.tickSize = Math.max(0.0001, tickSize);
     if (symbol !== undefined) {
       this.symbol = symbol;
     }
+    this.baseTick = resolveBaseTick(this.symbol, tickSize);
     this.candles = [];
     this.candleMap.clear();
     this.candleMeta.clear();
@@ -152,9 +174,9 @@ export class CandleAggregator {
   }
 
   public recalculateTickSize(newTickSize: number): void {
-    const safeTick = Math.max(0.0001, newTickSize);
-    if (safeTick === this.tickSize) return;
-    this.tickSize = safeTick;
+    const nextBase = resolveBaseTick(this.symbol, newTickSize);
+    if (nextBase === this.baseTick) return;
+    this.baseTick = nextBase;
 
     for (const candle of this.candles) {
       const meta = this.candleMeta.get(candle.time);
@@ -178,11 +200,10 @@ export class CandleAggregator {
   }
 
   private quantizePrice(price: number): number {
-    const decimals =
-      this.tickSize < 1 ? Math.ceil(-Math.log10(this.tickSize)) : 0;
+    const decimals = getTickDecimals(this.baseTick);
     const bucket =
-      Math.floor((price + this.tickSize * 0.0001) / this.tickSize) *
-      this.tickSize;
+      Math.floor((price + this.baseTick * 0.0001) / this.baseTick) *
+      this.baseTick;
     return Number(bucket.toFixed(decimals));
   }
 
@@ -218,15 +239,15 @@ export class CandleAggregator {
     const highBucket = this.quantizePrice(candle.high);
     const steps = Math.max(
       1,
-      Math.min(60, Math.round((highBucket - lowBucket) / this.tickSize) + 1),
+      Math.min(60, Math.round((highBucket - lowBucket) / this.baseTick) + 1),
     );
     const stepSize =
       steps >= 60
-        ? (highBucket - lowBucket) / 59 || this.tickSize
-        : this.tickSize;
+        ? (highBucket - lowBucket) / 59 || this.baseTick
+        : this.baseTick;
 
     const midPrice = (candle.open + candle.close) / 2;
-    const halfRange = Math.max(this.tickSize, (candle.high - candle.low) / 2);
+    const halfRange = Math.max(this.baseTick, (candle.high - candle.low) / 2);
 
     const weights: number[] = [];
     let weightSum = 0;
@@ -779,7 +800,7 @@ export class CandleAggregator {
           prev &&
           prev.isBuyerMaker === t.isBuyerMaker &&
           t.time - prev.time <= mergeSweepMs &&
-          Math.abs(t.price - prev.price) <= this.tickSize * 3
+          Math.abs(t.price - prev.price) <= this.baseTick * 3
         ) {
           const totalQty = prev.qty + t.qty;
           const totalQuote = prev.quoteQty + t.quoteQty;
@@ -845,7 +866,7 @@ export class CandleAggregator {
       const range = candle.high - candle.low;
       if (range <= 0) continue;
 
-      const zoneSpan = Math.max(this.tickSize, range * (zonePct / 100));
+      const zoneSpan = Math.max(this.baseTick, range * (zonePct / 100));
       const lowCutoff = candle.low + zoneSpan;
       const highCutoff = candle.high - zoneSpan;
 
@@ -866,7 +887,7 @@ export class CandleAggregator {
           if (cell.price < lowMinP) lowMinP = cell.price;
           if (cell.price > lowMaxP) lowMaxP = cell.price;
         }
-        if (cell.price + this.tickSize >= highCutoff) {
+        if (cell.price + this.baseTick >= highCutoff) {
           highBuy += cell.buyVol;
           highSell += cell.sellVol;
           if (cell.price < highMinP) highMinP = cell.price;
@@ -897,7 +918,7 @@ export class CandleAggregator {
               side: "bullish",
               anchorPrice: candle.low,
               lowPrice: lowMinP,
-              highPrice: lowMaxP + this.tickSize,
+              highPrice: lowMaxP + this.baseTick,
               absorbedVol: lowTotal,
               absorbedVolume: lowTotal,
               aggressiveVol: lowSell,
@@ -919,7 +940,7 @@ export class CandleAggregator {
               side: "bearish",
               anchorPrice: candle.high,
               lowPrice: highMinP,
-              highPrice: highMaxP + this.tickSize,
+              highPrice: highMaxP + this.baseTick,
               absorbedVol: highTotal,
               absorbedVolume: highTotal,
               aggressiveVol: highBuy,

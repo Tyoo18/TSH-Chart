@@ -26,14 +26,14 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
    - Menyediakan **Independent VP Store** (`vp_minute_buckets` per menit + fallback 1m kline bertanda `isSynthetic`) dan cache notable trades yang diakses via `getIndependentVpBins()`, `getSymbolVpBuckets()`, `getSymbolNotableTrades()`, `getVpDataRevision()`, dan `subscribeVpRevision()`.
 
 2. **Aggregation Engine (`src/core/CandleAggregator.ts` & `src/core/vpAnalytics.ts`)**
-   - Mengagregasi tick `AggTrade` menjadi `FootprintCandle` berdasarkan `timeframe` dan `tickSize`, termasuk roll-over bucket tepat waktu (`ensureCurrentBucket`), rekonstruksi level harga candle dari `vp_minute_buckets` (`applyVpBucketsToCandle`), dan sinkronisasi `notable_trades` per candle (`syncCachedOrderflowIntoCandles`) agar `getBigTrades()` dan `getAbsorptionEvents()` tetap membaca data orderflow asli setelah reload.
+   - Mengagregasi tick `AggTrade` menjadi `FootprintCandle` berdasarkan `timeframe` dan `baseTick` (`getSymbolBaseTick(symbol)`), termasuk roll-over bucket tepat waktu (`ensureCurrentBucket`), rekonstruksi level harga candle dari `vp_minute_buckets` (`applyVpBucketsToCandle`), dan sinkronisasi `notable_trades` per candle (`syncCachedOrderflowIntoCandles`) agar `getBigTrades()` dan `getAbsorptionEvents()` tetap membaca data orderflow asli pada resolusi base tick halus setelah reload.
 
    - `vpAnalytics.ts` memisahkan kalkulasi Session VWAP (`calculateSessionVwap`), deteksi HVN/LVN dengan 3-bin smoothing + prominence threshold (`detectVolumeNodes`), dan helper level touch (`findLevelTouchCandleIdx`).
 
    - Menggunakan `dataRevision` (integer counter) untuk memicu redraw canvas secara efisien tanpa React re-render.
 
 3. **Canvas Rendering (`src/plugins/FootprintPrimitive.ts` & `src/plugins/DrawingPrimitive.ts`)**
-   - `FootprintPrimitive` mengimplementasikan `ISeriesPrimitive<Time>` (`paneViews` + `priceAxisViews`) untuk menggambar Footprint Cluster, Stacked Imbalance Zones, Big Trades, Absorption (Buyer/Seller & Bullish/Bearish, score label canvas, base asset tooltip), Liquidations, Auto Volume Profile (mirror axis di `xStart`, `anchorActiveRight`, Session VWAP, HVN/LVN highlight, `outsideVaOpacity`, `net_delta` colorMode, filter `!isSynthetic` untuk Delta, badge price-axis untuk sesi berjalan), Auto VWAP, dan Bid/Ask lines.
+   - `FootprintPrimitive` mengimplementasikan `ISeriesPrimitive<Time>` (`paneViews` + `priceAxisViews`) untuk menggambar Footprint Cluster (`buildMergedCells` dari `baseTick` ke `effectiveStep`), Stacked Imbalance Zones, Big Trades, Absorption (Buyer/Seller & Bullish/Bearish, score label canvas, base asset tooltip), Liquidations, Auto Volume Profile (mirror axis di `xStart`, `anchorActiveRight`, Session VWAP, HVN/LVN highlight, `outsideVaOpacity`, `net_delta` colorMode, filter `!isSynthetic` untuk Delta, badge price-axis untuk sesi berjalan), Auto VWAP, dan Bid/Ask lines.
 
    - `FootprintTablePrimitive` menggambar tabel statistik di pane bawah.
 
@@ -55,10 +55,11 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 | `src/types/market.ts`                       | Seluruh kontrak TypeScript (`IndicatorId`, `IndicatorInstance`, `IndicatorPreset`, `FootprintCandle`, `OrderBookSnapshot`, `DrawingType`, `DrawingStyleValues`, `DrawingStylePreset`, `DrawingObject`, `PriceAlert`, settings & event types)                                                                                                                                                                                            |
 | `src/store/useTerminalStore.ts`             | Zustand store, `ALL_INDICATOR_CATALOG`, default settings, persistence `localStorage` (`tsh-chart-layout-v1`, `tsh-chart-dom-threshold-v1`, `tsh-chart-bigtrades-map-v1`, `tsh-chart-alerts-v1`, `tsh-chart-indicator-presets-v1`, `tsh-chart-drawing-presets-v1`, dll.), `snapshotTrigger` + `requestChartSnapshot()`, CRUD indikator, preset indikator, drawing (+ undo/redo/clone & template style per `DrawingType`), & price alerts |
 | `src/utils/alertAudio.ts`                   | Utilitas Web Audio API (`playPriceAlertBeep`) untuk menghasilkan chime 2-nada tanpa file audio eksternal                                                                                                                                                                                                                                                                                                                                |
+| `src/utils/asciiCanvas.ts`                  | Utilitas rendering dot-matrix / ASCII berbasis grid piksel presisi DPR (`drawDotMatrixHorizontalBar`, `drawDotMatrixVerticalBar`, `drawDotMatrixCircle`, `drawDotMatrixSquare`, `drawDotMatrixDiamond`)                                                                                                                                                                                                                                 |
 | `src/core/BinanceStream.ts`                 | REST backfill, lazy-load older klines, server clock offset, WS `@aggTrade`, `@depth20@100ms` & `!forceOrder@arr`, OI hist/poller, IndexedDB v3 (`notable_trades`, `vp_minute_buckets`, `liquidations`), `getIndependentVpBins()`                                                                                                                                                                                                        |
-| `src/core/CandleAggregator.ts`              | Tick-to-candle, `ensureCurrentBucket()`, `FootprintCell` binning, `applyVpBucketsToCandle()`, `syncCachedOrderflowIntoCandles()`, `getBigTrades()`, `getAbsorptionEvents()`, OI & Liquidations aggregation/cache                                                                                                                                                                                                                        |
+| `src/core/CandleAggregator.ts`              | Tick-to-candle pada resolusi `baseTick` (`getSymbolBaseTick(symbol)`), `ensureCurrentBucket()`, `FootprintCell` binning, `applyVpBucketsToCandle()`, `syncCachedOrderflowIntoCandles()`, `getBigTrades()`, `getAbsorptionEvents()`, OI & Liquidations aggregation/cache                                                                                                                                                                 |
 | `src/core/vpAnalytics.ts`                   | Kalkulasi Session VWAP (`calculateSessionVwap`), deteksi HVN/LVN (`detectVolumeNodes`), dan helper level touch (`findLevelTouchCandleIdx`)                                                                                                                                                                                                                                                                                              |
-| `src/plugins/FootprintPrimitive.ts`         | Canvas renderer utama (Footprint, Big Trades, Absorption, Liquidations, Auto VP + `priceAxisViews`, Auto VWAP, Footprint Table)                                                                                                                                                                                                                                                                                                         |
+| `src/plugins/FootprintPrimitive.ts`         | Canvas renderer utama (Footprint `buildMergedCells` dari `baseTick` ke `effectiveStep`, Big Trades, Absorption, Liquidations, Auto VP + `priceAxisViews`, Auto VWAP, Footprint Table)                                                                                                                                                                                                                                                   |
 | `src/plugins/DrawingPrimitive.ts`           | Canvas renderer untuk drawing tools, FRVP (dengan cache `getCachedVolumeProfileRange` & `hitTestDrawing` penuh), AVP, AVWAP                                                                                                                                                                                                                                                                                                             |
 | `src/components/Header.tsx`                 | Topbar terminal: symbol search, timeframe bar, dropdown indikator (+ section Templates preset), status koneksi, tombol kamera Take Chart Snapshot (`.png`), settings, dan tombol toggle independen `DOM` & `T&S`                                                                                                                                                                                                                        |
 | `src/components/LeftDrawingToolbar.tsx`     | Toolbar drawing kiri (11 tools, Add Price Alert `BellPlus`, Undo/Redo, Magnet, Stay in Mode, Lock, Hide, Clear)                                                                                                                                                                                                                                                                                                                         |
@@ -71,7 +72,7 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 | `src/components/SymbolSearchModal.tsx`      | Pencarian dan perpindahan pair Binance Futures                                                                                                                                                                                                                                                                                                                                                                                          |
 | `src/components/TvColorPicker.tsx`          | Color picker gaya Figma/TradingView dengan opacity & preset palette                                                                                                                                                                                                                                                                                                                                                                     |
 | `src/components/OrderflowSidebar.tsx`       | Panel kanan: L2 DOM ladder (20 level full-height dengan `Wall ≥ $...` threshold highlight) & Live Tape (Time & Sales, state `Big Only` dari store) dalam mode tunggal atau side-by-side (`flex-row`)                                                                                                                                                                                                                                    |
-| `src/App.tsx`                               | Layout utama terminal, koordinasi visibilitas `<OrderflowSidebar />` (`showDomPanel                                                                                                                                                                                                                                                                                                                                                     |
+| `src/App.tsx`                               | Layout utama terminal, inisialisasi `CandleAggregator` dengan `symbol`, koordinasi visibilitas `<OrderflowSidebar />` (`showDomPanel                                                                                                                                                                                                                                                                                                    |
 
 ## 4. Checklist Menambah Indikator Baru
 
@@ -138,7 +139,7 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 - **Unfinished Auction (AU) Di-drop:** Untuk market crypto (`BTCUSDT`) dan gold (`XAUUSDT`) di Binance, tick rapat dan order ritel membuat UA menghasilkan terlalu banyak noise dibanding CME futures (`ES`/`NQ`).
 
-- **Absorption vs Footprint Tick:** `CandleAggregator` mem-binning `candle.levels` menggunakan `tickSize` Footprint sehingga menaikkan `tickSize` Footprint ikut mengurangi sensitivitas `getAbsorptionEvents()`. Jika ingin sensitivitas independen ke depan, `candle.levels` bisa disimpan di base tick halus sementara Footprint melakukan merge saat render.
+- **Absorption vs Footprint Tick:** `CandleAggregator` sekarang menyimpan `candle.levels` pada resolusi `baseTick` halus (`getSymbolBaseTick(symbol)`) sehingga sensitivitas `getAbsorptionEvents()` independen dari `tickSize` Footprint, sementara `FootprintPrimitive` melakukan merge ke `effectiveStep` saat render.
 
 ### Next TODOs (Roadmap 4 Batch — UI/UX & Core Polish Overhaul)
 
@@ -188,8 +189,28 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 - `src/components/DrawingSettingsModal.tsx`: Tambah dropdown `Templates` pada bar tab modal untuk simpan, terapkan, dan hapus template style per `DrawingType`.
 
-#### Batch 4 — Toggleable ASCII Canvas Renderer & Decouple Base Tick Engine
+#### Batch 4A — Decouple Base Tick Engine (DONE)
 
-- Tambah opsi mode render `ascii` / dot-matrix (on/off per indikator) di `src/plugins/FootprintPrimitive.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/ChartContainer.tsx`, dan `src/components/IndicatorSettingsModal.tsx` untuk: Volume Profile bar (volume & delta), CVD histogram, Big Trades bubbles, Absorption diamond markers, dan Candle body.
+- `src/core/CandleAggregator.ts`: Ganti internal `tickSize` menjadi `baseTick` yang di-resolve dari `getSymbolBaseTick(symbol)` agar `candle.levels` dan `getAbsorptionEvents()` selalu bekerja pada resolusi base tick halus dan independen dari pengaturan tick Footprint.
 
-- Pisahkan resolusi `candle.levels` di `src/core/CandleAggregator.ts` (base tick halus) dari row grouping `tickSize` saat render Footprint di `src/plugins/FootprintPrimitive.ts` agar sensitivitas `Absorption` independen dari tick Footprint.
+- `src/plugins/FootprintPrimitive.ts`: Gunakan `baseTick = aggregator.getTickSize()` sebagai dasar pengelompokan `buildMergedCells()` ke `effectiveStep` (`Math.max(baseTick, footprint.tickSize) * mergeFactor`).
+
+- `src/App.tsx` & `src/components/ChartContainer.tsx`: Teruskan `symbol` saat inisialisasi `CandleAggregator` dan ubah efek `footprint.tickSize` menjadi canvas redraw langsung tanpa re-bucketing `candle.levels`.
+
+#### Batch 4B-1 — ASCII Canvas Helpers & Core Indicator Renderers (DONE)
+
+- `src/utils/asciiCanvas.ts` (baru): Utilitas rendering dot-matrix / ASCII berbasis grid piksel presisi DPR (`drawDotMatrixHorizontalBar`, `drawDotMatrixVerticalBar`, `drawDotMatrixCircle`, `drawDotMatrixSquare`, `drawDotMatrixDiamond`).
+
+- `src/types/market.ts`: Tambah flag opsional `asciiRender?: boolean` di `DeltaSettings`, `VolumeProfileSettings`, `BigTradesSettings`, `AbsorptionSettings`, `vpAsciiRender?: boolean` di `DrawingObject`, dan `asciiCandles?: boolean` di `ChartThemeSettings`.
+
+- `src/store/useTerminalStore.ts`: Tambah default `asciiRender: false` pada default settings indikator terkait.
+
+- `src/plugins/FootprintPrimitive.ts`: Tambah cabang rendering dot-matrix pada Auto Volume Profile (`volume`, `delta`, `bid_ask`), Big Trades (`circle` & `square`), dan Absorption (`diamond`).
+
+- `src/plugins/DrawingPrimitive.ts`: Tambah cabang rendering dot-matrix pada FRVP & AVP (`renderVpBarsAndLevels`).
+
+- `src/components/IndicatorSettingsModal.tsx`: Tambah toggle `Dot-matrix / ASCII render` pada bagian **Big Trades** dan **Delta (CVD)**.
+
+#### Batch 4B-2 — Remaining ASCII Renderers & Toggles
+
+- Sambungin mode `volume_delta_side` di Auto VP, **Candle body** dot-matrix, dan **CVD histogram** dot-matrix di `src/components/ChartContainer.tsx` + sisa toggle di `src/components/IndicatorSettingsModal.tsx` & `src/components/SettingsModal.tsx`.
