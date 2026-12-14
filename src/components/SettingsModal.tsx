@@ -192,6 +192,24 @@ export const SettingsModal: React.FC = () => {
                   >
                     <input
                       type="checkbox"
+                      checked={Boolean(theme.asciiCandles)}
+                      onChange={(e) =>
+                        updateTheme({ asciiCandles: e.target.checked })
+                      }
+                      className="h-4 w-4 rounded"
+                      style={checkboxStyle}
+                    />
+                    <span>Dot-matrix / ASCII body</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <label
+                    className="flex cursor-pointer items-center gap-2.5"
+                    style={{ color: theme.uiTextPrimary }}
+                  >
+                    <input
+                      type="checkbox"
                       checked={theme.showBorders}
                       onChange={(e) =>
                         updateTheme({ showBorders: e.target.checked })

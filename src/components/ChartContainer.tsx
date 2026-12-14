@@ -27,6 +27,7 @@ import {
 } from "../plugins/DrawingPrimitive";
 import {
   FOOTPRINT_ZOOM_MIN_SPACING,
+  DeltaAsciiPrimitive,
   FootprintPrimitive,
 } from "../plugins/FootprintPrimitive";
 import {
@@ -200,6 +201,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const chartRef = useRef<IChartApi | null>(null);
     const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
     const deltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+    const deltaAsciiPrimitiveRef = useRef<DeltaAsciiPrimitive | null>(null);
     const oiDeltaSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
     const oiLineSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
     const primitiveRef = useRef<FootprintPrimitive | null>(null);
@@ -625,9 +627,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           priceLineStyle: mapLineStyle(t.priceLineStyle),
         });
       } else {
+        const isAsciiBody = Boolean(t.asciiCandles);
         candleSeries.applyOptions({
-          upColor: t.upColor,
-          downColor: t.downColor,
+          upColor: isAsciiBody ? "rgba(0,0,0,0)" : t.upColor,
+          downColor: isAsciiBody ? "rgba(0,0,0,0)" : t.downColor,
           borderVisible: t.showBorders,
           borderUpColor: t.borderUpColor,
           borderDownColor: t.borderDownColor,
@@ -1028,6 +1031,13 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         priceScaleId: "delta",
         priceFormat: { type: "volume" },
       });
+
+      const deltaAsciiPrimitive = new DeltaAsciiPrimitive(
+        aggregatorRef.current,
+        () => deltaStyleRef.current,
+      );
+      deltaSeries.attachPrimitive(deltaAsciiPrimitive);
+      deltaAsciiPrimitiveRef.current = deltaAsciiPrimitive;
 
       chart.priceScale("delta").applyOptions({
         scaleMargins: { top: 0.83, bottom: 0.01 },
@@ -1623,10 +1633,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         resizeObserver.disconnect();
         candleSeries.detachPrimitive(primitive);
         candleSeries.detachPrimitive(drawingPrimitive);
+        deltaSeries.detachPrimitive(deltaAsciiPrimitive);
         chart.remove();
         chartRef.current = null;
         candleSeriesRef.current = null;
         deltaSeriesRef.current = null;
+        deltaAsciiPrimitiveRef.current = null;
         oiDeltaSeriesRef.current = null;
         oiLineSeriesRef.current = null;
         primitiveRef.current = null;
@@ -1666,6 +1678,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
       applyCandleAppearance.current();
 
+      const isAsciiDelta = Boolean(deltaStyle.asciiRender);
       const alpha = Math.max(0.1, Math.min(1, deltaStyle.opacity / 100));
       const candles = aggregatorRef.current.getCandles();
       if (candles.length > 0) {
@@ -1673,8 +1686,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           candles.map((c) => ({
             time: c.time as Time,
             value: c.delta,
-            color:
-              c.delta >= 0
+            color: isAsciiDelta
+              ? "rgba(0,0,0,0)"
+              : c.delta >= 0
                 ? hexToRgba(deltaStyle.upColor, alpha)
                 : hexToRgba(deltaStyle.downColor, alpha),
           })),
@@ -1686,6 +1700,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       });
       syncOpenInterestSeries.current();
       primitiveRef.current?.setOptions(optionsRef.current);
+      deltaAsciiPrimitiveRef.current?.requestUpdate();
       primitiveDirtyRef.current = true;
       drawingDirtyRef.current = true;
       syncAxisBadgesDom.current();
@@ -1794,6 +1809,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       aggregatorRef.current.reset(timeframe, currentTick, symbol);
       candleSeries.setData([]);
       deltaSeries.setData([]);
+      deltaAsciiPrimitiveRef.current?.requestUpdate();
       oiDeltaSeriesRef.current?.setData([]);
       oiLineSeriesRef.current?.setData([]);
       internalDepthRef.current = null;
@@ -1838,8 +1854,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           deltaSeries.update({
             time: rolled.time as Time,
             value: 0,
-            color: hexToRgba(deltaStyleRef.current.upColor, 0.5),
+            color: deltaStyleRef.current.asciiRender
+              ? "rgba(0,0,0,0)"
+              : hexToRgba(deltaStyleRef.current.upColor, 0.5),
           });
+          deltaAsciiPrimitiveRef.current?.requestUpdate();
           primitiveDirtyRef.current = true;
           hudDirty = true;
         }
@@ -1854,6 +1873,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           aggregatorRef.current.seedHistoricalCandles(klines);
           const allCandles = aggregatorRef.current.getCandles();
           const dl = deltaStyleRef.current;
+          const isAsciiDl = Boolean(dl.asciiRender);
           const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           if (allCandles.length > 0) {
@@ -1883,12 +1903,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             allCandles.map((c) => ({
               time: c.time as Time,
               value: c.delta,
-              color:
-                c.delta >= 0
+              color: isAsciiDl
+                ? "rgba(0,0,0,0)"
+                : c.delta >= 0
                   ? hexToRgba(dl.upColor, alpha)
                   : hexToRgba(dl.downColor, alpha),
             })),
           );
+          deltaAsciiPrimitiveRef.current?.requestUpdate();
 
           chartRef.current
             ?.priceScale("right")
@@ -1911,6 +1933,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           const allCandles = aggregatorRef.current.getCandles();
           const addedCount = allCandles.length - prevCount;
           const dl = deltaStyleRef.current;
+          const isAsciiDl = Boolean(dl.asciiRender);
           const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           candleSeries.setData(
@@ -1927,12 +1950,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             allCandles.map((c) => ({
               time: c.time as Time,
               value: c.delta,
-              color:
-                c.delta >= 0
+              color: isAsciiDl
+                ? "rgba(0,0,0,0)"
+                : c.delta >= 0
                   ? hexToRgba(dl.upColor, alpha)
                   : hexToRgba(dl.downColor, alpha),
             })),
           );
+          deltaAsciiPrimitiveRef.current?.requestUpdate();
 
           if (prevRange && addedCount > 0 && timeScale) {
             timeScale.setVisibleLogicalRange({
@@ -1951,6 +1976,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           aggregatorRef.current.seedRecentTrades(trades);
           const allCandles = aggregatorRef.current.getCandles();
           const dl = deltaStyleRef.current;
+          const isAsciiDl = Boolean(dl.asciiRender);
           const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           if (allCandles.length > 0) {
@@ -1968,13 +1994,15 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
               allCandles.map((c) => ({
                 time: c.time as Time,
                 value: c.delta,
-                color:
-                  c.delta >= 0
+                color: isAsciiDl
+                  ? "rgba(0,0,0,0)"
+                  : c.delta >= 0
                     ? hexToRgba(dl.upColor, alpha)
                     : hexToRgba(dl.downColor, alpha),
               })),
             );
           }
+          deltaAsciiPrimitiveRef.current?.requestUpdate();
 
           primitiveDirtyRef.current = true;
           drawingDirtyRef.current = true;
@@ -1983,6 +2011,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         onTrade: (trade) => {
           const updatedCandle = aggregatorRef.current.processTrade(trade);
           const dl = deltaStyleRef.current;
+          const isAsciiDl = Boolean(dl.asciiRender);
           const alpha = Math.max(0.1, Math.min(1, dl.opacity / 100));
 
           const safeTime = Math.max(
@@ -2006,8 +2035,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             deltaSeries.update({
               time: safeTime as Time,
               value: latestCandle.delta,
-              color:
-                latestCandle.delta >= 0
+              color: isAsciiDl
+                ? "rgba(0,0,0,0)"
+                : latestCandle.delta >= 0
                   ? hexToRgba(dl.upColor, alpha)
                   : hexToRgba(dl.downColor, alpha),
             });
@@ -2029,14 +2059,16 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                 allCandles.map((c) => ({
                   time: c.time as Time,
                   value: c.delta,
-                  color:
-                    c.delta >= 0
+                  color: isAsciiDl
+                    ? "rgba(0,0,0,0)"
+                    : c.delta >= 0
                       ? hexToRgba(dl.upColor, alpha)
                       : hexToRgba(dl.downColor, alpha),
                 })),
               );
             }
           }
+          deltaAsciiPrimitiveRef.current?.requestUpdate();
 
           // ============================================================
           // Blok D — Deteksi Touch/Crossing Price Alert

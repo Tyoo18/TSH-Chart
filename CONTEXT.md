@@ -211,6 +211,14 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 - `src/components/IndicatorSettingsModal.tsx`: Tambah toggle `Dot-matrix / ASCII render` pada bagian **Big Trades** dan **Delta (CVD)**.
 
-#### Batch 4B-2 — Remaining ASCII Renderers & Toggles
+#### Batch 4B-2 — Remaining ASCII Renderers & Toggles (DONE)
 
-- Sambungin mode `volume_delta_side` di Auto VP, **Candle body** dot-matrix, dan **CVD histogram** dot-matrix di `src/components/ChartContainer.tsx` + sisa toggle di `src/components/IndicatorSettingsModal.tsx` & `src/components/SettingsModal.tsx`.
+- `src/plugins/FootprintPrimitive.ts`: Tambah mode dot-matrix pada cabang `volume_delta_side` Auto Volume Profile, tambah render dot-matrix **Candle Body** saat `theme.asciiCandles` aktif, dan tambah `DeltaAsciiPrimitive` untuk render dot-matrix **CVD / Volume Delta Histogram** pada sub-pane `deltaSeries`.
+
+- `src/components/ChartContainer.tsx`: Sembunyikan solid body bawaan `candleSeries` saat `theme.asciiCandles` aktif, sembunyikan solid bar `deltaSeries` saat `deltaStyle.asciiRender` aktif, dan sambungkan `DeltaAsciiPrimitive`.
+
+- `src/components/IndicatorSettingsModal.tsx`: Tambah toggle `Dot-matrix / ASCII render` pada modal **Absorption** dan **Volume Profile**.
+
+- `src/components/SettingsModal.tsx`: Tambah checkbox `Dot-matrix / ASCII body` pada tab **Symbol → Candles**.
+
+**Status Roadmap:** Seluruh 4 Batch (Batch 1, Batch 2, Polish Ikon 24x24, Batch 3, Batch 4A, & Batch 4B) selesai.

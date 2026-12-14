@@ -1541,6 +1541,19 @@ export const IndicatorSettingsModal: React.FC = () => {
                 />
               </div>
 
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Dot-matrix / ASCII render</span>
+                <ToggleSwitch
+                  checked={Boolean(absorption.asciiRender)}
+                  onChange={(asciiRender) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      absorption: { asciiRender },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
               <div
                 className="border-t pt-3"
                 style={{ borderColor: theme.uiBorder }}
@@ -2286,6 +2299,19 @@ export const IndicatorSettingsModal: React.FC = () => {
                   onChange={(showLabels) =>
                     updateIndicatorInstance(activeInstanceId, {
                       volumeProfile: { showLabels },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Dot-matrix / ASCII render</span>
+                <ToggleSwitch
+                  checked={Boolean(volumeProfile.asciiRender)}
+                  onChange={(asciiRender) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      volumeProfile: { asciiRender },
                     })
                   }
                   accentColor={theme.uiAccent}

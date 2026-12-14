@@ -28,6 +28,7 @@ import {
   drawDotMatrixDiamond,
   drawDotMatrixHorizontalBar,
   drawDotMatrixSquare,
+  drawDotMatrixVerticalBar,
 } from "../utils/asciiCanvas";
 import type {
   AbsorptionEvent,
@@ -35,6 +36,7 @@ import type {
   AggTrade,
   BigTradesSettings,
   ChartThemeSettings,
+  DeltaSettings,
   FootprintCandle,
   FootprintCell,
   FootprintSettings,
@@ -1272,14 +1274,29 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                         2 * hRatio,
                         deltaMaxW * curvedRatio,
                       );
-                      ctx.fillStyle = hexToRgba(
+                      const deltaCol = hexToRgba(
                         bin.delta >= 0 ? vp.buyColor : vp.sellColor,
                         baseRowAlpha,
                       );
                       const deltaX = isRightAligned
                         ? mirrorAxisX + 0.5 * hRatio
                         : mirrorAxisX - deltaW;
-                      ctx.fillRect(deltaX, yTop, deltaW, rowH);
+                      if (isAsciiVp) {
+                        drawDotMatrixHorizontalBar(
+                          ctx,
+                          deltaX,
+                          yTop,
+                          deltaW,
+                          rowH,
+                          hRatio,
+                          vRatio,
+                          deltaCol,
+                          !isRightAligned,
+                        );
+                      } else {
+                        ctx.fillStyle = deltaCol;
+                        ctx.fillRect(deltaX, yTop, deltaW, rowH);
+                      }
                     }
                   }
 
@@ -1289,8 +1306,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   const volX = isRightAligned
                     ? mirrorAxisX - volW
                     : mirrorAxisX + 0.5 * hRatio;
-
-                  ctx.fillStyle =
+                  const volCol =
                     colorMode === "net_delta" && !bin.isSynthetic
                       ? hexToRgba(
                           bin.delta >= 0 ? vp.buyColor : vp.sellColor,
@@ -1300,7 +1316,23 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                           inVa ? vp.vaVolumeColor : vp.volumeColor,
                           baseRowAlpha,
                         );
-                  ctx.fillRect(volX, yTop, volW, rowH);
+
+                  if (isAsciiVp) {
+                    drawDotMatrixHorizontalBar(
+                      ctx,
+                      volX,
+                      yTop,
+                      volW,
+                      rowH,
+                      hRatio,
+                      vRatio,
+                      volCol,
+                      isRightAligned,
+                    );
+                  } else {
+                    ctx.fillStyle = volCol;
+                    ctx.fillRect(volX, yTop, volW, rowH);
+                  }
 
                   if (nodeColor) {
                     drawNodeBarHighlight(volX, yTop, volW, rowH, nodeColor);
@@ -1732,6 +1764,56 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               );
               ctx.restore();
             }
+          }
+        }
+
+        // =========================================================================
+        // 2B. RENDER DOT-MATRIX CANDLE BODY (WHEN ENABLED & NOT IN THIN FOOTPRINT)
+        // =========================================================================
+        const hasThinCandleLayout = footprints.some(
+          (fp) =>
+            fp.displayMode === "split_bid_ask" ||
+            fp.displayMode === "bid_ask" ||
+            fp.displayMode === "delta_profile" ||
+            fp.displayMode === "bid_ask_profile" ||
+            fp.position === "right",
+        );
+        const isThinCandleMode =
+          hasThinCandleLayout && barSpacing >= FOOTPRINT_ZOOM_MIN_SPACING;
+
+        if (theme.asciiCandles && !isThinCandleMode) {
+          const candleCssW = Math.max(
+            2,
+            Math.min(barSpacing * 0.72, barSpacing - 2),
+          );
+          const bodyW = candleCssW * hRatio;
+
+          for (let i = startIdx; i <= endIdx; i++) {
+            const candle = candles[i];
+            const xCoord = timeScale.timeToCoordinate(candle.time as Time);
+            if (xCoord === null) continue;
+
+            const yOpen = this.series.priceToCoordinate(candle.open);
+            const yClose = this.series.priceToCoordinate(candle.close);
+            if (yOpen === null || yClose === null) continue;
+
+            const yTop = Math.min(yOpen, yClose) * vRatio;
+            const yBot = Math.max(yOpen, yClose) * vRatio;
+            const bodyH = Math.max(1.5 * vRatio, yBot - yTop);
+            const bodyX = xCoord * hRatio - bodyW / 2;
+            const isUp = candle.close >= candle.open;
+
+            drawDotMatrixVerticalBar(
+              ctx,
+              bodyX,
+              yTop,
+              bodyW,
+              bodyH,
+              hRatio,
+              vRatio,
+              isUp ? theme.upColor : theme.downColor,
+              isUp,
+            );
           }
         }
 
@@ -3886,4 +3968,159 @@ export class FootprintPrimitive implements ISeriesPrimitive<Time> {
       this.requestUpdateCallback?.();
     }
   };
+}
+
+class DeltaAsciiPaneRenderer implements IPrimitivePaneRenderer {
+  private chart: IChartApi;
+  private series: ISeriesApi<SeriesType>;
+  private aggregator: CandleAggregator;
+  private getDeltaStyle: () => DeltaSettings;
+
+  constructor(
+    chart: IChartApi,
+    series: ISeriesApi<SeriesType>,
+    aggregator: CandleAggregator,
+    getDeltaStyle: () => DeltaSettings,
+  ) {
+    this.chart = chart;
+    this.series = series;
+    this.aggregator = aggregator;
+    this.getDeltaStyle = getDeltaStyle;
+  }
+
+  public draw(target: CanvasTarget): void {
+    const deltaStyle = this.getDeltaStyle();
+    if (!deltaStyle.asciiRender) return;
+
+    const candles = this.aggregator.getCandles();
+    if (candles.length === 0) return;
+
+    const timeScale = this.chart.timeScale();
+    const visibleRange = timeScale.getVisibleLogicalRange();
+    if (!visibleRange) return;
+
+    const yZeroCoord = this.series.priceToCoordinate(0);
+    if (yZeroCoord === null) return;
+
+    const barSpacing = timeScale.options().barSpacing;
+    const startIdx = Math.max(0, Math.floor(visibleRange.from) - 1);
+    const endIdx = Math.min(candles.length - 1, Math.ceil(visibleRange.to) + 1);
+
+    target.useBitmapCoordinateSpace(
+      ({
+        context: ctx,
+        horizontalPixelRatio: hRatio,
+        verticalPixelRatio: vRatio,
+      }) => {
+        ctx.save();
+        const barCssW = Math.max(
+          2,
+          Math.min(barSpacing * 0.72, barSpacing - 2),
+        );
+        const barW = barCssW * hRatio;
+        const alpha = Math.max(0.1, Math.min(1, deltaStyle.opacity / 100));
+        const upColor = hexToRgba(deltaStyle.upColor, alpha);
+        const downColor = hexToRgba(deltaStyle.downColor, alpha);
+        const yZero = yZeroCoord * vRatio;
+
+        for (let i = startIdx; i <= endIdx; i++) {
+          const c = candles[i];
+          if (c.delta === 0) continue;
+
+          const xCoord = timeScale.timeToCoordinate(c.time as Time);
+          if (xCoord === null) continue;
+
+          const yValCoord = this.series.priceToCoordinate(c.delta);
+          if (yValCoord === null) continue;
+
+          const yVal = yValCoord * vRatio;
+          const yTop = Math.min(yZero, yVal);
+          const barH = Math.max(1.5 * vRatio, Math.abs(yVal - yZero));
+          const barX = xCoord * hRatio - barW / 2;
+          const isPos = c.delta >= 0;
+
+          drawDotMatrixVerticalBar(
+            ctx,
+            barX,
+            yTop,
+            barW,
+            barH,
+            hRatio,
+            vRatio,
+            isPos ? upColor : downColor,
+            isPos,
+          );
+        }
+        ctx.restore();
+      },
+    );
+  }
+}
+
+class DeltaAsciiPaneView implements IPrimitivePaneView {
+  private source: DeltaAsciiPrimitive;
+
+  constructor(source: DeltaAsciiPrimitive) {
+    this.source = source;
+  }
+
+  public zOrder(): "normal" {
+    return "normal";
+  }
+
+  public renderer(): IPrimitivePaneRenderer | null {
+    return this.source.createRenderer();
+  }
+}
+
+export class DeltaAsciiPrimitive implements ISeriesPrimitive<Time> {
+  private _paneView: DeltaAsciiPaneView;
+  private _chart: IChartApi | null = null;
+  private _series: ISeriesApi<SeriesType> | null = null;
+  private _aggregator: CandleAggregator;
+  private _getDeltaStyle: () => DeltaSettings;
+  private _requestUpdate: (() => void) | null = null;
+
+  constructor(
+    aggregator: CandleAggregator,
+    getDeltaStyle: () => DeltaSettings,
+  ) {
+    this._aggregator = aggregator;
+    this._getDeltaStyle = getDeltaStyle;
+    this._paneView = new DeltaAsciiPaneView(this);
+  }
+
+  public attached(param: {
+    chart: IChartApi;
+    series: ISeriesApi<SeriesType>;
+    requestUpdate: () => void;
+  }): void {
+    this._chart = param.chart;
+    this._series = param.series;
+    this._requestUpdate = param.requestUpdate;
+  }
+
+  public detached(): void {
+    this._chart = null;
+    this._series = null;
+    this._requestUpdate = null;
+  }
+
+  public requestUpdate(): void {
+    this._requestUpdate?.();
+  }
+
+  public paneViews(): readonly IPrimitivePaneView[] {
+    return [this._paneView];
+  }
+
+  public createRenderer(): IPrimitivePaneRenderer | null {
+    if (!this._chart || !this._series) return null;
+    return new DeltaAsciiPaneRenderer(
+      this._chart,
+      this._series,
+      this._aggregator,
+      this._getDeltaStyle,
+    );
+  }
 }
