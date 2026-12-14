@@ -16,6 +16,8 @@ import {
   Layout,
   Lock,
   Magnet,
+  Maximize2,
+  Minimize2,
   Minus,
   Palette,
   Pin,
@@ -51,6 +53,8 @@ export type AsciiIconName =
   | "layout"
   | "lock"
   | "magnet"
+  | "maximize"
+  | "minimize"
   | "minus"
   | "palette"
   | "pin"
@@ -92,6 +96,8 @@ const LUCIDE_MAP: Record<
   layout: Layout,
   lock: Lock,
   magnet: Magnet,
+  maximize: Maximize2,
+  minimize: Minimize2,
   minus: Minus,
   palette: Palette,
   pin: Pin,
@@ -195,6 +201,34 @@ function renderAsciiGlyph(name: AsciiIconName): React.ReactNode {
 
     case "minus":
       return <rect x="4" y="11" width="16" height="2" />;
+
+    case "maximize":
+      return (
+        <>
+          <rect x="4" y="4" width="6" height="2" />
+          <rect x="4" y="6" width="2" height="4" />
+          <rect x="14" y="4" width="6" height="2" />
+          <rect x="18" y="6" width="2" height="4" />
+          <rect x="4" y="14" width="2" height="4" />
+          <rect x="4" y="18" width="6" height="2" />
+          <rect x="18" y="14" width="2" height="4" />
+          <rect x="14" y="18" width="6" height="2" />
+        </>
+      );
+
+    case "minimize":
+      return (
+        <>
+          <rect x="8" y="4" width="2" height="6" />
+          <rect x="4" y="8" width="4" height="2" />
+          <rect x="14" y="4" width="2" height="6" />
+          <rect x="16" y="8" width="4" height="2" />
+          <rect x="4" y="14" width="4" height="2" />
+          <rect x="8" y="14" width="2" height="6" />
+          <rect x="16" y="14" width="4" height="2" />
+          <rect x="14" y="14" width="2" height="6" />
+        </>
+      );
 
     case "chevron-down":
       return (

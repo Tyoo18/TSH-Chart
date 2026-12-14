@@ -115,6 +115,58 @@ export const Header: React.FC = () => {
   const [presetName, setPresetName] = useState("");
   const [appliedPresetId, setAppliedPresetId] = useState<string | null>(null);
 
+  const [isFullscreen, setIsFullscreen] = React.useState(false);
+
+  const canFullscreen =
+    typeof document !== "undefined" &&
+    Boolean(
+      document.fullscreenEnabled ||
+      (document as Document & { webkitFullscreenEnabled?: boolean })
+        .webkitFullscreenEnabled ||
+      document.documentElement?.requestFullscreen,
+    );
+
+  React.useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      setIsFullscreen(
+        Boolean(document.fullscreenElement || doc.webkitFullscreenElement),
+      );
+    };
+
+    syncFullscreen();
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    document.addEventListener("webkitfullscreenchange", syncFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreen);
+      document.removeEventListener("webkitfullscreenchange", syncFullscreen);
+    };
+  }, []);
+
+  const toggleFullscreen = React.useCallback(() => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const rootEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
+    if (document.fullscreenElement || doc.webkitFullscreenElement) {
+      if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      } else if (doc.webkitExitFullscreen) {
+        doc.webkitExitFullscreen();
+      }
+    } else if (rootEl.requestFullscreen) {
+      rootEl.requestFullscreen().catch(() => {});
+    } else if (rootEl.webkitRequestFullscreen) {
+      rootEl.webkitRequestFullscreen();
+    }
+  }, []);
+
   const tfDropdownRef = useRef<HTMLDivElement | null>(null);
   const indDropdownRef = useRef<HTMLDivElement | null>(null);
   const indSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -860,7 +912,7 @@ export const Header: React.FC = () => {
           </div>
         </div>
 
-        {/* Kanan: Status, Snapshot, Settings & Toggle DOM/T&S (Borderless Hairline Cells) */}
+        {/* Kanan: Status, Snapshot, Fullscreen, Settings & Toggle DOM/T&S (Borderless Hairline Cells) */}
         <div className="flex h-full items-center">
           <div
             className="flex h-full items-center gap-1.5 border-l px-3 font-mono text-[10px]"
@@ -885,6 +937,29 @@ export const Header: React.FC = () => {
           >
             <TerminalIcon name="camera" className="h-3.5 w-3.5" />
           </button>
+
+          {canFullscreen && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              title={
+                isFullscreen ? "Exit Fullscreen (Esc)" : "Enter Fullscreen"
+              }
+              className="flex h-full w-9 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10"
+              style={{
+                borderColor: theme.uiBorder,
+                backgroundColor: isFullscreen ? theme.uiSubtle : "transparent",
+                color: isFullscreen
+                  ? theme.uiTextPrimary
+                  : theme.uiTextSecondary,
+              }}
+            >
+              <TerminalIcon
+                name={isFullscreen ? "minimize" : "maximize"}
+                className="h-3.5 w-3.5"
+              />
+            </button>
+          )}
 
           <button
             type="button"

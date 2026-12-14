@@ -51,7 +51,7 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 ## 3. Key Files
 
 | File                                        | Responsibility                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| :------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/types/market.ts`                       | Seluruh kontrak TypeScript (`IndicatorId`, `IndicatorInstance`, `IndicatorPreset`, `FootprintCandle`, `OrderBookSnapshot`, `DrawingType`, `DrawingStyleValues`, `DrawingStylePreset`, `DrawingObject`, `PriceAlert`, settings & event types)                                                                                                                                                                                            |
 | `src/store/useTerminalStore.ts`             | Zustand store, `ALL_INDICATOR_CATALOG`, default settings, persistence `localStorage` (`tsh-chart-layout-v1`, `tsh-chart-dom-threshold-v1`, `tsh-chart-bigtrades-map-v1`, `tsh-chart-alerts-v1`, `tsh-chart-indicator-presets-v1`, `tsh-chart-drawing-presets-v1`, dll.), `snapshotTrigger` + `requestChartSnapshot()`, CRUD indikator, preset indikator, drawing (+ undo/redo/clone & template style per `DrawingType`), & price alerts |
 | `src/utils/alertAudio.ts`                   | Utilitas Web Audio API (`playPriceAlertBeep`) untuk menghasilkan chime 2-nada tanpa file audio eksternal                                                                                                                                                                                                                                                                                                                                |
@@ -72,7 +72,7 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 | `src/components/SymbolSearchModal.tsx`      | Pencarian dan perpindahan pair Binance Futures                                                                                                                                                                                                                                                                                                                                                                                          |
 | `src/components/TvColorPicker.tsx`          | Color picker gaya Figma/TradingView dengan opacity & preset palette                                                                                                                                                                                                                                                                                                                                                                     |
 | `src/components/OrderflowSidebar.tsx`       | Panel kanan: L2 DOM ladder (20 level full-height dengan `Wall ≥ $...` threshold highlight) & Live Tape (Time & Sales, state `Big Only` dari store) dalam mode tunggal atau side-by-side (`flex-row`)                                                                                                                                                                                                                                    |
-| `src/App.tsx`                               | Layout utama terminal, inisialisasi `CandleAggregator` dengan `symbol`, koordinasi visibilitas `<OrderflowSidebar />` (`showDomPanel \|\| showTapePanel`), resize hairline `1px`, serta `handleSidebarResizeDown` per panel saat side-by-side                                                                                                                                                                                           |
+| `src/App.tsx`                               | Layout utama terminal, inisialisasi `CandleAggregator` dengan `symbol`, koordinasi visibilitas `<OrderflowSidebar />` (\`showDomPanel                                                                                                                                                                                                                                                                                                   |
 
 ## 4. Checklist Menambah Indikator Baru
 
@@ -152,19 +152,31 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 7. Pending TODOs
 
-1. **Fix PWA Standalone**
-   - Tambah atau perbaiki `manifest.webmanifest` (`display: "standalone"`, `start_url`, `scope`, serta icon `192x192` & `512x512` maskable) dan meta tag PWA di `index.html` supaya Android/iOS membuka TSH-Chart sebagai aplikasi full-screen tanpa bar URL di atas.
+1. **Fix PWA Standalone** **\[DONE\]**
+   - **File diubah:** `index.html` (tambah `<link rel="manifest">`, `theme-color` `#0D0D11`, `mobile-web-app-capable`, `apple-mobile-web-app-*`, `apple-touch-icon`, `viewport-fit=cover`, dan registrasi `/sw.js`).
 
-2. **Toggle Fullscreen di Header**
-   - Tambah tombol toggle Fullscreen di topbar kanan (`Header.tsx`) memakai Browser Fullscreen API (`requestFullscreen` / `exitFullscreen`) lengkap dengan listener `fullscreenchange` (agar status ikon tetap sinkron jika keluar via tombol `Esc`) serta support mode `asciiUiEnabled`.
+   - **File baru:**
+     - `public/manifest.webmanifest` (Web App Manifest `standalone`, `start_url: "/"`, icon `192x192`, `512x512`, `maskable`).
+
+     - `public/sw.js` (service worker minimal network-first khusus same-origin shell tanpa menyentuh endpoint Binance).
+
+     - `scripts/generate-pwa-icons.mjs` + `public/icon-192.png`, `public/icon-512.png`, `public/icon-maskable-512.png`.
+
+2. ~~**Toggle Fullscreen di Header**~~ **[DONE]**
+   - **File diubah:**
+     - `src/components/AsciiIcons.tsx` — Menambah glyph dot-matrix `"maximize"` dan `"minimize"` pada `renderAsciiGlyph()` serta mapping `Maximize2` / `Minimize2` di `LUCIDE_MAP`.
+     - `src/components/Header.tsx` — Menambah state `isFullscreen`, listener `fullscreenchange` / `webkitfullscreenchange`, handler `toggleFullscreen()`, dan tombol toggle Fullscreen di topbar kanan.
 
 3. **Responsive Mobile Layout (Header, Toolbar & Drawer)**
    - Rapikan `Header.tsx` di layar `< 768px` (cegah teks `TSH-Chart` wrap 2 baris, gunakan compact icon mode / horizontal scroll agar tombol `Indicators`, Snapshot, Fullscreen, Settings, `DOM`, dan `T&S` tidak terpotong di pinggir kanan).
+
    - Ubah `LeftDrawingToolbar.tsx` di mobile menjadi collapsible atau tombol floating pojok layar agar area chart mendapat lebar penuh.
+
    - Ubah `OrderflowSidebar.tsx` (`DOM` & `T&S`) tampil sebagai slide-over drawer atau bottom sheet di viewport kecil agar tidak menjepit canvas chart.
 
 4. **Konfirmasi Pelemahan Buyer/Seller (CVD + Delta Divergence / Exhaustion)**
    - **CVD Line Overlay:** Tambah opsi garis Cumulative Volume Delta di dalam sub-pane Volume Delta yang sudah ada (`ChartContainer.tsx` & `IndicatorSettingsModal.tsx`) untuk membaca _swing divergence_ antara struktur harga di zona dan akumulasi delta.
+
    - **Delta Divergence & Exhaustion Marker:** Tambah deteksi pelemahan agresor di ujung candle/zona (harga membuat _new high/low_ lokal tetapi Delta candle berlawanan arah, atau volume agresif menipis tajam di ujung wick saat menyentuh zona) sebagai filter pendamping Absorption.
 
 5. **Upgrade Fitur Snapshot (Full Workspace + Copy to Clipboard)**
