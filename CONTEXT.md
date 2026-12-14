@@ -72,7 +72,7 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 | `src/components/SymbolSearchModal.tsx`      | Pencarian dan perpindahan pair Binance Futures                                                                                                                                                                                                                                                                                                                                                                                          |
 | `src/components/TvColorPicker.tsx`          | Color picker gaya Figma/TradingView dengan opacity & preset palette                                                                                                                                                                                                                                                                                                                                                                     |
 | `src/components/OrderflowSidebar.tsx`       | Panel kanan: L2 DOM ladder (20 level full-height dengan `Wall ≥ $...` threshold highlight) & Live Tape (Time & Sales, state `Big Only` dari store) dalam mode tunggal atau side-by-side (`flex-row`)                                                                                                                                                                                                                                    |
-| `src/App.tsx`                               | Layout utama terminal, inisialisasi `CandleAggregator` dengan `symbol`, koordinasi visibilitas `<OrderflowSidebar />` (`showDomPanel                                                                                                                                                                                                                                                                                                    |
+| `src/App.tsx`                               | Layout utama terminal, inisialisasi `CandleAggregator` dengan `symbol`, koordinasi visibilitas `<OrderflowSidebar />` (`showDomPanel \|\| showTapePanel`), resize hairline `1px`, serta `handleSidebarResizeDown` per panel saat side-by-side                                                                                                                                                                                           |
 
 ## 4. Checklist Menambah Indikator Baru
 
@@ -105,31 +105,40 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
   - Independent VP Store & orderflow reconstruction sehingga Footprint, Big Trades, Absorption, dan VP tetap akurat pasca-reload.
 
 - **Orderflow & Indicators:**
+  - **Decoupled Base Tick Engine:** `CandleAggregator` menyimpan `candle.levels` pada resolusi `baseTick` halus (`getSymbolBaseTick(symbol)`) sehingga sensitivitas Absorption independen dari `tickSize` Footprint, sementara `FootprintPrimitive` melakukan merge ke `effectiveStep` saat render (`buildMergedCells`).
+
   - **Footprint & Footprint Table:** Cluster `Sell x Buy` per price bin, POC candle, `3:1` Diagonal Imbalance & Stacked Imbalance Zones, plus tabel statistik di sub-pane bawah.
 
   - **Absorption Detector (`absorption`):** Deteksi Buyer/Seller & Bullish/Bearish absorption di zona ekstrem candle dengan score label canvas, rejection zone (`zoneBars`), dan hover tooltip detail volume base asset.
 
   - **Big Trades (`big_trades`):** Filter volume/USD per simbol (`bigTradesBySymbol`), bubble/bar overlay di canvas.
 
-  - **Auto Volume Profile (`auto_vp`) & Auto VWAP (`auto_vwap`):** Split Buy/Sell & `net_delta` mode, Session VWAP + SD bands, HVN/LVN highlight, `anchorActiveRight`, `outsideVaOpacity`, dan badge price-axis sesi berjalan.
+  - **Auto Volume Profile (`auto_vp`) & Auto VWAP (`auto_vwap`):** Split Buy/Sell, `bid_ask`, & `volume_delta_side` / `net_delta` mode, Session VWAP + SD bands, HVN/LVN highlight, `anchorActiveRight`, `outsideVaOpacity`, dan badge price-axis sesi berjalan.
 
   - **Volume Delta / CVD, Open Interest & Liquidations:** Sub-pane Volume Delta/CVD, histori & live poller Open Interest (`open_interest` / OI Delta), dan marker likuidasi (`liquidations`).
 
 - **Interactive Drawing Suite & Price Alerts:**
   - 11+ drawing tools (Trendline, Ray, Horizontal Line, Channel, Fib, Long/Short Position, FRVP, AVP, AVWAP) dengan cache kalkulasi VP (`getCachedVolumeProfileRange`), `FloatingDrawingBar`, `DrawingSettingsModal` (`<NumericInput/>`), `TvColorPicker`, Magnet, Stay in Mode, Lock, dan Hide.
 
-  - Per-symbol Undo/Redo (`Ctrl+Z`, `Ctrl+Y`/`Ctrl+Shift+Z`) dan Clone (`Ctrl+D`).
+  - Per-symbol Undo/Redo (`Ctrl+Z`, `Ctrl+Y`/`Ctrl+Shift+Z`), Clone (`Ctrl+D`), serta **Drawing Style Templates** per `DrawingType` (`tsh-chart-drawing-presets-v1`) di `FloatingDrawingBar` dan `DrawingSettingsModal`.
 
   - **Price Alerts:** Penempatan & drag level langsung di chart dengan sinkronisasi DOM transform 60fps (`syncAxisBadgesDom`), persistence per simbol (`tsh-chart-alerts-v1`), crossing detection di `onTrade`, toast notifikasi, dan chime 2-nada via Web Audio API (`alertAudio.ts`).
 
 - **Navigation, Orderflow Sidebar & Workspace:**
   - **Navigasi Chart:** Tombol Jump to Latest (`>>`), Quick Ruler (`Shift + Drag` / Middle-Click Drag), dan Double-Click Scale Reset (Price Scale & Time Scale).
 
-  - **Split Sidebar (`DOM` & `T&S`):** Toggle independen `DOM` dan `T&S` (bisa tunggal atau side-by-side dengan resize per panel), L2 DOM 20 level full-height dengan `Wall ≥ $...` threshold highlight per pair, dan Live Tape dengan filter `Big Only`.
+  - **Split Sidebar (`DOM` & `T&S`):** Toggle independen `DOM` dan `T&S` (bisa tunggal atau side-by-side dengan resize hairline `1px`), L2 DOM 20 level full-height dengan `Wall ≥ $...` threshold highlight per pair, meteran Bid/Ask ASCII saat `asciiUiEnabled` aktif, dan Live Tape dengan filter `Big Only`.
 
-  - **Workspace Tools:** Export **Chart Snapshot (`.png`)** beresolusi DPR penuh (gabungan canvas chart, orderflow, Price Alert, dan stamp pair/timeframe) serta **Indicator Presets / Templates** (save/delete preset kustom dengan preservasi `tickSize` per simbol) dan **Drawing Style Templates** per `DrawingType`.
+  - **Workspace Tools:** Export **Chart Snapshot (`.png`)** beresolusi DPR penuh (gabungan canvas chart, orderflow, Price Alert, dan stamp pair/timeframe) serta **Indicator Presets / Templates** (save/delete preset kustom dengan preservasi `tickSize` per simbol).
 
-## 6. Architectural Notes & Next TODOs
+- **UI/UX Theme System & Toggleable ASCII / Dot-Matrix Renderer:**
+  - **Obsidian Dark / Paper Light Theme:** Token CSS variables global (`--tsh-canvas` s/d `--tsh-accent-fg` di `src/index.css`) dengan layout borderless berpemisah hairline `1px`, modal indikator minimalis (`<NumericInput/>`), dan badge price-axis sejajar rata kanan.
+
+  - **Toggleable ASCII UI Icons (`asciiUiEnabled`):** 30 glyph UI (`<TerminalIcon/>`) dan 11 glyph drawing tools (`<AsciiDrawingToolIcon/>`) pada grid `24x24` di `src/components/AsciiIcons.tsx` dengan fallback `lucide-react`.
+
+  - **Dot-Matrix / ASCII Canvas Renderer (`src/utils/asciiCanvas.ts`):** Render dot-matrix presisi DPR pada **Candle Body** (`theme.asciiCandles`), **CVD / Volume Delta Histogram** (`DeltaAsciiPrimitive`), **Auto Volume Profile** (`volume`, `delta`, `bid_ask`, `volume_delta_side`), **FRVP / AVP** (`vpAsciiRender`), **Big Trades** (`circle` & `square`), dan **Absorption** (`diamond`), lengkap dengan toggle di `SettingsModal.tsx` & `IndicatorSettingsModal.tsx`.
+
+## 6. Architectural Notes
 
 ### Aturan Kerja & Edit File
 
@@ -139,86 +148,4 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 - **Unfinished Auction (AU) Di-drop:** Untuk market crypto (`BTCUSDT`) dan gold (`XAUUSDT`) di Binance, tick rapat dan order ritel membuat UA menghasilkan terlalu banyak noise dibanding CME futures (`ES`/`NQ`).
 
-- **Absorption vs Footprint Tick:** `CandleAggregator` sekarang menyimpan `candle.levels` pada resolusi `baseTick` halus (`getSymbolBaseTick(symbol)`) sehingga sensitivitas `getAbsorptionEvents()` independen dari `tickSize` Footprint, sementara `FootprintPrimitive` melakukan merge ke `effectiveStep` saat render.
-
-### Next TODOs (Roadmap 4 Batch — UI/UX & Core Polish Overhaul)
-
-#### Batch 1 — Design System, Obsidian Dark / Paper Light Theme, & Toggleable ASCII Icons (DONE)
-
-- `src/index.css`: Token CSS variables global (`--tsh-canvas`, `--tsh-surface`, `--tsh-elevated`, `--tsh-subtle`, `--tsh-border`, `--tsh-border-strong`, `--tsh-text-primary`, `--tsh-text-secondary`, `--tsh-text-muted`, `--tsh-accent`, `--tsh-accent-fg`) + `[data-theme="dark" | "light"]`.
-
-- `src/types/market.ts`: Tambah `ThemeMode` dan token kontras bertingkat pada `ChartThemeSettings`.
-
-- `src/store/useTerminalStore.ts`: Tambah `OBSIDIAN_DARK_THEME`, `PAPER_LIGHT_THEME`, `applyThemeCssVars()`, dan state persistence `asciiUiEnabled`.
-
-- `src/components/AsciiIcons.tsx` (baru): Komponen `<TerminalIcon/>` dengan 30 glyph dot-matrix 16x16 + fallback `lucide-react`.
-
-- `src/components/NumericInput.tsx`: Blokir karakter non-angka secara diam-diam via regex sebelum update state + dukung `allowEmpty` & `onClear`.
-
-- `src/components/SettingsModal.tsx`: Rombak preset ke **Obsidian Dark** / **Paper Light**, hapus hardcoded dark colors/blur, dan pasang toggle `asciiUiEnabled` dengan preview glyph.
-
-#### Batch 2 — Borderless Layout, Unified Controls, Sidebar Matrix, & Fix Price Axis Label (DONE)
-
-- `src/components/Header.tsx`: Migrasi ikon ke `<TerminalIcon/>`, layout borderless dengan pemisah hairline `1px`, dan tombol aktif netral.
-
-- `src/components/LeftDrawingToolbar.tsx`: Migrasi ikon ke `<TerminalIcon/>` + dot-matrix variant 11 drawing tools, layout borderless dengan hairline divider `1px`, dan highlight aktif indikator kiri `2px`.
-
-- `src/components/FloatingDrawingBar.tsx`: Migrasi ikon ke `<TerminalIcon/>` dan penyesuaian token kontras tema.
-
-- `src/components/OrderflowSidebar.tsx`: Hapus double-border di `<aside>`, seragamin tombol `Big Only`, tambah meteran Bid/Ask ASCII (`[■■■■■■□□□□□□]`) saat `asciiUiEnabled` aktif, dan pakai `<NumericInput/>`.
-
-- `src/App.tsx`: Ganti resize bar sidebar jadi hairline `1px` tunggal (`w-px`).
-
-- `src/components/ChartContainer.tsx`: Kunci lebar badge harga live + countdown (`lastBadgeElRef`, `askBadgeElRef`, `bidBadgeElRef`) mengikuti lebar kolom `table tr:first-child td:last-child` agar sejajar rata di dalam kolom price axis kanan.
-
-#### Polish Pasca-Batch 2 — Upgrade Grid Ikon ASCII 24x24 (DONE)
-
-- `src/components/AsciiIcons.tsx`: Upgrade grid seluruh 30 glyph UI (`<TerminalIcon/>`) ke `24x24` dengan detail negatif (lubang lensa kamera, lubang kunci gembok, shackle terbuka pada `unlock`, tanda `+` pada `bell-plus`, kutub magnet, slash pada `eye-off`) + konsolidasi 11 glyph drawing tools (`<AsciiDrawingToolIcon/>`: node trendline, diagonal Fib, TP/SL arrow Long/Short, rail FRVP vs anchor AVP, dan curve + SD band AVWAP).
-
-- `src/components/LeftDrawingToolbar.tsx`: Hapus `AsciiDrawingToolIcon` lokal dan import langsung dari `./AsciiIcons`.
-
-#### Batch 3 — Minimalist Indicator Modals & Drawing Tool Templates (DONE)
-
-- `src/types/market.ts`: Tambah tipe `DrawingType`, `DrawingStyleValues`, dan `DrawingStylePreset`.
-
-- `src/store/useTerminalStore.ts`: Kosongkan `getBuiltInIndicatorPresets()` (return `[]`), tambah persistence `tsh-chart-drawing-presets-v1`, state `drawingPresets`, serta action `saveDrawingPreset`, `applyDrawingPreset` (dengan undo snapshot), dan `deleteDrawingPreset`.
-
-- `src/components/IndicatorSettingsModal.tsx`: Hapus chip preset tick kaku pada Footprint dan chip angka cepat (`25`–`200` / `$100k`–`$1000k`) pada Big Trades, sisakan `<NumericInput/>`.
-
-- `src/components/FloatingDrawingBar.tsx`: Tambah popover `Templates` untuk simpan, terapkan, dan hapus template style per `DrawingType`.
-
-- `src/components/DrawingSettingsModal.tsx`: Tambah dropdown `Templates` pada bar tab modal untuk simpan, terapkan, dan hapus template style per `DrawingType`.
-
-#### Batch 4A — Decouple Base Tick Engine (DONE)
-
-- `src/core/CandleAggregator.ts`: Ganti internal `tickSize` menjadi `baseTick` yang di-resolve dari `getSymbolBaseTick(symbol)` agar `candle.levels` dan `getAbsorptionEvents()` selalu bekerja pada resolusi base tick halus dan independen dari pengaturan tick Footprint.
-
-- `src/plugins/FootprintPrimitive.ts`: Gunakan `baseTick = aggregator.getTickSize()` sebagai dasar pengelompokan `buildMergedCells()` ke `effectiveStep` (`Math.max(baseTick, footprint.tickSize) * mergeFactor`).
-
-- `src/App.tsx` & `src/components/ChartContainer.tsx`: Teruskan `symbol` saat inisialisasi `CandleAggregator` dan ubah efek `footprint.tickSize` menjadi canvas redraw langsung tanpa re-bucketing `candle.levels`.
-
-#### Batch 4B-1 — ASCII Canvas Helpers & Core Indicator Renderers (DONE)
-
-- `src/utils/asciiCanvas.ts` (baru): Utilitas rendering dot-matrix / ASCII berbasis grid piksel presisi DPR (`drawDotMatrixHorizontalBar`, `drawDotMatrixVerticalBar`, `drawDotMatrixCircle`, `drawDotMatrixSquare`, `drawDotMatrixDiamond`).
-
-- `src/types/market.ts`: Tambah flag opsional `asciiRender?: boolean` di `DeltaSettings`, `VolumeProfileSettings`, `BigTradesSettings`, `AbsorptionSettings`, `vpAsciiRender?: boolean` di `DrawingObject`, dan `asciiCandles?: boolean` di `ChartThemeSettings`.
-
-- `src/store/useTerminalStore.ts`: Tambah default `asciiRender: false` pada default settings indikator terkait.
-
-- `src/plugins/FootprintPrimitive.ts`: Tambah cabang rendering dot-matrix pada Auto Volume Profile (`volume`, `delta`, `bid_ask`), Big Trades (`circle` & `square`), dan Absorption (`diamond`).
-
-- `src/plugins/DrawingPrimitive.ts`: Tambah cabang rendering dot-matrix pada FRVP & AVP (`renderVpBarsAndLevels`).
-
-- `src/components/IndicatorSettingsModal.tsx`: Tambah toggle `Dot-matrix / ASCII render` pada bagian **Big Trades** dan **Delta (CVD)**.
-
-#### Batch 4B-2 — Remaining ASCII Renderers & Toggles (DONE)
-
-- `src/plugins/FootprintPrimitive.ts`: Tambah mode dot-matrix pada cabang `volume_delta_side` Auto Volume Profile, tambah render dot-matrix **Candle Body** saat `theme.asciiCandles` aktif, dan tambah `DeltaAsciiPrimitive` untuk render dot-matrix **CVD / Volume Delta Histogram** pada sub-pane `deltaSeries`.
-
-- `src/components/ChartContainer.tsx`: Sembunyikan solid body bawaan `candleSeries` saat `theme.asciiCandles` aktif, sembunyikan solid bar `deltaSeries` saat `deltaStyle.asciiRender` aktif, dan sambungkan `DeltaAsciiPrimitive`.
-
-- `src/components/IndicatorSettingsModal.tsx`: Tambah toggle `Dot-matrix / ASCII render` pada modal **Absorption** dan **Volume Profile**.
-
-- `src/components/SettingsModal.tsx`: Tambah checkbox `Dot-matrix / ASCII body` pada tab **Symbol → Candles**.
-
-**Status Roadmap:** Seluruh 4 Batch (Batch 1, Batch 2, Polish Ikon 24x24, Batch 3, Batch 4A, & Batch 4B) selesai.
+- **Absorption vs Footprint Tick:** `CandleAggregator` menyimpan `candle.levels` pada resolusi `baseTick` halus (`getSymbolBaseTick(symbol)`) sehingga sensitivitas `getAbsorptionEvents()` independen dari `tickSize` Footprint, sementara `FootprintPrimitive` melakukan merge ke `effectiveStep` saat render.
