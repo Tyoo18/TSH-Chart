@@ -253,17 +253,17 @@ export const Header: React.FC = () => {
           borderColor: theme.uiBorder,
           color: theme.uiTextPrimary,
         }}
-        className="flex h-9 shrink-0 items-center justify-between border-b text-xs select-none"
+        className="flex h-9 shrink-0 items-center justify-between border-b text-xs whitespace-nowrap select-none"
       >
         {/* Kiri: Brand, Symbol Search, Timeframe Bar & Indicators (Borderless Hairline Cells) */}
-        <div className="flex h-full items-center">
+        <div className="flex h-full min-w-0 items-center">
           <div
-            className="flex h-full items-center gap-2 border-r px-3"
+            className="hidden h-full shrink-0 items-center gap-2 border-r px-3 sm:flex"
             style={{ borderColor: theme.uiBorder }}
           >
             <TerminalIcon name="activity" className="h-3.5 w-3.5" />
             <span
-              className="font-semibold tracking-tight"
+              className="font-semibold tracking-tight whitespace-nowrap"
               style={{ color: theme.uiTextPrimary }}
             >
               TSH-Chart
@@ -274,7 +274,7 @@ export const Header: React.FC = () => {
             type="button"
             onClick={() => setSymbolModalOpen(true)}
             title="Search Crypto USDT Pair (Shortcut: /)"
-            className="flex h-full cursor-pointer items-center gap-2 border-r px-3 font-mono text-xs font-semibold transition-colors hover:bg-zinc-500/10"
+            className="flex h-full shrink-0 cursor-pointer items-center gap-1.5 border-r px-2 font-mono text-[11px] font-semibold transition-colors hover:bg-zinc-500/10 sm:gap-2 sm:px-3 sm:text-xs"
             style={{
               borderColor: theme.uiBorder,
               color: theme.uiTextPrimary,
@@ -290,34 +290,52 @@ export const Header: React.FC = () => {
           <div
             ref={tfDropdownRef}
             onMouseDown={(e) => e.stopPropagation()}
-            className="relative flex h-full items-center gap-0.5 border-r px-2"
+            className="relative flex h-full shrink-0 items-center gap-0.5 border-r px-1.5 md:px-2"
             style={{ borderColor: theme.uiBorder }}
           >
-            {barTimeframes.map((tf) => {
-              const active = timeframe === tf;
-              const meta = ALL_TF_MAP.get(tf);
-              return (
-                <button
-                  key={tf}
-                  type="button"
-                  onClick={() => setTimeframe(tf)}
-                  className="cursor-pointer rounded-xs px-2 py-1 font-mono text-[11px] transition-colors hover:bg-zinc-500/10"
-                  style={{
-                    backgroundColor: active ? theme.uiSubtle : "transparent",
-                    color: active ? theme.uiTextPrimary : theme.uiTextSecondary,
-                    fontWeight: active ? 600 : 400,
-                  }}
-                >
-                  {meta?.shortLabel ?? tf}
-                </button>
-              );
-            })}
+            {/* Mobile: tampilkan timeframe aktif saja */}
+            <button
+              type="button"
+              onClick={() => setTfDropdownOpen((v) => !v)}
+              className="cursor-pointer rounded-xs px-1.5 py-1 font-mono text-[11px] font-semibold transition-colors hover:bg-zinc-500/10 md:hidden"
+              style={{
+                backgroundColor: theme.uiSubtle,
+                color: theme.uiTextPrimary,
+              }}
+            >
+              {ALL_TF_MAP.get(timeframe)?.shortLabel ?? timeframe}
+            </button>
+
+            {/* Desktop: tampilkan seluruh barTimeframes */}
+            <div className="hidden items-center gap-0.5 md:flex">
+              {barTimeframes.map((tf) => {
+                const active = timeframe === tf;
+                const meta = ALL_TF_MAP.get(tf);
+                return (
+                  <button
+                    key={tf}
+                    type="button"
+                    onClick={() => setTimeframe(tf)}
+                    className="cursor-pointer rounded-xs px-2 py-1 font-mono text-[11px] transition-colors hover:bg-zinc-500/10"
+                    style={{
+                      backgroundColor: active ? theme.uiSubtle : "transparent",
+                      color: active
+                        ? theme.uiTextPrimary
+                        : theme.uiTextSecondary,
+                      fontWeight: active ? 600 : 400,
+                    }}
+                  >
+                    {meta?.shortLabel ?? tf}
+                  </button>
+                );
+              })}
+            </div>
 
             <button
               type="button"
               onClick={() => setTfDropdownOpen((v) => !v)}
               title="Select interval"
-              className="ml-0.5 flex h-6 w-6 cursor-pointer items-center justify-center rounded-xs transition-colors hover:bg-zinc-500/10"
+              className="ml-0.5 flex h-6 w-5 cursor-pointer items-center justify-center rounded-xs transition-colors hover:bg-zinc-500/10 md:w-6"
               style={{
                 backgroundColor: tfDropdownOpen
                   ? theme.uiSubtle
@@ -330,7 +348,7 @@ export const Header: React.FC = () => {
 
             {tfDropdownOpen && (
               <div
-                className="absolute top-full left-0 z-50 mt-1 max-h-[75vh] w-52 overflow-y-auto rounded-md border py-1.5 shadow-xl"
+                className="fixed top-10 left-2 z-50 max-h-[75dvh] w-52 overflow-y-auto rounded-md border py-1.5 shadow-xl md:absolute md:top-full md:left-0 md:mt-1"
                 style={{
                   backgroundColor: theme.uiSurface,
                   borderColor: theme.uiBorder,
@@ -434,12 +452,13 @@ export const Header: React.FC = () => {
           <div
             ref={indDropdownRef}
             onMouseDown={(e) => e.stopPropagation()}
-            className="relative h-full"
+            className="relative h-full shrink-0"
           >
             <button
               type="button"
               onClick={() => setIndDropdownOpen((v) => !v)}
-              className="flex h-full cursor-pointer items-center gap-1.5 border-r px-3 text-[11px] font-medium transition-colors hover:bg-zinc-500/10"
+              title="Indicators & Templates"
+              className="flex h-full cursor-pointer items-center gap-1.5 border-r px-2 text-[11px] font-medium transition-colors hover:bg-zinc-500/10 sm:px-3"
               style={{
                 borderColor: theme.uiBorder,
                 backgroundColor: indDropdownOpen
@@ -451,7 +470,7 @@ export const Header: React.FC = () => {
               }}
             >
               <TerminalIcon name="bar-chart" className="h-3.5 w-3.5" />
-              <span>Indicators</span>
+              <span className="hidden sm:inline">Indicators</span>
               <span
                 className="rounded-xs px-1 font-mono text-[10px]"
                 style={{
@@ -465,8 +484,8 @@ export const Header: React.FC = () => {
 
             {indDropdownOpen && (
               <div
-                className={`absolute top-full left-0 z-50 mt-1 rounded-md border p-3 shadow-xl transition-all ${
-                  showAddPicker ? "w-96" : "w-76"
+                className={`fixed inset-x-2 top-10 z-50 max-h-[80dvh] overflow-y-auto rounded-md border p-3 shadow-xl transition-all md:absolute md:inset-x-auto md:top-full md:left-0 md:mt-1 ${
+                  showAddPicker ? "md:w-96" : "md:w-76"
                 }`}
                 style={{
                   backgroundColor: theme.uiSurface,
@@ -912,24 +931,25 @@ export const Header: React.FC = () => {
           </div>
         </div>
 
-        {/* Kanan: Status, Snapshot, Fullscreen, Settings & Toggle DOM/T&S (Borderless Hairline Cells) */}
-        <div className="flex h-full items-center">
+        {/* Kanan: Status, Snapshot, Fullscreen, Settings & Toggle DOM/T&S */}
+        <div className="flex h-full shrink-0 items-center">
           <div
-            className="flex h-full items-center gap-1.5 border-l px-3 font-mono text-[10px]"
+            title={`Connection: ${statusConfig.label}`}
+            className="flex h-full items-center gap-1.5 border-l px-2 font-mono text-[10px] sm:px-3"
             style={{
               borderColor: theme.uiBorder,
               color: theme.uiTextSecondary,
             }}
           >
             <span className={`h-1.5 w-1.5 rounded-full ${statusConfig.dot}`} />
-            <span>{statusConfig.label}</span>
+            <span className="hidden md:inline">{statusConfig.label}</span>
           </div>
 
           <button
             type="button"
             onClick={requestChartSnapshot}
             title="Take Chart Snapshot (.png)"
-            className="flex h-full w-9 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10"
+            className="flex h-full w-7 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10 sm:w-9"
             style={{
               borderColor: theme.uiBorder,
               color: theme.uiTextSecondary,
@@ -945,7 +965,7 @@ export const Header: React.FC = () => {
               title={
                 isFullscreen ? "Exit Fullscreen (Esc)" : "Enter Fullscreen"
               }
-              className="flex h-full w-9 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10"
+              className="flex h-full w-7 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10 sm:w-9"
               style={{
                 borderColor: theme.uiBorder,
                 backgroundColor: isFullscreen ? theme.uiSubtle : "transparent",
@@ -965,7 +985,7 @@ export const Header: React.FC = () => {
             type="button"
             onClick={toggleSettings}
             title="Chart Appearance Settings"
-            className="flex h-full w-9 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10"
+            className="flex h-full w-7 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10 sm:w-9"
             style={{
               borderColor: theme.uiBorder,
               color: theme.uiTextSecondary,
@@ -980,7 +1000,7 @@ export const Header: React.FC = () => {
             title={
               showDomPanel ? "Hide Order Book (DOM)" : "Show Order Book (DOM)"
             }
-            className="flex h-full cursor-pointer items-center gap-1.5 border-l px-3 font-mono text-[10px] font-semibold tracking-wide transition-colors hover:bg-zinc-500/10"
+            className="flex h-full cursor-pointer items-center gap-1.5 border-l px-2 font-mono text-[10px] font-semibold tracking-wide transition-colors hover:bg-zinc-500/10 sm:px-3"
             style={{
               borderColor: theme.uiBorder,
               backgroundColor: showDomPanel ? theme.uiSubtle : "transparent",
@@ -988,7 +1008,7 @@ export const Header: React.FC = () => {
             }}
           >
             <span
-              className="h-1.5 w-1.5 rounded-full"
+              className="hidden h-1.5 w-1.5 rounded-full sm:inline-block"
               style={{
                 backgroundColor: showDomPanel
                   ? theme.uiTextPrimary
@@ -1006,7 +1026,7 @@ export const Header: React.FC = () => {
                 ? "Hide Time & Sales (T&S)"
                 : "Show Time & Sales (T&S)"
             }
-            className="flex h-full cursor-pointer items-center gap-1.5 border-l px-3 font-mono text-[10px] font-semibold tracking-wide transition-colors hover:bg-zinc-500/10"
+            className="flex h-full cursor-pointer items-center gap-1.5 border-l px-2 font-mono text-[10px] font-semibold tracking-wide transition-colors hover:bg-zinc-500/10 sm:px-3"
             style={{
               borderColor: theme.uiBorder,
               backgroundColor: showTapePanel ? theme.uiSubtle : "transparent",
@@ -1014,7 +1034,7 @@ export const Header: React.FC = () => {
             }}
           >
             <span
-              className="h-1.5 w-1.5 rounded-full"
+              className="hidden h-1.5 w-1.5 rounded-full sm:inline-block"
               style={{
                 backgroundColor: showTapePanel
                   ? theme.uiTextPrimary

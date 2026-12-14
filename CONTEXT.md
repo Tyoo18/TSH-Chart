@@ -152,7 +152,11 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 7. Pending TODOs
 
-1. **Fix PWA Standalone** **\[DONE\]**
+1. **Fix PWA Standalone**
+
+   $$
+   DONE
+   $$
    - **File diubah:** `index.html` (tambah `<link rel="manifest">`, `theme-color` `#0D0D11`, `mobile-web-app-capable`, `apple-mobile-web-app-*`, `apple-touch-icon`, `viewport-fit=cover`, dan registrasi `/sw.js`).
 
    - **File baru:**
@@ -162,17 +166,19 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
      - `scripts/generate-pwa-icons.mjs` + `public/icon-192.png`, `public/icon-512.png`, `public/icon-maskable-512.png`.
 
-2. ~~**Toggle Fullscreen di Header**~~ **[DONE]**
+2. **Toggle Fullscreen di Header** **\[DONE\]**
    - **File diubah:**
      - `src/components/AsciiIcons.tsx` — Menambah glyph dot-matrix `"maximize"` dan `"minimize"` pada `renderAsciiGlyph()` serta mapping `Maximize2` / `Minimize2` di `LUCIDE_MAP`.
+
      - `src/components/Header.tsx` — Menambah state `isFullscreen`, listener `fullscreenchange` / `webkitfullscreenchange`, handler `toggleFullscreen()`, dan tombol toggle Fullscreen di topbar kanan.
 
-3. **Responsive Mobile Layout (Header, Toolbar & Drawer)**
-   - Rapikan `Header.tsx` di layar `< 768px` (cegah teks `TSH-Chart` wrap 2 baris, gunakan compact icon mode / horizontal scroll agar tombol `Indicators`, Snapshot, Fullscreen, Settings, `DOM`, dan `T&S` tidak terpotong di pinggir kanan).
-
-   - Ubah `LeftDrawingToolbar.tsx` di mobile menjadi collapsible atau tombol floating pojok layar agar area chart mendapat lebar penuh.
-
-   - Ubah `OrderflowSidebar.tsx` (`DOM` & `T&S`) tampil sebagai slide-over drawer atau bottom sheet di viewport kecil agar tidak menjepit canvas chart.
+3. ~~**Responsive Mobile Layout (Header, Toolbar & Drawer)**~~ **[DONE]**
+   - **File diubah:**
+     - `src/index.css` — Menambah `@utility no-scrollbar` dan mengubah root height ke `100dvh`.
+     - `src/components/Header.tsx` — Mode compact di `< md` (`whitespace-nowrap`, ringkas label brand & indikator, timeframe aktif tunggal di mobile) serta positioning `fixed` pada dropdown timeframe dan indikator agar tidak ter-clip.
+     - `src/components/LeftDrawingToolbar.tsx` — Toolbar kiri collapsible di mobile (`< md`) dengan tombol toggle floating di pojok kiri bawah.
+     - `src/components/OrderflowSidebar.tsx` — Menambah deteksi viewport `< 768px` (`isMobileViewport`) agar panel `DOM` & `T&S` tampil full-width (`h-[42dvh] border-t`) sebagai bottom split di mobile.
+     - `src/App.tsx` — Mengubah `<main>` menjadi `flex-col md:flex-row`, menyembunyikan resize handle vertikal dan footer di `< md`.
 
 4. **Konfirmasi Pelemahan Buyer/Seller (CVD + Delta Divergence / Exhaustion)**
    - **CVD Line Overlay:** Tambah opsi garis Cumulative Volume Delta di dalam sub-pane Volume Delta yang sudah ada (`ChartContainer.tsx` & `IndicatorSettingsModal.tsx`) untuk membaca _swing divergence_ antara struktur harga di zona dan akumulasi delta.

@@ -94,14 +94,14 @@ export const App: React.FC = () => {
         backgroundColor: theme.uiSurface,
         color: theme.uiTextPrimary,
       }}
-      className="flex h-screen w-screen flex-col overflow-hidden"
+      className="flex h-dvh w-screen flex-col overflow-hidden"
     >
       <Header />
 
-      <main className="flex min-h-0 flex-1 overflow-hidden">
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         <LeftDrawingToolbar />
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1">
             <ChartContainer
               aggregatorRef={aggregatorRef}
@@ -115,7 +115,7 @@ export const App: React.FC = () => {
               borderColor: theme.uiBorder,
               color: theme.uiTextMuted,
             }}
-            className="flex h-7 shrink-0 items-center justify-between border-t px-3 text-[11px] select-none"
+            className="hidden h-7 shrink-0 items-center justify-between border-t px-3 text-[11px] select-none md:flex"
           >
             <span
               className="font-medium"
@@ -139,7 +139,7 @@ export const App: React.FC = () => {
               onPointerDown={handleSidebarResizeDown}
               title="Drag to resize sidebar width"
               style={{ backgroundColor: theme.uiBorder }}
-              className="relative w-px shrink-0 cursor-col-resize transition-colors before:absolute before:inset-y-0 before:-left-1 before:w-2.5 before:content-[''] hover:bg-zinc-400"
+              className="relative hidden w-px shrink-0 cursor-col-resize transition-colors before:absolute before:inset-y-0 before:-left-1 before:w-2.5 before:content-[''] hover:bg-zinc-400 md:block"
             />
             <OrderflowSidebar
               aggregatorRef={aggregatorRef}

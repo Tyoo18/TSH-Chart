@@ -255,14 +255,10 @@ export const LeftDrawingToolbar: React.FC = () => {
     (s) => s.clearDrawingsForSymbol,
   );
 
-  return (
-    <aside
-      style={{
-        backgroundColor: theme.uiSurface,
-        borderColor: theme.uiBorder,
-      }}
-      className="flex w-10 shrink-0 flex-col items-center justify-between border-r select-none"
-    >
+  const [mobileDrawerOpen, setMobileDrawerOpen] = React.useState(false);
+
+  const toolbarSections = (
+    <>
       {/* 11 Primary Drawing Tools */}
       <div className="flex w-full flex-col items-center">
         {DRAWING_TOOLS.map((tool, idx) => {
@@ -491,6 +487,51 @@ export const LeftDrawingToolbar: React.FC = () => {
           <TerminalIcon name="trash" className="h-3.5 w-3.5" />
         </button>
       </div>
-    </aside>
+    </>
+  );
+
+  return (
+    <>
+      {/* Desktop: Permanent Left Rail */}
+      <aside
+        style={{
+          backgroundColor: theme.uiSurface,
+          borderColor: theme.uiBorder,
+        }}
+        className="hidden w-10 shrink-0 flex-col items-center justify-between border-r select-none md:flex"
+      >
+        {toolbarSections}
+      </aside>
+
+      {/* Mobile: Collapsible Floating Rail + Trigger Button */}
+      {mobileDrawerOpen && (
+        <aside
+          style={{
+            backgroundColor: theme.uiSurface,
+            borderColor: theme.uiBorder,
+          }}
+          className="no-scrollbar fixed top-10 bottom-13 left-2 z-30 flex w-10 flex-col items-center justify-between overflow-y-auto border shadow-xl select-none md:hidden"
+        >
+          {toolbarSections}
+        </aside>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setMobileDrawerOpen((v) => !v)}
+        title={mobileDrawerOpen ? "Hide Drawing Tools" : "Show Drawing Tools"}
+        style={{
+          backgroundColor: mobileDrawerOpen ? theme.uiSubtle : theme.uiSurface,
+          borderColor: theme.uiBorder,
+          color: theme.uiTextPrimary,
+        }}
+        className="fixed bottom-3 left-2 z-30 flex h-8 w-8 cursor-pointer items-center justify-center border shadow-lg transition-colors md:hidden"
+      >
+        <TerminalIcon
+          name={mobileDrawerOpen ? "x" : "trending-up"}
+          className="h-3.5 w-3.5"
+        />
+      </button>
+    </>
   );
 };

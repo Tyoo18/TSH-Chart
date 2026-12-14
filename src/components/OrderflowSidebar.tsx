@@ -95,6 +95,19 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
         )
       : sidebarWidth;
 
+    const [isMobileViewport, setIsMobileViewport] = React.useState(() =>
+      typeof window !== "undefined" ? window.innerWidth < 768 : false,
+    );
+
+    React.useEffect(() => {
+      if (typeof window === "undefined") return;
+      const mq = window.matchMedia("(max-width: 767px)");
+      const handleChange = () => setIsMobileViewport(mq.matches);
+      handleChange();
+      mq.addEventListener("change", handleChange);
+      return () => mq.removeEventListener("change", handleChange);
+    }, []);
+
     const asideRef = useRef<HTMLElement | null>(null);
     const lastDepthRef = useRef<OrderBookSnapshot | null>(null);
     const lastTopTradeSigRef = useRef<string>("");
@@ -189,11 +202,12 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
       <aside
         ref={asideRef}
         style={{
-          width: `${computedAsideWidth}px`,
+          width: isMobileViewport ? "100%" : `${computedAsideWidth}px`,
           backgroundColor: theme.uiSurface,
           color: theme.uiTextPrimary,
+          borderColor: theme.uiBorder,
         }}
-        className="flex h-full shrink-0 flex-row text-[11px] select-none"
+        className="flex h-[42dvh] max-h-100 w-full shrink-0 flex-row border-t text-[11px] select-none md:h-full md:max-h-none md:w-auto md:border-t-0"
       >
         {/* PANEL KIRI: ORDER BOOK (DOM) */}
         {showDomPanel && (
