@@ -134,7 +134,7 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 - **UI/UX Theme System & Toggleable ASCII / Dot-Matrix Renderer:**
   - **Obsidian Dark / Paper Light Theme:** Token CSS variables global (`--tsh-canvas` s/d `--tsh-accent-fg` di `src/index.css`) dengan layout borderless berpemisah hairline `1px`, modal indikator minimalis (`<NumericInput/>`), dan badge price-axis sejajar rata kanan.
 
-  - **Toggleable ASCII UI Icons (`asciiUiEnabled`):** 30 glyph UI (`<TerminalIcon/>`) dan 11 glyph drawing tools (`<AsciiDrawingToolIcon/>`) pada grid `24x24` di `src/components/AsciiIcons.tsx` dengan fallback `lucide-react`.
+  - **Toggleable Discrete Dot-Matrix UI Icons (`asciiUiEnabled`):** 32 glyph UI (`UI_GLYPH_MATRICES` via `<TerminalIcon/>` dengan fallback `LUCIDE_MAP`) dan 11 glyph drawing tools (`DRAWING_TOOL_MATRICES` via `<AsciiDrawingToolIcon/>`) menggunakan matriks titik bulat (`<circle>`) pada grid `14x14` (`GRID_SIZE = 14`, `CELL_PITCH = 14`, `DOT_RADIUS = 6`, `VIEWBOX_SIZE = 196`) dengan `renderMatrixDots` & `DotMatrixSvg` (dukungan titik penuh `#` dan sekunder `:`) di `src/components/AsciiIcons.tsx`.
 
   - **Dot-Matrix / ASCII Canvas Renderer (`src/utils/asciiCanvas.ts`):** Render dot-matrix presisi DPR pada **Candle Body** (`theme.asciiCandles`), **CVD / Volume Delta Histogram** (`DeltaAsciiPrimitive`), **Auto Volume Profile** (`volume`, `delta`, `bid_ask`, `volume_delta_side`), **FRVP / AVP** (`vpAsciiRender`), **Big Trades** (`circle` & `square`), **Absorption** (`diamond`), dan **Delta Divergence & Exhaustion** (`drawDotMatrixTriangle`), lengkap dengan toggle di `SettingsModal.tsx` & `IndicatorSettingsModal.tsx`.
 
@@ -165,9 +165,9 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 7. Pending TODOs
 
-- [ ] **1. Discrete Dot-Matrix Icon System (`9x9` / `11x11` Grid)** (`src/components/AsciiIcons.tsx`)
-  - Mengubah 30 glyph UI (`<TerminalIcon/>`) dan 11 glyph drawing tools (`<AsciiDrawingToolIcon/>`) dari gaya garis tipis `24x24` menjadi matriks titik bulat (`<circle>`) terpisah pada grid kasar `9x9` atau `11x11` dengan jarak antar-titik yang konsisten.
-  - Tetap mempertahankan fallback `lucide-react` saat `asciiUiEnabled` nonaktif.
+- [x] **1. Discrete Dot-Matrix Icon System (`14x14` Grid)** (`src/components/AsciiIcons.tsx`)
+  - Mengganti `renderAsciiGlyph` dan `renderDrawingToolPixels` berbasis `<rect>` wireframe `24x24` menjadi matriks titik bulat (`<circle>`) pada grid `14x14` (`GRID_SIZE = 14`, `CELL_PITCH = 14`, `DOT_RADIUS = 6`, `VIEWBOX_SIZE = 196`) melalui `UI_GLYPH_MATRICES` (32 glyph UI) dan `DRAWING_TOOL_MATRICES` (11 glyph drawing tool).
+  - Menambahkan `renderMatrixDots` dan `DotMatrixSvg` dengan dukungan titik penuh (`#`) serta titik sekunder (`:`), tetap mempertahankan `TerminalIcon` (dengan fallback `LUCIDE_MAP`) dan `AsciiDrawingToolIcon`.
 
 - [ ] **2. Ordered Dithering (Bayer Matrix) & Dither Fade Engine** (`src/utils/asciiCanvas.ts`)
   - Menambahkan matriks Bayer dithering (`4x4` / `8x8`) berbasis koordinat piksel presisi DPR untuk menggantikan fading berbasis transparansi alpha rata dengan transisi pola kerapatan titik (solid, checkerboard, diagonal cross, hingga titik tunggal menyebar).
