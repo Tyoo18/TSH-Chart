@@ -12,7 +12,7 @@
 
 - **State Management:** Zustand v5 (persisted ke `localStorage`)
 
-- **Local Persistence:** IndexedDB (`tsh_orderflow_db_v2`, v3) untuk raw `aggTrade` (12 jam), 1m klines (14 hari), coverage intervals, `vp_minute_buckets` (30 hari), `notable_trades` (>= \$2,500, 30 hari), dan `liquidations` (30 hari)
+- **Local Persistence:** IndexedDB (`tsh_orderflow_db_v2`, v3) untuk raw `aggTrade` (12 jam), 1m klines (14 hari), coverage intervals, `vp_minute_buckets` (30 hari), `notable_trades` (>= $2,500, 30 hari), dan `liquidations` (30 hari)
 
 ## 2. Core Architecture & Data Flow
 
@@ -71,8 +71,8 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 | `src/components/SettingsModal.tsx`          | Pengaturan tampilan chart, warna candle, skala, tema terminal, serta kontrol **Bayer Dither Matrix** (`Off`/`4x4`/`8x8`) & **Dot-Matrix Dither Density** (`30%–150%`)                                                                                                                                                                                                                                                                   |
 | `src/components/SymbolSearchModal.tsx`      | Pencarian dan perpindahan pair Binance Futures                                                                                                                                                                                                                                                                                                                                                                                          |
 | `src/components/TvColorPicker.tsx`          | Color picker gaya Figma/TradingView dengan opacity & preset palette                                                                                                                                                                                                                                                                                                                                                                     |
-| `src/components/OrderflowSidebar.tsx`       | Panel kanan: L2 DOM ladder (20 level full-height dengan `Wall ≥ $...` threshold highlight, meteran Bid/Ask dot-matrix 2-baris Bayer dither fade saat `asciiUiEnabled` aktif) & Live Tape (Time & Sales, state `Big Only` dari store) dalam mode tunggal atau side-by-side (`flex-row`)                                                                                                                                                  |
-| `src/App.tsx`                               | Layout utama terminal, inisialisasi `CandleAggregator` dengan `symbol`, koordinasi visibilitas `<OrderflowSidebar />` (\`showDomPanel                                                                                                                                                                                                                                                                                                   |
+| `src/components/OrderflowSidebar.tsx`       | Panel kanan: L2 DOM ladder (20 level full-height dengan `Wall >= $...` threshold highlight, meteran Bid/Ask dot-matrix 2-baris Bayer dither fade saat `asciiUiEnabled` aktif) & Live Tape (Time & Sales, state `Big Only` dari store) dalam mode tunggal atau side-by-side (`flex-row`)                                                                                                                                                 |
+| `src/App.tsx`                               | Layout utama terminal, inisialisasi `CandleAggregator` dengan `symbol`, koordinasi visibilitas `<OrderflowSidebar />` (`showDomPanel` & `showTapePanel`)                                                                                                                                                                                                                                                                                |
 
 ## 4. Checklist Menambah Indikator Baru
 
@@ -127,7 +127,7 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 - **Navigation, Orderflow Sidebar & Workspace:**
   - **Navigasi Chart:** Tombol Jump to Latest (`>>`), Quick Ruler (`Shift + Drag` / Middle-Click Drag), dan Double-Click Scale Reset (Price Scale & Time Scale).
 
-  - **Split Sidebar (`DOM` & `T&S`):** Toggle independen `DOM` dan `T&S` (bisa tunggal atau side-by-side dengan resize hairline `1px`), L2 DOM 20 level full-height dengan `Wall ≥ $...` threshold highlight per pair, meteran Bid/Ask dot-matrix 2-baris dengan Bayer dither fade menuju titik keseimbangan saat `asciiUiEnabled` aktif, dan Live Tape dengan filter `Big Only`.
+  - **Split Sidebar (`DOM` & `T&S`):** Toggle independen `DOM` dan `T&S` (bisa tunggal atau side-by-side dengan resize hairline `1px`), L2 DOM 20 level full-height dengan `Wall >= $...` threshold highlight per pair, meteran Bid/Ask dot-matrix 2-baris dengan Bayer dither fade menuju titik keseimbangan saat `asciiUiEnabled` aktif, dan Live Tape dengan filter `Big Only`.
 
   - **Workspace Tools:** Export **Chart Snapshot (`.png`)** beresolusi DPR penuh (gabungan canvas chart, orderflow, Price Alert, dan stamp pair/timeframe) serta **Indicator Presets / Templates** (save/delete preset kustom dengan preservasi `tickSize` per simbol).
 
@@ -165,21 +165,23 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 7. Pending TODOs
 
-- [x] **1. Discrete Dot-Matrix Icon System (`14x14` Grid)** (`src/components/AsciiIcons.tsx`)
-  - Mengganti `renderAsciiGlyph` dan `renderDrawingToolPixels` berbasis `<rect>` wireframe `24x24` menjadi matriks titik bulat (`<circle>`) pada grid `14x14` (`GRID_SIZE = 14`, `CELL_PITCH = 14`, `DOT_RADIUS = 6`, `VIEWBOX_SIZE = 196`) melalui `UI_GLYPH_MATRICES` (32 glyph UI) dan `DRAWING_TOOL_MATRICES` (11 glyph drawing tool).
-  - Menambahkan `renderMatrixDots` dan `DotMatrixSvg` dengan dukungan titik penuh (`#`) serta titik sekunder (`:`), tetap mempertahankan `TerminalIcon` (dengan fallback `LUCIDE_MAP`) dan `AsciiDrawingToolIcon`.
+- [ ] **1. Delta Exhaustion Settings UI & Preset Cleanup** (`src/components/IndicatorSettingsModal.tsx`, `src/store/useTerminalStore.ts`, `src/components/Header.tsx`)
+  - Menambahkan blok UI settings untuk `activeInstance.id === "delta_exhaustion"` di `IndicatorSettingsModal.tsx` (`enableDivergence`, `enableExhaustion`, `swingLookback`, `minDeltaPct`, `exhaustionZonePct`, `maxTipVolumeRatio`, `bullishColor`, `bearishColor`, `markerSize`, `showLabels`, `showTooltip`, `asciiRender`, `asciiDither`).
+  - Membersihkan atau menghapus stub `getBuiltInIndicatorPresets()` di `useTerminalStore.ts` beserta pemanggilannya di `Header.tsx` (atau menggantinya dengan preset bawaan yang nyata jika diperlukan).
 
-- [x] **2. Ordered Dithering (Bayer Matrix) & Dither Fade Engine** (`src/utils/asciiCanvas.ts`)
-  - Menambahkan `DitherFadeDirection`, `DotMatrixDitherOptions` (`density`, `fade`, `minDensity`, `maxDensity`, `curve`, `matrixSize`, `phaseX`, `phaseY`), `BAYER_4X4`, `BAYER_8X8`, `getBayerThreshold()`, `shouldDrawDitherDot()`, dan `resolveDitherDensity()`.
-  - Mengekspor `drawDotMatrixTriangle()` dari `asciiCanvas.ts` (sebelumnya lokal di `FootprintPrimitive.ts`) dan meng-upgrade `drawDotMatrixHorizontalBar`, `drawDotMatrixVerticalBar`, `drawDotMatrixCircle`, `drawDotMatrixSquare`, `drawDotMatrixDiamond` dengan parameter opsional `dither?: DotMatrixDitherOptions` yang kompatibel penuh dengan pemanggil existing.
+- [ ] **2. Price Alerts UX, Shortcut Hapus & Reliabilitas Audio** (`src/components/ChartContainer.tsx`, `src/store/useTerminalStore.ts`)
+  - Menambahkan `selectedAlertId` + click-to-select garis Price Alert langsung di canvas chart serta shortcut `Backspace` / `Delete` untuk menghapus alert terpilih.
+  - Menambahkan kontrol edit harga, re-arm (aktifkan ulang alert yang sudah triggered), dan opsi mode trigger (`Once` vs `Repeat`).
+  - Melakukan unlock `AudioContext` pada interaksi user pertama agar `playPriceAlertBeep()` tidak diblokir autoplay browser.
 
-- [x] **3. Data-Driven Dither Density pada VP, Candle, CVD & Sidebar** (`src/plugins/FootprintPrimitive.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/OrderflowSidebar.tsx`)
-  - **`FootprintPrimitive.ts`:** Menghapus `drawDotMatrixTriangle` lokal dan menggantinya dengan import dari `asciiCanvas.ts`; menambahkan gradasi Bayer dither + kepadatan berbasis VA/HVN/LVN pada **Auto Volume Profile** (termasuk kontinuitas dither melintasi split Buy/Sell); kepadatan berbasis bobot volume/delta pada **Candle Body (`theme.asciiCandles`)** & **`DeltaAsciiPaneRenderer`**; dither fade pada **Stacked Imbalance Zones**; serta dither radial/directional pada **Big Trades**, **Absorption**, dan **Delta Exhaustion**.
-  - **`DrawingPrimitive.ts`:** Menambahkan gradasi Bayer dither dan kontras kepadatan VA vs luar VA pada **FRVP / AVP**.
-  - **`OrderflowSidebar.tsx`:** Mengganti meteran `[■■■□□□]` di DOM menjadi grid dot-matrix 2-baris dengan Bayer dither fade menuju titik keseimbangan Bid/Ask.
+- [ ] **3. Propagasi Penuh `asciiDitherMode` & `asciiDitherDensity`** (`src/plugins/FootprintPrimitive.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/ChartContainer.tsx`)
+  - Menghubungkan `DeltaAsciiPaneRenderer` di `FootprintPrimitive.ts` ke `theme.asciiDitherMode` dan `theme.asciiDitherDensity` (menghapus `matrixSize: 8` yang masih hardcoded).
+  - Menerapkan `asciiDitherMode` & `asciiDitherDensity` ke **FRVP / AVP** di `DrawingPrimitive.ts`, **meteran Bid/Ask 2-baris** di `OrderflowSidebar.tsx`, dan **panel DOM Full Workspace Snapshot** di `ChartContainer.tsx`.
 
-- [x] **4. Kontrol Dither Mode & Density di Settings** (`src/types/market.ts`, `src/store/useTerminalStore.ts`, `src/components/SettingsModal.tsx`, `src/components/IndicatorSettingsModal.tsx`, `src/plugins/FootprintPrimitive.ts`)
-  - Menambahkan `AsciiDitherMode` (`"off" | "bayer4" | "bayer8"`), `asciiDitherMode` (default `"bayer8"`), dan `asciiDitherDensity` (default `100`) pada `ChartThemeSettings` + theme defaults (`OBSIDIAN_DARK_THEME`, `PAPER_LIGHT_THEME`), serta `asciiDither?: boolean` (default `true`) pada settings indikator (`DeltaSettings`, `VolumeProfileSettings`, `BigTradesSettings`, `AbsorptionSettings`, `DeltaExhaustionSettings`).
-  - `SettingsModal.tsx`: segmented selector **Bayer Dither Matrix** (`Off` / `4x4` / `8x8`), slider **Dot-Matrix Dither Density** (`30%–150%` + `Reset`), dan status dither pada opsi `Dot-matrix / ASCII body`.
-  - `IndicatorSettingsModal.tsx`: sub-toggle **Ordered dither fade** di bawah `Dot-matrix / ASCII render` pada Big Trades, Absorption, Auto Volume Profile, dan Volume Delta / CVD.
-  - `FootprintPrimitive.ts`: helper `resolveCanvasDither()` untuk menerapkan mode matriks Bayer, skala kerapatan titik, dan toggle dither per indikator ke seluruh renderer canvas.
+- [ ] **4. Perbaikan Kontras `PAPER_LIGHT_THEME` (Sidebar & Modals)** (`src/types/market.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/IndicatorSettingsModal.tsx`, `src/components/DrawingSettingsModal.tsx`, `src/components/SymbolSearchModal.tsx`, `src/components/TvColorPicker.tsx`, `src/components/Header.tsx`, `src/components/LeftDrawingToolbar.tsx`, `src/components/FloatingDrawingBar.tsx`, `src/components/ChartContainer.tsx`)
+  - Memisahkan warna teks Bid di Orderbook & Time & Sales dari `PAPER_LIGHT_THEME.upColor` (`#ffffff`) agar tetap terbaca kontras di atas background terang `#efefec` (termasuk label persentase meteran DOM).
+  - Mengganti seluruh kelas hardcoded dark-mode `*-zinc-*` pada modal dan toolbar menjadi token theme dinamis (`theme.uiElevated`, `theme.uiBorder`, `theme.textPrimary`, `theme.textMuted`) agar seluruh elemen terbaca jelas di Paper Light.
+
+- [ ] **5. Favicon PWA & Pembersihan File Template Vite** (`index.html`, `public/favicon.svg`, `src/`, `public/`)
+  - Mengganti favicon default Vite di `index.html` / `public/favicon.svg` agar menggunakan ikon PWA (`/icon-192.png` atau SVG dari `scripts/generate-pwa-icons.mjs`).
+  - Menghapus file template bawaan Vite yang tidak terpakai (`src/App.css`, `src/assets/hero.png`, `src/assets/react.svg`, `src/assets/vite.svg`, `public/icons.svg`).
