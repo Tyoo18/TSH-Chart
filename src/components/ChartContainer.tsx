@@ -343,7 +343,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         ctx.closePath();
       };
 
-      const loadSvgImage = (svgEl: SVGSVGElement, color: string, w: number, h: number) =>
+      const loadSvgImage = (
+        svgEl: SVGSVGElement,
+        color: string,
+        w: number,
+        h: number,
+      ) =>
         new Promise<HTMLImageElement | null>((resolve) => {
           try {
             const clone = svgEl.cloneNode(true) as SVGSVGElement;
@@ -504,10 +509,13 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
               const fontSize = (parseFloat(cs.fontSize) || 11) * scale;
               const fontStyle =
-                cs.fontStyle && cs.fontStyle !== "normal" ? `${cs.fontStyle} ` : "";
+                cs.fontStyle && cs.fontStyle !== "normal"
+                  ? `${cs.fontStyle} `
+                  : "";
               const fontWeight = cs.fontWeight || "400";
               const fontFamily =
-                cs.fontFamily || "ui-monospace, SFMono-Regular, Menlo, monospace";
+                cs.fontFamily ||
+                "ui-monospace, SFMono-Regular, Menlo, monospace";
 
               ctx.save();
               ctx.font = `${fontStyle}${fontWeight} ${fontSize}px ${fontFamily}`;
@@ -524,7 +532,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
               const childEl = child as Element;
               if (childEl instanceof SVGSVGElement) {
                 const sCs = window.getComputedStyle(childEl);
-                if (sCs.display === "none" || sCs.visibility === "hidden") continue;
+                if (sCs.display === "none" || sCs.visibility === "hidden")
+                  continue;
                 const sRect = childEl.getBoundingClientRect();
                 if (sRect.width <= 0 || sRect.height <= 0) continue;
                 const img = await loadSvgImage(
@@ -722,7 +731,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                     ? `$${(val / 1_000).toFixed(1)}K`
                     : `$${val.toFixed(0)}`;
               const fmtQty = (q: number) =>
-                q >= 1000 ? q.toFixed(0) : q >= 10 ? q.toFixed(2) : q.toFixed(3);
+                q >= 1000
+                  ? q.toFixed(0)
+                  : q >= 10
+                    ? q.toFixed(2)
+                    : q.toFixed(3);
               const fmtTime = (tsMs: number) =>
                 new Date(tsMs).toLocaleTimeString("en-GB", {
                   timeZone: "Asia/Jakarta",
@@ -773,7 +786,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                   const wallH = 20 * dpr;
                   const wallY = dy + (hdrH - wallH) / 2;
                   wsCtx.fillStyle = t.uiElevated;
-                  drawRoundedRectPath(wsCtx, wallX, wallY, wallW, wallH, 2 * dpr);
+                  drawRoundedRectPath(
+                    wsCtx,
+                    wallX,
+                    wallY,
+                    wallW,
+                    wallH,
+                    2 * dpr,
+                  );
                   wsCtx.fill();
                   wsCtx.strokeStyle = t.uiBorder;
                   wsCtx.stroke();
@@ -819,34 +839,39 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                   );
 
                   if (storeState.asciiUiEnabled) {
-                    const segs = 12;
-                    const filled = Math.max(
-                      0,
-                      Math.min(segs, Math.round((bidRatioPct / 100) * segs)),
-                    );
-                    const meterY = meterTop + 24 * dpr;
-                    wsCtx.font = `${Math.round(11 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-                    wsCtx.fillStyle = t.uiTextMuted;
-                    wsCtx.textAlign = "left";
-                    wsCtx.fillText("[", dx + 12 * dpr, meterY);
-                    wsCtx.textAlign = "right";
-                    wsCtx.fillText("]", dx + dw - 12 * dpr, meterY);
+                    const cols = 24;
+                    const rows = 2;
+                    const gap = 2 * dpr;
+                    const dotH = 2.5 * dpr;
+                    const barX = dx + 12 * dpr;
+                    const barW = dw - 24 * dpr;
+                    const dotW = Math.max(1, (barW - gap * (cols - 1)) / cols);
+                    const barY = meterTop + 20 * dpr;
+                    const splitCol = Math.round((bidRatioPct / 100) * cols);
 
-                    const barStrBid = "■".repeat(filled);
-                    const barStrAsk = "□".repeat(segs - filled);
-                    const totalCharsW = wsCtx.measureText(
-                      barStrBid + barStrAsk,
-                    ).width;
-                    const startX = dx + dw / 2 - totalCharsW / 2;
-                    wsCtx.textAlign = "left";
-                    wsCtx.fillStyle = t.upColor;
-                    wsCtx.fillText(barStrBid, startX, meterY);
-                    wsCtx.fillStyle = t.downColor;
-                    wsCtx.fillText(
-                      barStrAsk,
-                      startX + wsCtx.measureText(barStrBid).width,
-                      meterY,
-                    );
+                    for (let row = 0; row < rows; row++) {
+                      for (let col = 0; col < cols; col++) {
+                        const isBid = col < splitCol;
+                        const distFromSplit = isBid
+                          ? splitCol - col
+                          : col - splitCol + 1;
+                        const maxSpan = isBid
+                          ? Math.max(1, splitCol)
+                          : Math.max(1, cols - splitCol);
+                        const edgeFactor = distFromSplit / maxSpan;
+                        const threshold =
+                          (((col % 2) * 2 + (row % 2) * 3) % 4) / 4;
+                        const lit = 0.25 + 0.75 * edgeFactor > threshold;
+
+                        const cellX = barX + col * (dotW + gap);
+                        const cellY = barY + row * (dotH + gap);
+                        wsCtx.fillStyle = hexToRgba(
+                          isBid ? t.upColor : t.downColor,
+                          lit ? 0.92 : 0.14,
+                        );
+                        wsCtx.fillRect(cellX, cellY, dotW, dotH);
+                      }
+                    }
                   } else {
                     const barX = dx + 12 * dpr;
                     const barW = dw - 24 * dpr;
@@ -855,7 +880,12 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                     wsCtx.fillStyle = hexToRgba(t.downColor, 0.35);
                     wsCtx.fillRect(barX, barY, barW, barH);
                     wsCtx.fillStyle = t.upColor;
-                    wsCtx.fillRect(barX, barY, (barW * bidRatioPct) / 100, barH);
+                    wsCtx.fillRect(
+                      barX,
+                      barY,
+                      (barW * bidRatioPct) / 100,
+                      barH,
+                    );
                   }
 
                   wsCtx.strokeStyle = t.uiBorder;
@@ -873,7 +903,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                   wsCtx.font = `500 ${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
                   wsCtx.fillStyle = t.uiTextMuted;
                   wsCtx.textAlign = "left";
-                  wsCtx.fillText("Price", dx + 12 * dpr, colHdrTop + colHdrH / 2);
+                  wsCtx.fillText(
+                    "Price",
+                    dx + 12 * dpr,
+                    colHdrTop + colHdrH / 2,
+                  );
                   wsCtx.textAlign = "right";
                   wsCtx.fillText("Size", colSizeX, colHdrTop + colHdrH / 2);
                   wsCtx.fillText("Total", colTotalX, colHdrTop + colHdrH / 2);
@@ -895,7 +929,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                       20,
                       (dy + dh - bodyTop - spreadH) / 2,
                     );
-                    const maxRowCount = Math.max(1, Math.max(asks.length, bids.length));
+                    const maxRowCount = Math.max(
+                      1,
+                      Math.max(asks.length, bids.length),
+                    );
                     const rowH = Math.max(
                       14 * dpr,
                       Math.min(28 * dpr, halfH / maxRowCount),
@@ -947,7 +984,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                         : t.uiTextSecondary;
                       wsCtx.textAlign = "right";
                       wsCtx.fillText(fmtQty(lvl.qty), colSizeX, ry + rowH / 2);
-                      wsCtx.fillStyle = isWall ? t.uiTextPrimary : t.uiTextMuted;
+                      wsCtx.fillStyle = isWall
+                        ? t.uiTextPrimary
+                        : t.uiTextMuted;
                       wsCtx.fillText(
                         fmtUsd(notionalUsd),
                         colTotalX,
@@ -988,10 +1027,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                     );
 
                     // Bids
-                    const visibleBids = bids.slice(
-                      0,
-                      Math.floor(halfH / rowH),
-                    );
+                    const visibleBids = bids.slice(0, Math.floor(halfH / rowH));
                     visibleBids.forEach((lvl, i) => {
                       const ry = spreadY + spreadH + i * rowH;
                       const notionalUsd = lvl.price * lvl.qty;
@@ -1032,7 +1068,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                         : t.uiTextSecondary;
                       wsCtx.textAlign = "right";
                       wsCtx.fillText(fmtQty(lvl.qty), colSizeX, ry + rowH / 2);
-                      wsCtx.fillStyle = isWall ? t.uiTextPrimary : t.uiTextMuted;
+                      wsCtx.fillStyle = isWall
+                        ? t.uiTextPrimary
+                        : t.uiTextMuted;
                       wsCtx.fillText(
                         fmtUsd(notionalUsd),
                         colTotalX,
@@ -1086,7 +1124,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                   wsCtx.fillStyle = storeState.tapeOnlyBigTrades
                     ? t.uiSubtle
                     : t.uiElevated;
-                  drawRoundedRectPath(wsCtx, pillX, pillY, pillW, pillH, 2 * dpr);
+                  drawRoundedRectPath(
+                    wsCtx,
+                    pillX,
+                    pillY,
+                    pillW,
+                    pillH,
+                    2 * dpr,
+                  );
                   wsCtx.fill();
                   wsCtx.strokeStyle = storeState.tapeOnlyBigTrades
                     ? t.uiBorderStrong
@@ -1096,11 +1141,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                     ? t.uiTextPrimary
                     : t.uiTextSecondary;
                   wsCtx.textAlign = "center";
-                  wsCtx.fillText(
-                    filterLabel,
-                    pillX + pillW / 2,
-                    ty + hdrH / 2,
-                  );
+                  wsCtx.fillText(filterLabel, pillX + pillW / 2, ty + hdrH / 2);
 
                   wsCtx.fillStyle = t.uiTextSecondary;
                   wsCtx.textAlign = "right";
@@ -1174,11 +1215,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                     wsCtx.font = `${isBig ? "600 " : ""}${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
                     wsCtx.fillStyle = t.uiTextMuted;
                     wsCtx.textAlign = "left";
-                    wsCtx.fillText(
-                      fmtTime(tr.time),
-                      colTimeX,
-                      ry + rowH / 2,
-                    );
+                    wsCtx.fillText(fmtTime(tr.time), colTimeX, ry + rowH / 2);
 
                     wsCtx.font = `${isBig ? "600 " : ""}${Math.round(10.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
                     wsCtx.fillStyle = sideColor;
@@ -1216,10 +1253,15 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         }
       }
 
-      const prefix = snapshotMode === "full_workspace" ? "TSH_Workspace" : "TSH";
+      const prefix =
+        snapshotMode === "full_workspace" ? "TSH_Workspace" : "TSH";
       const filename = `${prefix}_${sym}_${tf}_${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}.png`;
 
-      const triggerDownload = (url: string, revokeAfter: boolean, toastMsg?: string) => {
+      const triggerDownload = (
+        url: string,
+        revokeAfter: boolean,
+        toastMsg?: string,
+      ) => {
         const anchor = document.createElement("a");
         anchor.href = url;
         anchor.download = filename;
@@ -1240,7 +1282,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             if (blob) {
               triggerDownload(URL.createObjectURL(blob), true, toastMsg);
             } else {
-              triggerDownload(outCanvas.toDataURL("image/png"), false, toastMsg);
+              triggerDownload(
+                outCanvas.toDataURL("image/png"),
+                false,
+                toastMsg,
+              );
             }
           }, "image/png");
         } catch {
