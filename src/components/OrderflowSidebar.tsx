@@ -82,6 +82,12 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
       (s) => s.setDomVolumeThreshold,
     );
     const theme = useTerminalStore((s) => s.theme);
+    const bidColor =
+      theme.uiBidColor ??
+      (theme.uiMode === "light" ? "#15803d" : theme.upColor);
+    const askColor =
+      theme.uiAskColor ??
+      (theme.uiMode === "light" ? "#be123c" : theme.downColor);
 
     const domThreshold = domVolumeThresholdBySymbol[symbol] ?? 15_000;
     const isSplitSideBySide = showDomPanel && showTapePanel;
@@ -342,10 +348,10 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
               style={{ borderColor: theme.uiBorder }}
             >
               <div className="mb-1 flex justify-between font-mono text-[10px] tabular-nums">
-                <span style={{ color: theme.upColor }}>
+                <span style={{ color: bidColor }}>
                   {bidRatioPct.toFixed(0)}% ({totalBidQty.toFixed(1)})
                 </span>
-                <span style={{ color: theme.downColor }}>
+                <span style={{ color: askColor }}>
                   ({totalAskQty.toFixed(1)}) {(100 - bidRatioPct).toFixed(0)}%
                 </span>
               </div>
@@ -385,9 +391,7 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
                         key={idx}
                         className="h-[2.5px] w-full"
                         style={{
-                          backgroundColor: isBid
-                            ? theme.upColor
-                            : theme.downColor,
+                          backgroundColor: isBid ? bidColor : askColor,
                           opacity: lit ? 0.92 : 0.14,
                         }}
                       />
@@ -397,13 +401,13 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
               ) : (
                 <div
                   className="flex h-1 w-full overflow-hidden"
-                  style={{ backgroundColor: hexToRgba(theme.downColor, 0.35) }}
+                  style={{ backgroundColor: hexToRgba(askColor, 0.35) }}
                 >
                   <div
                     className="h-full"
                     style={{
                       width: `${bidRatioPct}%`,
-                      backgroundColor: theme.upColor,
+                      backgroundColor: bidColor,
                     }}
                   />
                 </div>
@@ -443,10 +447,10 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
                       isWall
                         ? {
                             backgroundColor: hexToRgba(
-                              theme.downColor,
+                              askColor,
                               0.08 + intensity * 0.08,
                             ),
-                            borderLeftColor: theme.downColor,
+                            borderLeftColor: askColor,
                           }
                         : undefined
                     }
@@ -458,12 +462,12 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
                       className="pointer-events-none absolute top-0 right-0 bottom-0"
                       style={{
                         width: `${widthPct}%`,
-                        backgroundColor: hexToRgba(theme.downColor, barAlpha),
+                        backgroundColor: hexToRgba(askColor, barAlpha),
                       }}
                     />
                     <span
                       className={`relative z-10 ${isWall ? "font-semibold" : ""}`}
-                      style={{ color: theme.downColor }}
+                      style={{ color: askColor }}
                     >
                       {level.price.toFixed(decimals)}
                     </span>
@@ -532,10 +536,10 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
                       isWall
                         ? {
                             backgroundColor: hexToRgba(
-                              theme.upColor,
+                              bidColor,
                               0.08 + intensity * 0.08,
                             ),
-                            borderLeftColor: theme.upColor,
+                            borderLeftColor: bidColor,
                           }
                         : undefined
                     }
@@ -547,12 +551,12 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
                       className="pointer-events-none absolute top-0 right-0 bottom-0"
                       style={{
                         width: `${widthPct}%`,
-                        backgroundColor: hexToRgba(theme.upColor, barAlpha),
+                        backgroundColor: hexToRgba(bidColor, barAlpha),
                       }}
                     />
                     <span
                       className={`relative z-10 ${isWall ? "font-semibold" : ""}`}
-                      style={{ color: theme.upColor }}
+                      style={{ color: bidColor }}
                     >
                       {level.price.toFixed(decimals)}
                     </span>
@@ -657,7 +661,7 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
                 visibleTrades.map((t, idx) => {
                   const isBuy = !t.isBuyerMaker;
                   const isBig = isBigOrder(t);
-                  const sideColor = isBuy ? theme.upColor : theme.downColor;
+                  const sideColor = isBuy ? bidColor : askColor;
 
                   return (
                     <div

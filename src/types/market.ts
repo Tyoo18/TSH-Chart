@@ -579,4 +579,6 @@ export interface ChartThemeSettings {
   uiTextMuted: string;
   uiAccent: string;
   uiAccentForeground: string;
+  uiBidColor?: string;
+  uiAskColor?: string;
 }

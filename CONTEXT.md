@@ -52,7 +52,7 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 
 | File                                        | Responsibility                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/types/market.ts`                       | Seluruh kontrak TypeScript (`IndicatorId`, `IndicatorInstance`, `IndicatorPreset`, `FootprintCandle`, `OrderBookSnapshot`, `DrawingType`, `DrawingStyleValues`, `DrawingStylePreset`, `DrawingObject`, `AlertTriggerMode`, `PriceAlert`, `AsciiDitherMode`, `ChartThemeSettings`, settings & event types)                                                                                                                               |
+| `src/types/market.ts`                       | Seluruh kontrak TypeScript (`IndicatorId`, `IndicatorInstance`, `IndicatorPreset`, `FootprintCandle`, `OrderBookSnapshot`, `DrawingType`, `DrawingStyleValues`, `DrawingStylePreset`, `DrawingObject`, `AlertTriggerMode`, `PriceAlert`, `AsciiDitherMode`, `ChartThemeSettings` (`uiBidColor`/`uiAskColor`), settings & event types)                                                                                                   |
 | `src/store/useTerminalStore.ts`             | Zustand store, `ALL_INDICATOR_CATALOG`, default settings, persistence `localStorage` (`tsh-chart-layout-v1`, `tsh-chart-dom-threshold-v1`, `tsh-chart-bigtrades-map-v1`, `tsh-chart-alerts-v1`, `tsh-chart-indicator-presets-v1`, `tsh-chart-drawing-presets-v1`, dll.), `snapshotTrigger` + `requestChartSnapshot()`, CRUD indikator, preset indikator, drawing (+ undo/redo/clone & template style per `DrawingType`), & price alerts |
 | `src/utils/alertAudio.ts`                   | Utilitas Web Audio API (`unlockAlertAudio` pada interaksi user pertama & `playPriceAlertBeep`) untuk menghasilkan chime 2-nada tanpa file audio eksternal                                                                                                                                                                                                                                                                               |
 | `src/utils/asciiCanvas.ts`                  | Utilitas rendering dot-matrix / ASCII berbasis grid piksel presisi DPR + Ordered Dithering (`BAYER_4X4`, `BAYER_8X8`, `DitherFadeDirection`, `DotMatrixDitherOptions`, `getBayerThreshold`, `shouldDrawDitherDot`, `resolveDitherDensity`, `drawDotMatrixHorizontalBar`, `drawDotMatrixVerticalBar`, `drawDotMatrixCircle`, `drawDotMatrixSquare`, `drawDotMatrixDiamond`, `drawDotMatrixTriangle`)                                     |
@@ -132,7 +132,7 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
   - **Workspace Tools:** Export **Chart Snapshot (`.png`)** beresolusi DPR penuh (gabungan canvas chart, orderflow, Price Alert, dan stamp pair/timeframe) serta **Indicator Presets / Templates** (save/delete preset kustom dengan preservasi `tickSize` per simbol).
 
 - **UI/UX Theme System & Toggleable ASCII / Dot-Matrix Renderer:**
-  - **Obsidian Dark / Paper Light Theme:** Token CSS variables global (`--tsh-canvas` s/d `--tsh-accent-fg` di `src/index.css`) dengan layout borderless berpemisah hairline `1px`, modal indikator minimalis (`<NumericInput/>`), dan badge price-axis sejajar rata kanan.
+  - **Obsidian Dark / Paper Light Theme:** Token CSS variables global (`--tsh-canvas` s/d `--tsh-accent-fg` di `src/index.css`) dengan layout borderless berpemisah hairline `1px`, pemisahan token `uiBidColor` (`#15803d`) & `uiAskColor` (`#be123c`) di `PAPER_LIGHT_THEME` untuk Orderbook/T&S/DOM snapshot/HUD agar kontras di background terang, serta penggunaan penuh token `theme.*` dinamis pada seluruh modal (`IndicatorSettingsModal`, `DrawingSettingsModal`, `SymbolSearchModal`, `TvColorPicker`), HUD legend, dan pill Price Alert.
 
   - **Toggleable Discrete Dot-Matrix UI Icons (`asciiUiEnabled`):** 32 glyph UI (`UI_GLYPH_MATRICES` via `<TerminalIcon/>` dengan fallback `LUCIDE_MAP`) dan 11 glyph drawing tools (`DRAWING_TOOL_MATRICES` via `<AsciiDrawingToolIcon/>`) menggunakan matriks titik bulat (`<circle>`) pada grid `14x14` (`GRID_SIZE = 14`, `CELL_PITCH = 14`, `DOT_RADIUS = 6`, `VIEWBOX_SIZE = 196`) dengan `renderMatrixDots` & `DotMatrixSvg` (dukungan titik penuh `#` dan sekunder `:`) di `src/components/AsciiIcons.tsx`.
 
@@ -169,37 +169,29 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 7. Pending TODOs
 
-- $$
-  x
-  $$
-
-  **1. Delta Exhaustion Settings UI & Preset Cleanup** (`src/components/IndicatorSettingsModal.tsx`, `src/store/useTerminalStore.ts`, `src/components/Header.tsx`)
+- [x] **1. Delta Exhaustion Settings UI & Preset Cleanup** (`src/components/IndicatorSettingsModal.tsx`, `src/store/useTerminalStore.ts`, `src/components/Header.tsx`)
   - Menambahkan blok UI settings untuk `activeInstance.id === "delta_exhaustion"` di `IndicatorSettingsModal.tsx` (`enableDivergence`, `enableExhaustion`, `swingLookback`, `minDeltaPct`, `exhaustionZonePct`, `maxTipVolumeRatio`, `bullishColor`, `bearishColor`, `markerSize`, `showLabels`, `showTooltip`, `asciiRender`, `asciiDither`).
 
   - Membersihkan atau menghapus stub `getBuiltInIndicatorPresets()` di `useTerminalStore.ts` beserta pemanggilannya di `Header.tsx` (atau menggantinya dengan preset bawaan yang nyata jika diperlukan).
 
-- $$
-  x
-  $$
-
-  **2. Price Alerts UX, Shortcut Hapus & Reliabilitas Audio** (`src/types/market.ts`, `src/utils/alertAudio.ts`, `src/store/useTerminalStore.ts`, `src/components/ChartContainer.tsx`)
+- [x] **2. Price Alerts UX, Shortcut Hapus & Reliabilitas Audio** (`src/types/market.ts`, `src/utils/alertAudio.ts`, `src/store/useTerminalStore.ts`, `src/components/ChartContainer.tsx`)
   - Menambahkan `selectedAlertId` + click-to-select garis Price Alert langsung di canvas chart serta shortcut `Backspace` / `Delete` untuk menghapus alert terpilih.
 
   - Menambahkan kontrol edit harga, re-arm (aktifkan ulang alert yang sudah triggered), dan opsi mode trigger (`Once` vs `Repeat`).
 
   - Melakukan unlock `AudioContext` pada interaksi user pertama agar `playPriceAlertBeep()` tidak diblokir autoplay browser.
 
-* [x] **3. Propagasi Penuh `asciiDitherMode` & `asciiDitherDensity`** (`src/plugins/FootprintPrimitive.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/ChartContainer.tsx`)
+- [x] **3. Propagasi Penuh `asciiDitherMode` & `asciiDitherDensity`** (`src/plugins/FootprintPrimitive.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/ChartContainer.tsx`)
   - Menghubungkan `DeltaAsciiPaneRenderer` di `FootprintPrimitive.ts` ke `theme.asciiDitherMode` dan `theme.asciiDitherDensity` (menghapus `matrixSize: 8` yang masih hardcoded).
 
   - Menerapkan `asciiDitherMode` & `asciiDitherDensity` ke **FRVP / AVP** di `DrawingPrimitive.ts`, **meteran Bid/Ask 2-baris** di `OrderflowSidebar.tsx`, dan **panel DOM Full Workspace Snapshot** di `ChartContainer.tsx`.
 
-* [ ] **4. Perbaikan Kontras `PAPER_LIGHT_THEME` (Sidebar & Modals)** (`src/types/market.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/IndicatorSettingsModal.tsx`, `src/components/DrawingSettingsModal.tsx`, `src/components/SymbolSearchModal.tsx`, `src/components/TvColorPicker.tsx`, `src/components/Header.tsx`, `src/components/LeftDrawingToolbar.tsx`, `src/components/FloatingDrawingBar.tsx`, `src/components/ChartContainer.tsx`)
+- [x] **4. Perbaikan Kontras `PAPER_LIGHT_THEME` (Sidebar & Modals)** (`src/types/market.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/IndicatorSettingsModal.tsx`, `src/components/DrawingSettingsModal.tsx`, `src/components/SymbolSearchModal.tsx`, `src/components/TvColorPicker.tsx`, `src/components/Header.tsx`, `src/components/LeftDrawingToolbar.tsx`, `src/components/FloatingDrawingBar.tsx`, `src/components/ChartContainer.tsx`)
   - Memisahkan warna teks Bid di Orderbook & Time & Sales dari `PAPER_LIGHT_THEME.upColor` (`#ffffff`) agar tetap terbaca kontras di atas background terang `#efefec` (termasuk label persentase meteran DOM).
 
   - Mengganti seluruh kelas hardcoded dark-mode `*-zinc-*` pada modal dan toolbar menjadi token theme dinamis (`theme.uiElevated`, `theme.uiBorder`, `theme.textPrimary`, `theme.textMuted`) agar seluruh elemen terbaca jelas di Paper Light.
 
-* [ ] **5. Favicon PWA & Pembersihan File Template Vite** (`index.html`, `public/favicon.svg`, `src/`, `public/`)
+- [ ] **5. Favicon PWA & Pembersihan File Template Vite** (`index.html`, `public/favicon.svg`, `src/`, `public/`)
   - Mengganti favicon default Vite di `index.html` / `public/favicon.svg` agar menggunakan ikon PWA (`/icon-192.png` atau SVG dari `scripts/generate-pwa-icons.mjs`).
 
   - Menghapus file template bawaan Vite yang tidak terpakai (`src/App.css`, `src/assets/hero.png`, `src/assets/react.svg`, `src/assets/vite.svg`, `public/icons.svg`).

@@ -821,17 +821,24 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                   const bidRatioPct =
                     totalBookQty > 0 ? (totalBidQty / totalBookQty) * 100 : 50;
 
+                  const snapBidColor =
+                    t.uiBidColor ??
+                    (t.uiMode === "light" ? "#15803d" : t.upColor);
+                  const snapAskColor =
+                    t.uiAskColor ??
+                    (t.uiMode === "light" ? "#be123c" : t.downColor);
+
                   const meterTop = dy + hdrH;
                   const meterH = 34 * dpr;
                   wsCtx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-                  wsCtx.fillStyle = t.upColor;
+                  wsCtx.fillStyle = snapBidColor;
                   wsCtx.textAlign = "left";
                   wsCtx.fillText(
                     `${bidRatioPct.toFixed(0)}% (${totalBidQty.toFixed(1)})`,
                     dx + 12 * dpr,
                     meterTop + 11 * dpr,
                   );
-                  wsCtx.fillStyle = t.downColor;
+                  wsCtx.fillStyle = snapAskColor;
                   wsCtx.textAlign = "right";
                   wsCtx.fillText(
                     `(${totalAskQty.toFixed(1)}) ${(100 - bidRatioPct).toFixed(0)}%`,
@@ -879,7 +886,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                         const cellX = barX + col * (dotW + gap);
                         const cellY = barY + row * (dotH + gap);
                         wsCtx.fillStyle = hexToRgba(
-                          isBid ? t.upColor : t.downColor,
+                          isBid ? snapBidColor : snapAskColor,
                           lit ? 0.92 : 0.14,
                         );
                         wsCtx.fillRect(cellX, cellY, dotW, dotH);
@@ -890,9 +897,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                     const barW = dw - 24 * dpr;
                     const barY = meterTop + 22 * dpr;
                     const barH = 4 * dpr;
-                    wsCtx.fillStyle = hexToRgba(t.downColor, 0.35);
+                    wsCtx.fillStyle = hexToRgba(snapAskColor, 0.35);
                     wsCtx.fillRect(barX, barY, barW, barH);
-                    wsCtx.fillStyle = t.upColor;
+                    wsCtx.fillStyle = snapBidColor;
                     wsCtx.fillRect(
                       barX,
                       barY,
@@ -972,19 +979,20 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
                       if (isWall) {
                         wsCtx.fillStyle = hexToRgba(
-                          t.downColor,
+                          snapAskColor,
                           0.08 + intensity * 0.08,
                         );
                         wsCtx.fillRect(dx, ry, dw, rowH);
-                        wsCtx.fillStyle = t.downColor;
+                        wsCtx.fillStyle = snapAskColor;
                         wsCtx.fillRect(dx, ry, 2 * dpr, rowH);
                       }
 
                       const barW = Math.min(1, lvl.qty / maxQty) * dw;
-                      wsCtx.fillStyle = hexToRgba(t.downColor, barAlpha);
+                      wsCtx.fillStyle = hexToRgba(snapAskColor, barAlpha);
                       wsCtx.fillRect(dx + dw - barW, ry, barW, rowH - 1);
 
                       wsCtx.font = `${isWall ? "600 " : ""}${Math.round(10.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                      wsCtx.fillStyle = snapAskColor;
                       wsCtx.fillStyle = t.downColor;
                       wsCtx.textAlign = "left";
                       wsCtx.fillText(
@@ -1056,19 +1064,20 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
 
                       if (isWall) {
                         wsCtx.fillStyle = hexToRgba(
-                          t.upColor,
+                          snapBidColor,
                           0.08 + intensity * 0.08,
                         );
                         wsCtx.fillRect(dx, ry, dw, rowH);
-                        wsCtx.fillStyle = t.upColor;
+                        wsCtx.fillStyle = snapBidColor;
                         wsCtx.fillRect(dx, ry, 2 * dpr, rowH);
                       }
 
                       const barW = Math.min(1, lvl.qty / maxQty) * dw;
-                      wsCtx.fillStyle = hexToRgba(t.upColor, barAlpha);
+                      wsCtx.fillStyle = hexToRgba(snapBidColor, barAlpha);
                       wsCtx.fillRect(dx + dw - barW, ry, barW, rowH - 1);
 
                       wsCtx.font = `${isWall ? "600 " : ""}${Math.round(10.5 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                      wsCtx.fillStyle = snapBidColor;
                       wsCtx.fillStyle = t.upColor;
                       wsCtx.textAlign = "left";
                       wsCtx.fillText(

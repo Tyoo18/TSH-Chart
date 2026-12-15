@@ -418,6 +418,8 @@ export const PAPER_LIGHT_THEME: ChartThemeSettings = {
   uiTextMuted: "#71717a",
   uiAccent: "#111113",
   uiAccentForeground: "#f5f5f3",
+  uiBidColor: "#15803d",
+  uiAskColor: "#be123c",
 };
 
 export const DEFAULT_CHART_THEME: ChartThemeSettings = OBSIDIAN_DARK_THEME;
