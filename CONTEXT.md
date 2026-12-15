@@ -169,4 +169,25 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 7. Pending TODOs
 
-None.
+1. **[Priority 1] Persist Active Symbol & Timeframe on Refresh:**
+   - Simpan simbol (dan timeframe) terakhir yang dipilih ke `localStorage` di `src/store/useTerminalStore.ts` agar tidak reset kembali ke `XAUUSDT` setiap kali halaman di-refresh (`XAUUSDT` hanya dipakai sebagai fallback saat sesi pertama kali dibuka).
+
+2. **[Priority 2] Minimalist Wall-Only Liquidity Heatmap + Pulled Wall Marker:**
+   - Ambil kedalaman orderbook lebih jauh dari 20 level teratas di `src/core/BinanceStream.ts` (via diff-depth / REST depth binning) dan simpan buffer histori ketebalan level harga.
+   - Render di `src/plugins/FootprintPrimitive.ts` sebagai strip tipis horizontal 1 price-bin (bukan blok lebar seperti Absorption) menggunakan warna `uiBidColor`/`uiAskColor` dengan opacity atau dot-matrix Ordered Dither (`src/utils/asciiCanvas.ts`) sesuai ukuran USD wall, tag nominal pada wall aktif, serta penanda putus/`x` jika wall besar ditarik sebelum tersentuh harga (_pulled liquidity_).
+
+3. **[Priority 3] Header Telemetry Pill: Funding Rate & Perp-Spot Basis:**
+   - Subscribe `<symbol>@markPrice@1s` di `src/core/BinanceStream.ts` dan tampilkan sebagai pill informasi ringkas di `src/components/Header.tsx` (bukan indikator sub-pane).
+   - Sediakan 3 status kondisi otomatis (`Normal`, `Elevated`, `Warning`) beserta tooltip deskriptif singkat mengenai kondisi _crowded positioning_ atau potensi _trap/squeeze_.
+
+4. **[Priority 4] Paper Trading / Sim Execution (MT5 Ticket-Based + Anti-Clutter):**
+   - Model _ticket-based_ ala MT5 (mendukung _layering_: tiap entry punya garis harga & SL/TP independen, tidak dilebur jadi satu harga rata-rata) dengan eksekusi `Buy/Sell Market` cepat maupun klik langsung di baris DOM (`src/components/OrderflowSidebar.tsx`) untuk pasang `Limit`/`Stop`.
+   - Tampilkan garis entry tiap layer + opsi garis _Total Break-Even_, sementara garis SL/TP penuh hanya muncul untuk ticket yang sedang dipilih/di-hover, lengkap dengan tombol `Close 50%`, `BE`, simulasi fee Maker/Taker, saldo virtual, dan trade log lokal.
+
+5. **[Priority 5] 2-Pane Split View (Synced Crosshair):**
+   - Layout split kiri-kanan `[1 | 2]` dengan divider `1px` resizable untuk analisa multi-timeframe atau korelasi antar pair, dengan daftar indikator independen per pane.
+   - Deduplikasi stream & cache IndexedDB di `src/core/BinanceStream.ts` saat kedua pane membuka simbol yang sama, sinkronisasi fokus pane aktif ke `Header`, `LeftDrawingToolbar`, dan `OrderflowSidebar`, HUD mini per pane, `Synced Crosshair`, serta toggle opsional `Sync Scroll`.
+
+6. **[Priority 6] Global Liquidation Cascade & Whale Impulse Scanner:**
+   - Manfaatkan stream global `!forceOrder@arr` dan tambah `!miniTicker@arr` di `src/core/BinanceStream.ts` untuk mendeteksi _liquidation cascade_ (akumulasi likuidasi dalam jendela 15–30 detik di atas threshold USD) serta lonjakan harga/volume mendadak pada pair likuid (dengan filter minimal 24h volume agar bebas noise koin receh).
+   - Tambahkan sebagai tab di `src/components/OrderflowSidebar.tsx` (plus badge indikator di `Header.tsx`) dengan _one-click jump_ ke pane aktif atau Pane 2 saat Split View aktif.
