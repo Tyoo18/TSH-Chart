@@ -144,7 +144,7 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
   - **Delta Divergence & Exhaustion (`delta_exhaustion`):** Indikator terpisah di main chart (`ALL_INDICATOR_CATALOG`) dengan `getDeltaExhaustionEvents()` di `CandleAggregator.ts` berbasis `baseTick` untuk mendeteksi Delta Divergence di swing high/low lokal dan Aggressive Exhaustion di ujung wick, lengkap dengan marker segitiga reguler & dot-matrix ASCII, tag label (`DIV` / `EXH` / `DIV+EXH`), hover tooltip interaktif di `FootprintPrimitive.ts`, serta blok UI konfigurasi lengkap (`DEFAULT_DELTA_EXHAUSTION_SETTINGS`) di `IndicatorSettingsModal.tsx`.
 
 - **PWA Standalone, Fullscreen & Responsive Mobile Layout:**
-  - **PWA Standalone:** Konfigurasi `public/manifest.webmanifest` (`standalone`), service worker network-first (`public/sw.js`) khusus same-origin shell, meta tags iOS/Android di `index.html`, dan generator ikon (`scripts/generate-pwa-icons.mjs`).
+  - **PWA Standalone & Custom Favicon:** Konfigurasi `public/manifest.webmanifest` (`standalone`), service worker network-first (`public/sw.js`) khusus same-origin shell, meta tags iOS/Android di `index.html`, generator ikon (`scripts/generate-pwa-icons.mjs`), serta `public/favicon.svg` kustom yang sinkron dengan ikon PWA (tanpa aset template bawaan Vite).
 
   - **Fullscreen Toggle:** Tombol toggle Fullscreen (`maximize`/`minimize`) di `Header.tsx` dengan listener `fullscreenchange` / `webkitfullscreenchange`.
 
@@ -169,29 +169,4 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 7. Pending TODOs
 
-- [x] **1. Delta Exhaustion Settings UI & Preset Cleanup** (`src/components/IndicatorSettingsModal.tsx`, `src/store/useTerminalStore.ts`, `src/components/Header.tsx`)
-  - Menambahkan blok UI settings untuk `activeInstance.id === "delta_exhaustion"` di `IndicatorSettingsModal.tsx` (`enableDivergence`, `enableExhaustion`, `swingLookback`, `minDeltaPct`, `exhaustionZonePct`, `maxTipVolumeRatio`, `bullishColor`, `bearishColor`, `markerSize`, `showLabels`, `showTooltip`, `asciiRender`, `asciiDither`).
-
-  - Membersihkan atau menghapus stub `getBuiltInIndicatorPresets()` di `useTerminalStore.ts` beserta pemanggilannya di `Header.tsx` (atau menggantinya dengan preset bawaan yang nyata jika diperlukan).
-
-- [x] **2. Price Alerts UX, Shortcut Hapus & Reliabilitas Audio** (`src/types/market.ts`, `src/utils/alertAudio.ts`, `src/store/useTerminalStore.ts`, `src/components/ChartContainer.tsx`)
-  - Menambahkan `selectedAlertId` + click-to-select garis Price Alert langsung di canvas chart serta shortcut `Backspace` / `Delete` untuk menghapus alert terpilih.
-
-  - Menambahkan kontrol edit harga, re-arm (aktifkan ulang alert yang sudah triggered), dan opsi mode trigger (`Once` vs `Repeat`).
-
-  - Melakukan unlock `AudioContext` pada interaksi user pertama agar `playPriceAlertBeep()` tidak diblokir autoplay browser.
-
-- [x] **3. Propagasi Penuh `asciiDitherMode` & `asciiDitherDensity`** (`src/plugins/FootprintPrimitive.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/ChartContainer.tsx`)
-  - Menghubungkan `DeltaAsciiPaneRenderer` di `FootprintPrimitive.ts` ke `theme.asciiDitherMode` dan `theme.asciiDitherDensity` (menghapus `matrixSize: 8` yang masih hardcoded).
-
-  - Menerapkan `asciiDitherMode` & `asciiDitherDensity` ke **FRVP / AVP** di `DrawingPrimitive.ts`, **meteran Bid/Ask 2-baris** di `OrderflowSidebar.tsx`, dan **panel DOM Full Workspace Snapshot** di `ChartContainer.tsx`.
-
-- [x] **4. Perbaikan Kontras `PAPER_LIGHT_THEME` (Sidebar & Modals)** (`src/types/market.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/IndicatorSettingsModal.tsx`, `src/components/DrawingSettingsModal.tsx`, `src/components/SymbolSearchModal.tsx`, `src/components/TvColorPicker.tsx`, `src/components/Header.tsx`, `src/components/LeftDrawingToolbar.tsx`, `src/components/FloatingDrawingBar.tsx`, `src/components/ChartContainer.tsx`)
-  - Memisahkan warna teks Bid di Orderbook & Time & Sales dari `PAPER_LIGHT_THEME.upColor` (`#ffffff`) agar tetap terbaca kontras di atas background terang `#efefec` (termasuk label persentase meteran DOM).
-
-  - Mengganti seluruh kelas hardcoded dark-mode `*-zinc-*` pada modal dan toolbar menjadi token theme dinamis (`theme.uiElevated`, `theme.uiBorder`, `theme.textPrimary`, `theme.textMuted`) agar seluruh elemen terbaca jelas di Paper Light.
-
-- [ ] **5. Favicon PWA & Pembersihan File Template Vite** (`index.html`, `public/favicon.svg`, `src/`, `public/`)
-  - Mengganti favicon default Vite di `index.html` / `public/favicon.svg` agar menggunakan ikon PWA (`/icon-192.png` atau SVG dari `scripts/generate-pwa-icons.mjs`).
-
-  - Menghapus file template bawaan Vite yang tidak terpakai (`src/App.css`, `src/assets/hero.png`, `src/assets/react.svg`, `src/assets/vite.svg`, `public/icons.svg`).
+None.
