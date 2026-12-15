@@ -4,6 +4,7 @@ import { getSymbolBaseTick } from "../core/BinanceStream";
 import {
   DEFAULT_ABSORPTION_SETTINGS,
   DEFAULT_BIG_TRADES_SETTINGS,
+  DEFAULT_DELTA_EXHAUSTION_SETTINGS,
   DEFAULT_DELTA_SETTINGS,
   DEFAULT_FOOTPRINT_SETTINGS,
   DEFAULT_FOOTPRINT_TABLE_SETTINGS,
@@ -276,6 +277,11 @@ export const IndicatorSettingsModal: React.FC = () => {
   const liquidations: LiquidationsSettings = {
     ...DEFAULT_LIQUIDATIONS_SETTINGS,
     ...(activeInstance.liquidations ?? {}),
+  };
+
+  const deltaExhaustion = {
+    ...DEFAULT_DELTA_EXHAUSTION_SETTINGS,
+    ...(activeInstance.deltaExhaustion ?? {}),
   };
 
   const normalizedFpMode: FootprintDisplayMode =
@@ -2954,6 +2960,214 @@ export const IndicatorSettingsModal: React.FC = () => {
                   }
                   accentColor={theme.uiAccent}
                 />
+              </div>
+            </>
+          )}
+          {activeInstance.id === "delta_exhaustion" && (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Enable Delta Divergence</span>
+                <ToggleSwitch
+                  checked={deltaExhaustion.enableDivergence}
+                  onChange={(enableDivergence) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      deltaExhaustion: { enableDivergence },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Enable Aggressive Exhaustion
+                </span>
+                <ToggleSwitch
+                  checked={deltaExhaustion.enableExhaustion}
+                  onChange={(enableExhaustion) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      deltaExhaustion: { enableExhaustion },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Swing Lookback (Bars)</span>
+                <NumericInput
+                  value={deltaExhaustion.swingLookback}
+                  min={2}
+                  max={50}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      deltaExhaustion: { swingLookback: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Min Divergence Delta (%)</span>
+                <NumericInput
+                  value={deltaExhaustion.minDeltaPct}
+                  min={1}
+                  max={100}
+                  step="0.5"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      deltaExhaustion: { minDeltaPct: val },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Exhaustion Wick Zone (%)</span>
+                <NumericInput
+                  value={deltaExhaustion.exhaustionZonePct}
+                  min={5}
+                  max={80}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      deltaExhaustion: { exhaustionZonePct: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Max Tip Volume Ratio</span>
+                <NumericInput
+                  value={deltaExhaustion.maxTipVolumeRatio}
+                  min={0.05}
+                  max={1}
+                  step="0.05"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      deltaExhaustion: { maxTipVolumeRatio: val },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Bullish / Bearish colors</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-zinc-400">Bull</span>
+                  <TvColorPicker
+                    value={deltaExhaustion.bullishColor}
+                    onChange={(bullishColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        deltaExhaustion: { bullishColor },
+                      })
+                    }
+                  />
+                  <span className="text-[10px] text-zinc-400">Bear</span>
+                  <TvColorPicker
+                    value={deltaExhaustion.bearishColor}
+                    onChange={(bearishColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        deltaExhaustion: { bearishColor },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Triangle Marker Size (px)</span>
+                <NumericInput
+                  value={deltaExhaustion.markerSize}
+                  min={3}
+                  max={18}
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      deltaExhaustion: { markerSize: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">
+                  Show Tag Labels (DIV / EXH)
+                </span>
+                <ToggleSwitch
+                  checked={deltaExhaustion.showLabels}
+                  onChange={(showLabels) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      deltaExhaustion: { showLabels },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Hover Detail Tooltip</span>
+                <ToggleSwitch
+                  checked={deltaExhaustion.showTooltip ?? true}
+                  onChange={(showTooltip) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      deltaExhaustion: { showTooltip },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Dot-matrix / ASCII render
+                  </span>
+                  <ToggleSwitch
+                    checked={Boolean(deltaExhaustion.asciiRender)}
+                    onChange={(asciiRender) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        deltaExhaustion: { asciiRender },
+                      })
+                    }
+                    accentColor={theme.uiAccent}
+                  />
+                </div>
+                {deltaExhaustion.asciiRender && (
+                  <div className="flex items-center justify-between border-l border-zinc-800 pl-3">
+                    <span className="text-xs text-zinc-400">
+                      Ordered dither fade
+                    </span>
+                    <ToggleSwitch
+                      checked={deltaExhaustion.asciiDither ?? true}
+                      onChange={(asciiDither) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          deltaExhaustion: { asciiDither },
+                        })
+                      }
+                      accentColor={theme.uiAccent}
+                    />
+                  </div>
+                )}
               </div>
             </>
           )}

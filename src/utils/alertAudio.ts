@@ -1,6 +1,7 @@
 let sharedAudioCtx: AudioContext | null = null;
+let unlockListenersAttached = false;
 
-function getAudioContext(): AudioContext | null {
+function ensureAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
   const AudioCtx =
     window.AudioContext ||
@@ -10,16 +11,52 @@ function getAudioContext(): AudioContext | null {
   if (!sharedAudioCtx) {
     sharedAudioCtx = new AudioCtx();
   }
-  if (sharedAudioCtx.state === "suspended") {
-    void sharedAudioCtx.resume();
-  }
   return sharedAudioCtx;
 }
 
-export function playPriceAlertBeep(): void {
-  const ctx = getAudioContext();
+export function unlockAlertAudio(): void {
+  const ctx = ensureAudioContext();
   if (!ctx) return;
 
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
+  }
+
+  if (
+    ctx.state === "running" &&
+    unlockListenersAttached &&
+    typeof window !== "undefined"
+  ) {
+    window.removeEventListener("pointerdown", unlockAlertAudio, true);
+    window.removeEventListener("keydown", unlockAlertAudio, true);
+    window.removeEventListener("touchstart", unlockAlertAudio, true);
+    unlockListenersAttached = false;
+  }
+}
+
+if (typeof window !== "undefined" && !unlockListenersAttached) {
+  unlockListenersAttached = true;
+  window.addEventListener("pointerdown", unlockAlertAudio, true);
+  window.addEventListener("keydown", unlockAlertAudio, true);
+  window.addEventListener("touchstart", unlockAlertAudio, true);
+}
+
+export function playPriceAlertBeep(): void {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+
+  if (ctx.state === "suspended") {
+    void ctx
+      .resume()
+      .then(() => triggerBeepNotes(ctx))
+      .catch(() => {});
+    return;
+  }
+
+  triggerBeepNotes(ctx);
+}
+
+function triggerBeepNotes(ctx: AudioContext): void {
   const now = ctx.currentTime;
   const notes = [880, 1174.66]; // A5 -> D6 soft terminal chime
 

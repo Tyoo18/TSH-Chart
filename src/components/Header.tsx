@@ -1,10 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ALL_INDICATOR_CATALOG,
-  getBuiltInIndicatorPresets,
   useTerminalStore,
 } from "../store/useTerminalStore";
-import type { IndicatorCategory, SnapshotAction, SnapshotMode, Timeframe } from "../types/market";
+import type {
+  IndicatorCategory,
+  SnapshotAction,
+  SnapshotMode,
+  Timeframe,
+} from "../types/market";
 import { TerminalIcon } from "./AsciiIcons";
 import { SymbolSearchModal } from "./SymbolSearchModal";
 
@@ -610,10 +614,7 @@ export const Header: React.FC = () => {
                     )}
 
                     <div className="flex flex-wrap gap-1">
-                      {[
-                        ...getBuiltInIndicatorPresets(symbol),
-                        ...indicatorPresets,
-                      ].map((preset) => {
+                      {indicatorPresets.map((preset) => {
                         const justApplied = appliedPresetId === preset.id;
                         return (
                           <div
@@ -968,7 +969,9 @@ export const Header: React.FC = () => {
               className="flex h-full w-7 cursor-pointer items-center justify-center border-l transition-colors hover:bg-zinc-500/10 sm:w-9"
               style={{
                 borderColor: theme.uiBorder,
-                backgroundColor: snapshotMenuOpen ? theme.uiSubtle : "transparent",
+                backgroundColor: snapshotMenuOpen
+                  ? theme.uiSubtle
+                  : "transparent",
                 color: snapshotMenuOpen
                   ? theme.uiTextPrimary
                   : theme.uiTextSecondary,

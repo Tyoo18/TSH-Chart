@@ -31,6 +31,8 @@ export type SnapshotAction = "download" | "clipboard";
 
 export type FootprintPosition = "right" | "overlay" | "left";
 
+export type AlertTriggerMode = "once" | "repeat";
+
 export type FootprintDisplayMode =
   | "split_bid_ask"
   | "bid_ask_profile"
@@ -197,6 +199,7 @@ export interface PriceAlert {
   symbol: PairSymbol;
   price: number;
   note?: string;
+  triggerMode?: AlertTriggerMode;
   triggered: boolean;
   createdAt: number;
   triggeredAt?: number;

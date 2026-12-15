@@ -1348,7 +1348,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     // ============================================================
     // Blok A.1 — Ref baris alert (untuk update DOM posisi saat pan/zoom)
     // ============================================================
-    const alertRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+    const selectedAlertId = useTerminalStore((s) => s.selectedAlertId);
+    const [editingAlertId, setEditingAlertId] = useState<string | null>(null);
+    const [editingAlertDraft, setEditingAlertDraft] = useState<string>("");
+    const repeatAlertCooldownRef = useRef(new Map<string, number>());
+    const alertRowRefs = useRef(new Map<string, HTMLDivElement>());
     const priceAlertsRef = useRef<PriceAlert[]>(priceAlerts);
     priceAlertsRef.current = priceAlerts;
 
@@ -2141,6 +2145,32 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           return;
         }
 
+        if (state.activeTool === "cursor" && !state.isAlertMode) {
+          const symAlerts = state.priceAlertsBySymbol[state.symbol] ?? [];
+          let hitAlertId: string | null = null;
+          let minDeltaY = 7; // toleransi klik 6px di sekitar garis alert
+          for (const alt of symAlerts) {
+            const altY = candleSeries.priceToCoordinate(alt.price);
+            if (altY === null || altY === undefined) continue;
+            const dy = Math.abs(cssY - altY);
+            if (dy <= minDeltaY) {
+              minDeltaY = dy;
+              hitAlertId = alt.id;
+            }
+          }
+          if (hitAlertId) {
+            state.setSelectedAlertId(hitAlertId);
+            draggingAlertIdRef.current = hitAlertId;
+            chartRef.current?.applyOptions({
+              handleScroll: { pressedMouseMove: false },
+            });
+            return;
+          }
+          if (state.selectedAlertId) {
+            state.setSelectedAlertId(null);
+          }
+        }
+
         // Mode menggambar tool aktif
         if (state.activeTool !== "cursor" && point) {
           setChartPanEnabled(false);
@@ -2494,6 +2524,13 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             state.selectDrawing(null);
             drawingDirtyRef.current = true;
           }
+        } else if (
+          (e.key === "Delete" || e.key === "Backspace") &&
+          state.selectedAlertId
+        ) {
+          e.preventDefault();
+          state.removePriceAlert(state.symbol, state.selectedAlertId);
+          setEditingAlertId(null);
         } else if (
           (e.key === "Delete" || e.key === "Backspace") &&
           state.selectedDrawingId
@@ -3192,15 +3229,27 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
             const storeState = useTerminalStore.getState();
             const symAlerts =
               storeState.priceAlertsBySymbol[storeState.symbol] ?? [];
+            const nowMs = Date.now();
             for (const alert of symAlerts) {
-              if (alert.triggered) continue;
+              const isRepeat = (alert.triggerMode ?? "once") === "repeat";
+              if (!isRepeat && alert.triggered) continue;
+              if (isRepeat) {
+                const lastFired =
+                  repeatAlertCooldownRef.current.get(alert.id) ?? 0;
+                if (nowMs - lastFired < 1500) continue;
+              }
+
               const crossedUp =
                 prevPrice < alert.price && currPrice >= alert.price;
               const crossedDown =
                 prevPrice > alert.price && currPrice <= alert.price;
-              const touchedExact = currPrice === alert.price;
+              const touchedExact =
+                currPrice === alert.price && prevPrice !== alert.price;
 
               if (crossedUp || crossedDown || touchedExact) {
+                if (isRepeat) {
+                  repeatAlertCooldownRef.current.set(alert.id, nowMs);
+                }
                 storeState.markPriceAlertTriggered(storeState.symbol, alert.id);
                 playPriceAlertBeep();
                 setAlertToast({
@@ -3650,6 +3699,25 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                 0,
                 Math.min(8, Math.round(-Math.log10(tickSize || 0.01))),
               );
+              const isSelected = selectedAlertId === alert.id;
+              const isRepeat = (alert.triggerMode ?? "once") === "repeat";
+              const isEditing = editingAlertId === alert.id;
+
+              const commitPriceEdit = () => {
+                const parsed = Number(
+                  editingAlertDraft.replace(/,/g, "").trim(),
+                );
+                if (Number.isFinite(parsed) && parsed > 0) {
+                  useTerminalStore
+                    .getState()
+                    .updatePriceAlertPrice(
+                      useTerminalStore.getState().symbol,
+                      alert.id,
+                      parsed,
+                    );
+                }
+                setEditingAlertId(null);
+              };
 
               return (
                 <div
@@ -3675,37 +3743,104 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                   className="absolute right-19.5 left-0 will-change-transform"
                 >
                   <div
-                    className={`w-full border-t border-dashed ${
-                      alert.triggered
+                    className={`w-full border-t ${
+                      isSelected ? "border-solid" : "border-dashed"
+                    } ${
+                      alert.triggered && !isRepeat
                         ? "border-zinc-500/70"
-                        : "border-amber-400/85"
+                        : isSelected
+                          ? "border-amber-300"
+                          : "border-amber-400/85"
                     }`}
                   />
                   <div
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      draggingAlertIdRef.current = alert.id;
-                      chartRef.current?.applyOptions({
-                        handleScroll: { pressedMouseMove: false },
-                      });
+                      useTerminalStore.getState().setSelectedAlertId(alert.id);
+                      if (!isEditing) {
+                        draggingAlertIdRef.current = alert.id;
+                        chartRef.current?.applyOptions({
+                          handleScroll: { pressedMouseMove: false },
+                        });
+                      }
                     }}
                     style={{
                       backgroundColor: theme.uiElevated,
-                      borderColor: alert.triggered ? theme.uiBorder : "#f59e0b",
+                      borderColor: isSelected
+                        ? "#fbbf24"
+                        : alert.triggered && !isRepeat
+                          ? theme.uiBorder
+                          : "#f59e0b",
                     }}
-                    className="pointer-events-auto absolute top-1/2 right-2 flex -translate-y-1/2 cursor-ns-resize items-center gap-1.5 rounded border px-1.5 py-0.5 font-mono text-[10px] shadow"
+                    className={`pointer-events-auto absolute top-1/2 right-2 flex -translate-y-1/2 cursor-ns-resize items-center gap-1.5 rounded border px-1.5 py-0.5 font-mono text-[10px] shadow ${
+                      isSelected ? "ring-1 ring-amber-400/60" : ""
+                    }`}
                   >
-                    <span
-                      className={
-                        alert.triggered ? "text-zinc-400" : "text-amber-300"
-                      }
-                    >
-                      {alert.triggered ? "Triggered" : "Alert"}{" "}
-                      {alert.price.toFixed(decimals)}
-                    </span>
-                    {alert.triggered && (
+                    {isEditing ? (
+                      <input
+                        type="text"
+                        autoFocus
+                        value={editingAlertDraft}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onChange={(e) => setEditingAlertDraft(e.target.value)}
+                        onBlur={commitPriceEdit}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter") commitPriceEdit();
+                          if (e.key === "Escape") setEditingAlertId(null);
+                        }}
+                        className="w-20 rounded border border-amber-400/70 bg-black/40 px-1 py-0 font-mono text-[10px] text-amber-200 outline-none"
+                      />
+                    ) : (
                       <button
                         type="button"
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setEditingAlertId(alert.id);
+                          setEditingAlertDraft(alert.price.toFixed(decimals));
+                        }}
+                        title="Drag to move · Double-click to edit price"
+                        className={`cursor-text text-left ${
+                          alert.triggered && !isRepeat
+                            ? "text-zinc-400"
+                            : "text-amber-300"
+                        }`}
+                      >
+                        {alert.triggered && !isRepeat ? "Triggered" : "Alert"}{" "}
+                        {alert.price.toFixed(decimals)}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        useTerminalStore
+                          .getState()
+                          .togglePriceAlertTriggerMode(
+                            useTerminalStore.getState().symbol,
+                            alert.id,
+                          );
+                      }}
+                      title={
+                        isRepeat
+                          ? "Trigger mode: Repeat (click for Once)"
+                          : "Trigger mode: Once (click for Repeat)"
+                      }
+                      className={`rounded px-1 text-[9px] ${
+                        isRepeat
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {isRepeat ? "∞" : "1x"}
+                    </button>
+
+                    {alert.triggered && !isRepeat && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           useTerminalStore
@@ -3721,8 +3856,10 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                         ↺
                       </button>
                     )}
+
                     <button
                       type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         useTerminalStore
@@ -3732,7 +3869,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                             alert.id,
                           );
                       }}
-                      title="Remove alert"
+                      title="Remove alert (Delete)"
                       className="text-zinc-400 hover:text-rose-400"
                     >
                       ×

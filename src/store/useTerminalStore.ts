@@ -871,12 +871,6 @@ function createDefaultInstance(
   };
 }
 
-export function getBuiltInIndicatorPresets(
-  _symbol?: string,
-): IndicatorPreset[] {
-  return [];
-}
-
 // Default kosong (Indicators 0) saat pertama kali buka chart bersih
 const DEFAULT_ACTIVE_INDICATORS: IndicatorInstance[] = [];
 
@@ -976,6 +970,7 @@ interface TerminalState {
 
   // Phase 4B: Price Alerts
   isAlertMode: boolean;
+  selectedAlertId: string | null;
   priceAlertsBySymbol: Record<string, PriceAlert[]>;
 
   // Phase 4C: Workspace Snapshot & Indicator Presets
@@ -1072,8 +1067,10 @@ interface TerminalState {
   // Price Alert Actions
   setAlertMode: (enabled: boolean) => void;
   toggleAlertMode: () => void;
+  setSelectedAlertId: (id: string | null) => void;
   addPriceAlert: (symbol: string, price: number, note?: string) => PriceAlert;
   updatePriceAlertPrice: (symbol: string, id: string, price: number) => void;
+  togglePriceAlertTriggerMode: (rawSym: string, id: string) => void;
   markPriceAlertTriggered: (symbol: string, id: string) => void;
   resetPriceAlert: (symbol: string, id: string) => void;
   removePriceAlert: (symbol: string, id: string) => void;
@@ -1346,6 +1343,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   ),
   drawingHistoryBySymbol: {},
   isAlertMode: false,
+  selectedAlertId: null,
   priceAlertsBySymbol: loadJson<Record<string, PriceAlert[]>>(
     PRICE_ALERTS_STORAGE_KEY,
     {},
@@ -1944,11 +1942,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
 
   applyIndicatorPreset: (presetId) =>
     set((s) => {
-      const allPresets = [
-        ...getBuiltInIndicatorPresets(s.symbol),
-        ...s.indicatorPresets,
-      ];
-      const target = allPresets.find((p) => p.id === presetId);
+      const target = s.indicatorPresets.find((p) => p.id === presetId);
       if (!target) return s;
 
       const pairTick = s.tickSizeBySymbol[s.symbol];
@@ -2229,8 +2223,11 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     set((s) => ({ hideAllDrawings: !s.hideAllDrawings })),
   toggleLockAllDrawings: () =>
     set((s) => ({ lockAllDrawings: !s.lockAllDrawings })),
-  selectDrawing: (selectedDrawingId) => set({ selectedDrawingId }),
-
+  selectDrawing: (selectedDrawingId) =>
+    set((s) => ({
+      selectedDrawingId,
+      selectedAlertId: selectedDrawingId ? null : s.selectedAlertId,
+    })),
   pushDrawingSnapshot: (rawSym) =>
     set((s) => {
       const sym = rawSym.toUpperCase();
@@ -2474,6 +2471,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     set((s) => ({
       isAlertMode,
       activeTool: isAlertMode ? "cursor" : s.activeTool,
+      selectedAlertId: isAlertMode ? null : s.selectedAlertId,
     })),
 
   toggleAlertMode: () =>
@@ -2482,8 +2480,15 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       return {
         isAlertMode: next,
         activeTool: next ? "cursor" : s.activeTool,
+        selectedAlertId: next ? null : s.selectedAlertId,
       };
     }),
+
+  setSelectedAlertId: (id) =>
+    set((s) => ({
+      selectedAlertId: id,
+      selectedDrawingId: id ? null : s.selectedDrawingId,
+    })),
 
   addPriceAlert: (rawSym, price, note) => {
     const sym = rawSym.toUpperCase();
@@ -2492,6 +2497,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       symbol: sym,
       price,
       note,
+      triggerMode: "once",
       triggered: false,
       createdAt: Date.now(),
     };
@@ -2505,6 +2511,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       return {
         priceAlertsBySymbol: nextBySym,
         isAlertMode: false,
+        selectedAlertId: alert.id,
+        selectedDrawingId: null,
       };
     });
     return alert;
@@ -2526,15 +2534,42 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       return { priceAlertsBySymbol: nextBySym };
     }),
 
+  togglePriceAlertTriggerMode: (rawSym, id) =>
+    set((s) => {
+      const sym = rawSym.toUpperCase();
+      const existing = s.priceAlertsBySymbol[sym] ?? [];
+      const nextBySym = {
+        ...s.priceAlertsBySymbol,
+        [sym]: existing.map((a) => {
+          if (a.id !== id) return a;
+          const nextMode: "once" | "repeat" =
+            (a.triggerMode ?? "once") === "once" ? "repeat" : "once";
+          return {
+            ...a,
+            triggerMode: nextMode,
+            triggered: nextMode === "repeat" ? false : a.triggered,
+          };
+        }),
+      };
+      saveJson(PRICE_ALERTS_STORAGE_KEY, nextBySym);
+      return { priceAlertsBySymbol: nextBySym };
+    }),
+
   markPriceAlertTriggered: (rawSym, id) =>
     set((s) => {
       const sym = rawSym.toUpperCase();
       const existing = s.priceAlertsBySymbol[sym] ?? [];
       const nextBySym = {
         ...s.priceAlertsBySymbol,
-        [sym]: existing.map((a) =>
-          a.id === id ? { ...a, triggered: true, triggeredAt: Date.now() } : a,
-        ),
+        [sym]: existing.map((a) => {
+          if (a.id !== id) return a;
+          const isRepeat = (a.triggerMode ?? "once") === "repeat";
+          return {
+            ...a,
+            triggered: !isRepeat,
+            triggeredAt: Date.now(),
+          };
+        }),
       };
       saveJson(PRICE_ALERTS_STORAGE_KEY, nextBySym);
       return { priceAlertsBySymbol: nextBySym };
@@ -2563,7 +2598,10 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         [sym]: existing.filter((a) => a.id !== id),
       };
       saveJson(PRICE_ALERTS_STORAGE_KEY, nextBySym);
-      return { priceAlertsBySymbol: nextBySym };
+      return {
+        priceAlertsBySymbol: nextBySym,
+        selectedAlertId: s.selectedAlertId === id ? null : s.selectedAlertId,
+      };
     }),
 
   clearPriceAlertsForSymbol: (rawSym) =>
@@ -2574,6 +2612,9 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         [sym]: [],
       };
       saveJson(PRICE_ALERTS_STORAGE_KEY, nextBySym);
-      return { priceAlertsBySymbol: nextBySym };
+      return {
+        priceAlertsBySymbol: nextBySym,
+        selectedAlertId: null,
+      };
     }),
 }));
