@@ -29,7 +29,10 @@ import type {
   Timeframe,
   VolumeProfileDisplayMode,
 } from "../types/market";
-import { drawDotMatrixHorizontalBar } from "../utils/asciiCanvas";
+import {
+  drawDotMatrixHorizontalBar,
+  type DotMatrixDitherOptions,
+} from "../utils/asciiCanvas";
 
 type CanvasTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -975,6 +978,41 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
       const inVa =
         bin.price >= profile.valPrice && bin.price <= profile.vahBinPrice;
 
+      // ============================================================
+      // Dithering VP (FRVP/AVP) — diintegrasikan dari FRVP.txt
+      // ============================================================
+      const rowPhaseY = Math.round(yTop / Math.max(1, rowH));
+      const dotStepX = Math.max(3, Math.round(4 * hRatio));
+      const volNorm =
+        profile.maxTotalVol > 0
+          ? Math.min(1, bin.totalVol / profile.maxTotalVol)
+          : 0;
+      const isCoreNode = volNorm >= 0.85;
+      const vpDensity = isCoreNode
+        ? 1
+        : inVa
+          ? 0.78 + 0.22 * volNorm
+          : 0.42 + 0.26 * volNorm;
+      const vpMinDensity = isCoreNode ? 0.22 : inVa ? 0.14 : 0.04;
+      const vpCurve = isCoreNode ? 1.35 : inVa ? 1.2 : 1.0;
+
+      const buildVpDither = (
+        growLeft: boolean,
+        densityOverride = vpDensity,
+        phaseX = 0,
+        minD = vpMinDensity,
+        maxD = 1,
+      ): DotMatrixDitherOptions => ({
+        density: densityOverride,
+        fade: growLeft ? "right-to-left" : "left-to-right",
+        minDensity: minD,
+        maxDensity: maxD,
+        curve: vpCurve,
+        matrixSize: 8,
+        phaseX,
+        phaseY: rowPhaseY,
+      });
+
       if (mode === "volume") {
         const ratio =
           profile.maxTotalVol > 0 ? bin.totalVol / profile.maxTotalVol : 0;
@@ -985,6 +1023,12 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
           if (splitUpDown) {
             const upW = barW * (bin.buyVol / bin.totalVol);
             const downW = Math.max(0, barW - upW);
+            const innerRatio = barW > 0 ? upW / barW : 0;
+            const splitDensity =
+              vpMinDensity +
+              (1 - vpMinDensity) *
+                Math.pow(Math.max(0, 1 - innerRatio), vpCurve);
+
             if (upW > 0) {
               const c = hexToRgba(inVa ? vaUpCol : upVolCol, alpha);
               if (isAsciiVp) {
@@ -998,6 +1042,7 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
                   vRatio,
                   c,
                   false,
+                  buildVpDither(false, vpDensity, 0, splitDensity, 1),
                 );
               } else {
                 ctx.fillStyle = c;
@@ -1017,6 +1062,13 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
                   vRatio,
                   c,
                   false,
+                  buildVpDither(
+                    false,
+                    vpDensity,
+                    Math.round(upW / dotStepX),
+                    vpMinDensity,
+                    splitDensity,
+                  ),
                 );
               } else {
                 ctx.fillStyle = c;
@@ -1036,6 +1088,7 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
                 vRatio,
                 c,
                 false,
+                buildVpDither(false),
               );
             } else {
               ctx.fillStyle = c;
@@ -1049,10 +1102,8 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             ? Math.abs(bin.delta) / profile.maxAbsDelta
             : 0;
         if (deltaRatio >= 0.015) {
-          const barW = Math.max(
-            2 * hRatio,
-            maxProfileW * Math.pow(deltaRatio, 0.7),
-          );
+          const curvedRatio = Math.pow(deltaRatio, 0.7);
+          const barW = Math.max(2 * hRatio, maxProfileW * curvedRatio);
           const c = hexToRgba(
             bin.delta >= 0 ? askDeltaCol : bidDeltaCol,
             Math.min(0.95, fillAlpha + 0.14),
@@ -1068,6 +1119,7 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
               vRatio,
               c,
               false,
+              buildVpDither(false, 0.52 + 0.48 * curvedRatio),
             );
           } else {
             ctx.fillStyle = c;
@@ -1101,6 +1153,7 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
               vRatio,
               c,
               true,
+              buildVpDither(true, 0.48 + 0.52 * sellRatio),
             );
           } else {
             ctx.fillStyle = c;
@@ -1120,6 +1173,7 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
               vRatio,
               c,
               false,
+              buildVpDither(false, 0.48 + 0.52 * buyRatio),
             );
           } else {
             ctx.fillStyle = c;
@@ -1133,10 +1187,8 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             ? Math.abs(bin.delta) / profile.maxAbsDelta
             : 0;
         if (deltaRatio >= 0.015) {
-          const deltaW = Math.max(
-            2 * hRatio,
-            deltaMaxW * Math.pow(deltaRatio, 0.7),
-          );
+          const curvedRatio = Math.pow(deltaRatio, 0.7);
+          const deltaW = Math.max(2 * hRatio, deltaMaxW * curvedRatio);
           const c = hexToRgba(
             bin.delta >= 0 ? askDeltaCol : bidDeltaCol,
             Math.min(0.95, fillAlpha + 0.14),
@@ -1152,6 +1204,7 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
               vRatio,
               c,
               true,
+              buildVpDither(true, 0.52 + 0.48 * curvedRatio),
             );
           } else {
             ctx.fillStyle = c;
@@ -1176,6 +1229,7 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             vRatio,
             volColResolved,
             false,
+            buildVpDither(false),
           );
         } else {
           ctx.fillStyle = volColResolved;

@@ -168,7 +168,7 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
 
     const totalAskQty = asks.reduce((acc, l) => acc + l.qty, 0);
     const totalBidQty = bids.reduce((acc, l) => acc + l.qty, 0);
-    const totalBookQty = totalAskQty + totalBidQty;
+    const totalBookQty = totalAskQty + totalAskQty;
     const bidRatioPct =
       totalBookQty > 0 ? (totalBidQty / totalBookQty) * 100 : 50;
     const filledAsciiSegments = Math.max(
@@ -344,7 +344,7 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
               </div>
             )}
 
-            {/* BID / ASK METER (Segmented ASCII saat asciiUiEnabled aktif) */}
+            {/* BID / ASK METER (Bayer dithered dot-matrix saat asciiUiEnabled aktif) */}
             <div
               className="shrink-0 border-b px-3 py-1.5"
               style={{ borderColor: theme.uiBorder }}
@@ -359,20 +359,35 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
               </div>
 
               {asciiUiEnabled ? (
-                <div
-                  className="flex items-center justify-between font-mono text-[11px] leading-none tracking-tighter"
-                  style={{ color: theme.uiTextMuted }}
-                >
-                  <span>[</span>
-                  <span className="flex-1 text-center">
-                    <span style={{ color: theme.upColor }}>
-                      {"■".repeat(filledAsciiSegments)}
-                    </span>
-                    <span style={{ color: theme.downColor }}>
-                      {"□".repeat(ASCII_METER_SEGMENTS - filledAsciiSegments)}
-                    </span>
-                  </span>
-                  <span>]</span>
+                <div className="grid grid-cols-24 gap-0.5 py-0.5">
+                  {Array.from({ length: 48 }, (_, idx) => {
+                    const row = Math.floor(idx / 24);
+                    const col = idx % 24;
+                    const splitCol = Math.round((bidRatioPct / 100) * 24);
+                    const isBid = col < splitCol;
+                    const distFromSplit = isBid
+                      ? splitCol - col
+                      : col - splitCol + 1;
+                    const maxSpan = isBid
+                      ? Math.max(1, splitCol)
+                      : Math.max(1, 24 - splitCol);
+                    const edgeFactor = distFromSplit / maxSpan;
+                    const threshold = (((col % 2) * 2 + (row % 2) * 3) % 4) / 4;
+                    const lit = 0.25 + 0.75 * edgeFactor > threshold;
+
+                    return (
+                      <span
+                        key={idx}
+                        className="h-[2.5px] w-full"
+                        style={{
+                          backgroundColor: isBid
+                            ? theme.upColor
+                            : theme.downColor,
+                          opacity: lit ? 0.92 : 0.14,
+                        }}
+                      />
+                    );
+                  })}
                 </div>
               ) : (
                 <div
@@ -567,7 +582,8 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
         {showTapePanel && (
           <div
             data-tsh-tape-panel
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
             <div
               className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3"
               style={{ borderColor: theme.uiBorder }}

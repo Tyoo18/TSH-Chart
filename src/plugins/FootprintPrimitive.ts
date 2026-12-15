@@ -28,7 +28,9 @@ import {
   drawDotMatrixDiamond,
   drawDotMatrixHorizontalBar,
   drawDotMatrixSquare,
+  drawDotMatrixTriangle,
   drawDotMatrixVerticalBar,
+  type DotMatrixDitherOptions,
 } from "../utils/asciiCanvas";
 import type {
   AbsorptionEvent,
@@ -370,28 +372,6 @@ function drawTriangleMarker(
   ctx.lineWidth = 1;
   ctx.strokeStyle = stroke;
   ctx.stroke();
-}
-
-function drawDotMatrixTriangle(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  size: number,
-  pointingUp: boolean,
-  color: string,
-): void {
-  const rows = Math.max(3, Math.round(size * 0.85));
-  const step = Math.max(1.5, (size * 1.7) / rows);
-  ctx.fillStyle = color;
-  for (let r = 0; r < rows; r++) {
-    const cols = r + 1;
-    const y = pointingUp ? cy - size + r * step : cy + size - r * step;
-    const rowWidth = (cols - 1) * step;
-    for (let c = 0; c < cols; c++) {
-      const x = cx - rowWidth / 2 + c * step;
-      ctx.fillRect(Math.round(x - 0.75), Math.round(y - 0.75), 1.5, 1.5);
-    }
-  }
 }
 
 function drawDiamond(
@@ -1046,13 +1026,60 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   0.12,
                   baseRowAlpha * (0.35 + 0.65 * Math.pow(deltaIntensity, 0.68)),
                 );
-                const nodeColor = hvnSet?.has(bin.price)
+                const isHvn = Boolean(hvnSet?.has(bin.price));
+                const isLvn = Boolean(lvnSet?.has(bin.price));
+                const nodeColor = isHvn
                   ? (vp.hvnColor ?? "#22c55e")
-                  : lvnSet?.has(bin.price)
+                  : isLvn
                     ? (vp.lvnColor ?? "#ef4444")
                     : null;
 
                 const isAsciiVp = Boolean(vp.asciiRender);
+                const rowPhaseY = Math.round(yTop / Math.max(1, rowH));
+                const dotStepX = Math.max(3, Math.round(4 * hRatio));
+                const volNorm =
+                  sess.maxTotalVol > 0
+                    ? Math.min(1, bin.totalVol / sess.maxTotalVol)
+                    : 0;
+                const isCoreNode = isHvn || volNorm >= 0.85;
+                const vpDensity = isCoreNode
+                  ? 1
+                  : inVa
+                    ? 0.78 + 0.22 * volNorm
+                    : isLvn
+                      ? 0.36 + 0.2 * volNorm
+                      : 0.44 + 0.26 * volNorm;
+                const vpMinDensity = isCoreNode
+                  ? 0.22
+                  : inVa
+                    ? 0.12
+                    : isLvn
+                      ? 0.03
+                      : 0.04;
+                const vpCurve = isCoreNode
+                  ? 1.35
+                  : inVa
+                    ? 1.15
+                    : isLvn
+                      ? 0.9
+                      : 1.0;
+
+                const buildVpDither = (
+                  growLeft: boolean,
+                  densityOverride = vpDensity,
+                  phaseX = 0,
+                  minD = vpMinDensity,
+                  maxD = 1,
+                ): DotMatrixDitherOptions => ({
+                  density: densityOverride,
+                  fade: growLeft ? "right-to-left" : "left-to-right",
+                  minDensity: minD,
+                  maxDensity: maxD,
+                  curve: vpCurve,
+                  matrixSize: 8,
+                  phaseX,
+                  phaseY: rowPhaseY,
+                });
 
                 if (vp.displayMode === "volume") {
                   const ratio =
@@ -1078,6 +1105,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                         vRatio,
                         col,
                         isRightAligned,
+                        buildVpDither(isRightAligned),
                       );
                     } else {
                       ctx.fillStyle = col;
@@ -1094,6 +1122,12 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                       ? (vp.vaDownColor ?? vp.downVolumeColor ?? "#ff5252")
                       : (vp.downVolumeColor ?? "#ef5350");
 
+                    const innerRatio = barW > 0 ? upW / barW : 0;
+                    const splitDensity =
+                      vpMinDensity +
+                      (1 - vpMinDensity) *
+                        Math.pow(Math.max(0, 1 - innerRatio), vpCurve);
+
                     if (isRightAligned) {
                       if (downW > 0) {
                         const c = hexToRgba(downCol, baseRowAlpha);
@@ -1108,6 +1142,13 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                             vRatio,
                             c,
                             true,
+                            buildVpDither(
+                              true,
+                              vpDensity,
+                              Math.round(upW / dotStepX),
+                              vpMinDensity,
+                              splitDensity,
+                            ),
                           );
                         } else {
                           ctx.fillStyle = c;
@@ -1127,6 +1168,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                             vRatio,
                             c,
                             true,
+                            buildVpDither(true, vpDensity, 0, splitDensity, 1),
                           );
                         } else {
                           ctx.fillStyle = c;
@@ -1147,6 +1189,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                             vRatio,
                             c,
                             false,
+                            buildVpDither(false, vpDensity, 0, splitDensity, 1),
                           );
                         } else {
                           ctx.fillStyle = c;
@@ -1166,6 +1209,13 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                             vRatio,
                             c,
                             false,
+                            buildVpDither(
+                              false,
+                              vpDensity,
+                              Math.round(upW / dotStepX),
+                              vpMinDensity,
+                              splitDensity,
+                            ),
                           );
                         } else {
                           ctx.fillStyle = c;
@@ -1189,6 +1239,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                         vRatio,
                         c,
                         isRightAligned,
+                        buildVpDither(isRightAligned),
                       );
                     } else {
                       ctx.fillStyle = c;
@@ -1232,6 +1283,10 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                         vRatio,
                         c,
                         isRightAligned,
+                        buildVpDither(
+                          isRightAligned,
+                          0.52 + 0.48 * curvedRatio,
+                        ),
                       );
                     } else {
                       ctx.fillStyle = c;
@@ -1273,6 +1328,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                         vRatio,
                         c,
                         true,
+                        buildVpDither(true, 0.48 + 0.52 * sellRatio),
                       );
                     } else {
                       ctx.fillStyle = c;
@@ -1292,6 +1348,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                         vRatio,
                         c,
                         false,
+                        buildVpDither(false, 0.48 + 0.52 * buyRatio),
                       );
                     } else {
                       ctx.fillStyle = c;
@@ -1340,6 +1397,10 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                           vRatio,
                           deltaCol,
                           !isRightAligned,
+                          buildVpDither(
+                            !isRightAligned,
+                            0.52 + 0.48 * curvedRatio,
+                          ),
                         );
                       } else {
                         ctx.fillStyle = deltaCol;
@@ -1376,6 +1437,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                       vRatio,
                       volCol,
                       isRightAligned,
+                      buildVpDither(isRightAligned),
                     );
                   } else {
                     ctx.fillStyle = volCol;
@@ -1836,6 +1898,20 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
           );
           const bodyW = candleCssW * hRatio;
 
+          const getCandleWeight = (c: (typeof candles)[number]): number => {
+            const vol = (c as { volume?: number }).volume;
+            if (typeof vol === "number" && vol > 0) return vol;
+            return Math.abs(c.delta) > 0
+              ? Math.abs(c.delta)
+              : Math.abs(c.close - c.open);
+          };
+
+          let maxVisibleWeight = 0;
+          for (let i = startIdx; i <= endIdx; i++) {
+            const w = getCandleWeight(candles[i]);
+            if (w > maxVisibleWeight) maxVisibleWeight = w;
+          }
+
           for (let i = startIdx; i <= endIdx; i++) {
             const candle = candles[i];
             const xCoord = timeScale.timeToCoordinate(candle.time as Time);
@@ -1851,6 +1927,12 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
             const bodyX = xCoord * hRatio - bodyW / 2;
             const isUp = candle.close >= candle.open;
 
+            const weightRatio =
+              maxVisibleWeight > 0
+                ? Math.min(1, getCandleWeight(candle) / maxVisibleWeight)
+                : 0.75;
+            const candleDensity = 0.38 + 0.62 * Math.pow(weightRatio, 0.55);
+
             drawDotMatrixVerticalBar(
               ctx,
               bodyX,
@@ -1861,6 +1943,15 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               vRatio,
               isUp ? theme.upColor : theme.downColor,
               isUp,
+              {
+                density: candleDensity,
+                fade: isUp ? "bottom-to-top" : "top-to-bottom",
+                minDensity: 0.72,
+                maxDensity: 1,
+                curve: 1,
+                matrixSize: 8,
+                phaseX: i * 3,
+              },
             );
           }
         }
@@ -2615,6 +2706,10 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 Math.max(5, Math.min(60, footprint.stackedZoneOpacity ?? 22)) /
                 100;
               const maxBars = footprint.stackedZoneBars ?? 0;
+              const isAsciiZone = Boolean(
+                (footprint as { asciiRender?: boolean }).asciiRender ??
+                theme.asciiCandles,
+              );
 
               for (const z of stackedZones) {
                 const originCandle = candles[z.candleIdx];
@@ -2652,20 +2747,58 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   3 * vRatio,
                   Math.abs(yBotC - yTopC) * vRatio,
                 );
+                const zW = endX - xOrig;
                 const zCol =
                   z.side === "buy"
                     ? footprint.buyImbalanceColor
                     : footprint.sellImbalanceColor;
 
-                ctx.fillStyle = hexToRgba(zCol, zoneAlpha);
-                ctx.fillRect(xOrig, zTop, endX - xOrig, zH);
+                if (isAsciiZone) {
+                  drawDotMatrixHorizontalBar(
+                    ctx,
+                    xOrig,
+                    zTop,
+                    zW,
+                    zH,
+                    hRatio,
+                    vRatio,
+                    hexToRgba(zCol, Math.min(0.85, zoneAlpha * 1.9)),
+                    false,
+                    {
+                      density: Math.min(0.95, zoneAlpha * 2.6),
+                      fade: "left-to-right",
+                      minDensity: 0.05,
+                      maxDensity: 1,
+                      curve: 1.25,
+                      matrixSize: 8,
+                      phaseY: Math.round(zTop / Math.max(1, zH)),
+                    },
+                  );
+                  ctx.save();
+                  ctx.strokeStyle = hexToRgba(
+                    zCol,
+                    Math.min(0.75, zoneAlpha * 2.0),
+                  );
+                  ctx.lineWidth = 0.8 * vRatio;
+                  ctx.setLineDash([3 * hRatio, 3 * hRatio]);
+                  ctx.beginPath();
+                  ctx.moveTo(xOrig, zTop);
+                  ctx.lineTo(endX, zTop);
+                  ctx.moveTo(xOrig, zTop + zH);
+                  ctx.lineTo(endX, zTop + zH);
+                  ctx.stroke();
+                  ctx.restore();
+                } else {
+                  ctx.fillStyle = hexToRgba(zCol, zoneAlpha);
+                  ctx.fillRect(xOrig, zTop, zW, zH);
 
-                ctx.strokeStyle = hexToRgba(
-                  zCol,
-                  Math.min(0.85, zoneAlpha * 2.2),
-                );
-                ctx.lineWidth = 0.8 * vRatio;
-                ctx.strokeRect(xOrig, zTop, endX - xOrig, zH);
+                  ctx.strokeStyle = hexToRgba(
+                    zCol,
+                    Math.min(0.85, zoneAlpha * 2.2),
+                  );
+                  ctx.lineWidth = 0.8 * vRatio;
+                  ctx.strokeRect(xOrig, zTop, zW, zH);
+                }
               }
             }
           }
@@ -2842,6 +2975,14 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 if (bigTrades.asciiRender) {
                   const fillCol = hexToRgba(markerColor, fillAlpha);
                   const strokeCol = hexToRgba(markerColor, 0.92);
+                  const bubbleDither: DotMatrixDitherOptions = {
+                    density: 0.92,
+                    fade: "left-to-right",
+                    minDensity: 0.25,
+                    maxDensity: 1,
+                    curve: 1.1,
+                    matrixSize: 4,
+                  };
                   if (bigTrades.marker === "square") {
                     drawDotMatrixSquare(
                       ctx,
@@ -2853,6 +2994,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                       fillCol,
                       strokeCol,
                       Boolean(bigTrades.hollowFill),
+                      bubbleDither,
                     );
                   } else {
                     drawDotMatrixCircle(
@@ -2865,6 +3007,7 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                       fillCol,
                       strokeCol,
                       Boolean(bigTrades.hollowFill),
+                      bubbleDither,
                     );
                   }
                 } else {
@@ -3061,6 +3204,13 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   vRatio,
                   hexToRgba(markerColor, 0.9),
                   "#ffffff",
+                  {
+                    density: 0.95,
+                    fade: "left-to-right",
+                    minDensity: 0.35,
+                    maxDensity: 1,
+                    matrixSize: 4,
+                  },
                 );
               } else {
                 drawDiamond(ctx, xCenter, yCenter, radius);
@@ -3143,7 +3293,13 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
               ctx.save();
               if (deCfg.asciiRender) {
-                drawDotMatrixTriangle(ctx, xCenter, yCenter, r, isBull, color);
+                drawDotMatrixTriangle(ctx, xCenter, yCenter, r, isBull, color, {
+                  density: 0.95,
+                  fade: isBull ? "bottom-to-top" : "top-to-bottom",
+                  minDensity: 0.35,
+                  maxDensity: 1,
+                  matrixSize: 4,
+                });
               } else {
                 drawTriangleMarker(
                   ctx,
@@ -4224,6 +4380,12 @@ class DeltaAsciiPaneRenderer implements IPrimitivePaneRenderer {
         const downColor = hexToRgba(deltaStyle.downColor, alpha);
         const yZero = yZeroCoord * vRatio;
 
+        let maxAbsDelta = 0;
+        for (let i = startIdx; i <= endIdx; i++) {
+          const absD = Math.abs(candles[i].delta);
+          if (absD > maxAbsDelta) maxAbsDelta = absD;
+        }
+
         for (let i = startIdx; i <= endIdx; i++) {
           const c = candles[i];
           if (c.delta === 0) continue;
@@ -4240,6 +4402,12 @@ class DeltaAsciiPaneRenderer implements IPrimitivePaneRenderer {
           const barX = xCoord * hRatio - barW / 2;
           const isPos = c.delta >= 0;
 
+          const deltaRatio =
+            maxAbsDelta > 0
+              ? Math.min(1, Math.abs(c.delta) / maxAbsDelta)
+              : 0.75;
+          const deltaDensity = 0.35 + 0.65 * Math.pow(deltaRatio, 0.55);
+
           drawDotMatrixVerticalBar(
             ctx,
             barX,
@@ -4250,6 +4418,15 @@ class DeltaAsciiPaneRenderer implements IPrimitivePaneRenderer {
             vRatio,
             isPos ? upColor : downColor,
             isPos,
+            {
+              density: deltaDensity,
+              fade: isPos ? "bottom-to-top" : "top-to-bottom",
+              minDensity: 0.25,
+              maxDensity: 1,
+              curve: 1.1,
+              matrixSize: 8,
+              phaseX: i * 2,
+            },
           );
         }
         ctx.restore();
