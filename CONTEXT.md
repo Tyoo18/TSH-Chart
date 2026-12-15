@@ -165,11 +165,18 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 7. Pending TODOs
 
-Semua item TODO (1–6) telah selesai diimplementasikan dan dipindahkan ke bagian **Implemented Features**:
+- [ ] **1. Discrete Dot-Matrix Icon System (`9x9` / `11x11` Grid)** (`src/components/AsciiIcons.tsx`)
+  - Mengubah 30 glyph UI (`<TerminalIcon/>`) dan 11 glyph drawing tools (`<AsciiDrawingToolIcon/>`) dari gaya garis tipis `24x24` menjadi matriks titik bulat (`<circle>`) terpisah pada grid kasar `9x9` atau `11x11` dengan jarak antar-titik yang konsisten.
+  - Tetap mempertahankan fallback `lucide-react` saat `asciiUiEnabled` nonaktif.
 
-- [x] **1. Fix PWA Standalone** (`index.html`, `public/manifest.webmanifest`, `public/sw.js`, `scripts/generate-pwa-icons.mjs`)
-- [x] **2. Toggle Fullscreen di Header** (`src/components/AsciiIcons.tsx`, `src/components/Header.tsx`)
-- [x] **3. Responsive Mobile Layout** (`src/index.css`, `src/components/Header.tsx`, `src/components/LeftDrawingToolbar.tsx`, `src/components/OrderflowSidebar.tsx`, `src/App.tsx`)
-- [x] **4. Konfirmasi Pelemahan Buyer/Seller — Batch 04A (CVD Line Overlay) & Batch 04B (Delta Divergence & Exhaustion)** (`src/types/market.ts`, `src/store/useTerminalStore.ts`, `src/core/CandleAggregator.ts`, `src/plugins/FootprintPrimitive.ts`, `src/components/ChartContainer.tsx`, `src/components/IndicatorSettingsModal.tsx`)
-- [x] **5. Upgrade Fitur Snapshot — Full Workspace & Copy to Clipboard** (`src/types/market.ts`, `src/store/useTerminalStore.ts`, `src/components/Header.tsx`, `src/App.tsx`, `src/components/LeftDrawingToolbar.tsx`, `src/components/OrderflowSidebar.tsx`, `src/components/ChartContainer.tsx`)
-- [x] **6. Polish Tool Rectangle — Garis Tengah 50% / Equilibrium** (`src/types/market.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/DrawingSettingsModal.tsx`, `src/components/FloatingDrawingBar.tsx`)
+- [ ] **2. Ordered Dithering (Bayer Matrix) & Dither Fade Engine** (`src/utils/asciiCanvas.ts`)
+  - Menambahkan matriks Bayer dithering (`4x4` / `8x8`) berbasis koordinat piksel presisi DPR untuk menggantikan fading berbasis transparansi alpha rata dengan transisi pola kerapatan titik (solid, checkerboard, diagonal cross, hingga titik tunggal menyebar).
+  - Meng-upgrade primitive helper yang sudah ada (`drawDotMatrixHorizontalBar`, `drawDotMatrixVerticalBar`, `drawDotMatrixCircle`, `drawDotMatrixSquare`, `drawDotMatrixDiamond`, `drawDotMatrixTriangle`) agar mendukung parameter intensitas/fade direction.
+
+- [ ] **3. Data-Driven Dither Density pada VP, Candle, CVD & Sidebar** (`src/plugins/FootprintPrimitive.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/ChartContainer.tsx`, `src/components/OrderflowSidebar.tsx`)
+  - **Auto Volume Profile (`FootprintPrimitive.ts`) & FRVP/AVP (`DrawingPrimitive.ts` / `vpAsciiRender`):** Gradasi dither horizontal memudar ke arah ujung bar, dengan kontras kerapatan jelas antara area dalam Value Area / POC (padat) dan area luar VA (`outsideVaOpacity`) atau LVN (terurai renggang).
+  - **Candle Body (`theme.asciiCandles`) & CVD Histogram (`DeltaAsciiPrimitive` di `ChartContainer.tsx`):** Kerapatan titik merespons bobot volume atau delta relatif per candle/bar (volume besar tampil padat, volume kecil tampil renggang).
+  - **Stacked Imbalance Zones, Big Trades & DOM Meter (`FootprintPrimitive.ts`, `OrderflowSidebar.tsx`):** Dither fade pada zona imbalance memanjang dan meteran Bid/Ask ASCII di sidebar.
+
+- [ ] **4. Kontrol Dither Mode & Density di Settings** (`src/types/market.ts`, `src/store/useTerminalStore.ts`, `src/components/SettingsModal.tsx`, `src/components/IndicatorSettingsModal.tsx`)
+  - Menambahkan opsi toggle atau tingkat kepadatan dither di pengaturan tema ASCII dan indikator terkait agar tetap bisa disesuaikan per preferensi visual.
