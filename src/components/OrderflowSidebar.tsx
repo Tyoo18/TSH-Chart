@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { CandleAggregator } from "../core/CandleAggregator";
 import { useTerminalStore } from "../store/useTerminalStore";
 import type { AggTrade, OrderBookSnapshot } from "../types/market";
+import { getBayerThreshold } from "../utils/asciiCanvas";
 import { TerminalIcon } from "./AsciiIcons";
 import { NumericInput } from "./NumericInput";
 
@@ -59,7 +60,6 @@ function hexToRgba(hex: string, alpha: number): string {
   const b = parseInt(clean.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
-
 
 export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
   ({ aggregatorRef, latestDepthRef }) => {
@@ -364,8 +364,21 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
                       ? Math.max(1, splitCol)
                       : Math.max(1, 24 - splitCol);
                     const edgeFactor = distFromSplit / maxSpan;
-                    const threshold = (((col % 2) * 2 + (row % 2) * 3) % 4) / 4;
-                    const lit = 0.25 + 0.75 * edgeFactor > threshold;
+                    const ditherMode = theme.asciiDitherMode ?? "bayer8";
+                    const densityScale = Math.max(
+                      0.3,
+                      Math.min(1.5, (theme.asciiDitherDensity ?? 100) / 100),
+                    );
+                    const lit =
+                      ditherMode === "off"
+                        ? densityScale >= 1 ||
+                          ((col + row) % 2 === 0 && densityScale >= 0.5)
+                        : (0.25 + 0.75 * edgeFactor) * densityScale >
+                          getBayerThreshold(
+                            col,
+                            row,
+                            ditherMode === "bayer4" ? 4 : 8,
+                          );
 
                     return (
                       <span

@@ -4404,17 +4404,20 @@ class DeltaAsciiPaneRenderer implements IPrimitivePaneRenderer {
   private series: ISeriesApi<SeriesType>;
   private aggregator: CandleAggregator;
   private getDeltaStyle: () => DeltaSettings;
+  private getTheme?: () => ChartThemeSettings;
 
   constructor(
     chart: IChartApi,
     series: ISeriesApi<SeriesType>,
     aggregator: CandleAggregator,
     getDeltaStyle: () => DeltaSettings,
+    getTheme?: () => ChartThemeSettings,
   ) {
     this.chart = chart;
     this.series = series;
     this.aggregator = aggregator;
     this.getDeltaStyle = getDeltaStyle;
+    this.getTheme = getTheme;
   }
 
   public draw(target: CanvasTarget): void {
@@ -4481,6 +4484,10 @@ class DeltaAsciiPaneRenderer implements IPrimitivePaneRenderer {
           const deltaDensity = 0.35 + 0.65 * Math.pow(deltaRatio, 0.55);
 
           const useDeltaDither = deltaStyle.asciiDither ?? true;
+          const activeTheme = this.getTheme?.();
+          const ditherMode = activeTheme?.asciiDitherMode ?? "bayer8";
+          const ditherDensity = activeTheme?.asciiDitherDensity ?? 100;
+
           drawDotMatrixVerticalBar(
             ctx,
             barX,
@@ -4491,17 +4498,19 @@ class DeltaAsciiPaneRenderer implements IPrimitivePaneRenderer {
             vRatio,
             isPos ? upColor : downColor,
             isPos,
-            useDeltaDither
-              ? {
-                  density: deltaDensity,
-                  fade: isPos ? "bottom-to-top" : "top-to-bottom",
-                  minDensity: 0.25,
-                  maxDensity: 1,
-                  curve: 1.1,
-                  matrixSize: 8,
-                  phaseX: i * 2,
-                }
-              : undefined,
+            resolveCanvasDither(
+              {
+                density: deltaDensity,
+                fade: isPos ? "bottom-to-top" : "top-to-bottom",
+                minDensity: 0.25,
+                maxDensity: 1,
+                curve: 1.1,
+                phaseX: i * 2,
+              },
+              useDeltaDither,
+              ditherMode,
+              ditherDensity,
+            ),
           );
         }
         ctx.restore();
@@ -4532,14 +4541,17 @@ export class DeltaAsciiPrimitive implements ISeriesPrimitive<Time> {
   private _series: ISeriesApi<SeriesType> | null = null;
   private _aggregator: CandleAggregator;
   private _getDeltaStyle: () => DeltaSettings;
+  private _getTheme?: () => ChartThemeSettings;
   private _requestUpdate: (() => void) | null = null;
 
   constructor(
     aggregator: CandleAggregator,
     getDeltaStyle: () => DeltaSettings,
+    getTheme?: () => ChartThemeSettings,
   ) {
     this._aggregator = aggregator;
     this._getDeltaStyle = getDeltaStyle;
+    this._getTheme = getTheme;
     this._paneView = new DeltaAsciiPaneView(this);
   }
 
@@ -4574,6 +4586,7 @@ export class DeltaAsciiPrimitive implements ISeriesPrimitive<Time> {
       this._series,
       this._aggregator,
       this._getDeltaStyle,
+      this._getTheme,
     );
   }
 }

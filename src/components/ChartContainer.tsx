@@ -52,6 +52,7 @@ import type {
   PriceAlert,
 } from "../types/market";
 import { playPriceAlertBeep } from "../utils/alertAudio";
+import { getBayerThreshold } from "../utils/asciiCanvas";
 import { FloatingDrawingBar } from "./FloatingDrawingBar";
 import { DrawingSettingsModal } from "./DrawingSettingsModal";
 
@@ -848,6 +849,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                     const dotW = Math.max(1, (barW - gap * (cols - 1)) / cols);
                     const barY = meterTop + 20 * dpr;
                     const splitCol = Math.round((bidRatioPct / 100) * cols);
+                    const ditherMode = t.asciiDitherMode ?? "bayer8";
+                    const densityScale = Math.max(
+                      0.3,
+                      Math.min(1.5, (t.asciiDitherDensity ?? 100) / 100),
+                    );
 
                     for (let row = 0; row < rows; row++) {
                       for (let col = 0; col < cols; col++) {
@@ -859,9 +865,16 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
                           ? Math.max(1, splitCol)
                           : Math.max(1, cols - splitCol);
                         const edgeFactor = distFromSplit / maxSpan;
-                        const threshold =
-                          (((col % 2) * 2 + (row % 2) * 3) % 4) / 4;
-                        const lit = 0.25 + 0.75 * edgeFactor > threshold;
+                        const lit =
+                          ditherMode === "off"
+                            ? densityScale >= 1 ||
+                              ((col + row) % 2 === 0 && densityScale >= 0.5)
+                            : (0.25 + 0.75 * edgeFactor) * densityScale >
+                              getBayerThreshold(
+                                col,
+                                row,
+                                ditherMode === "bayer4" ? 4 : 8,
+                              );
 
                         const cellX = barX + col * (dotW + gap);
                         const cellY = barY + row * (dotH + gap);
@@ -1988,6 +2001,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       const deltaAsciiPrimitive = new DeltaAsciiPrimitive(
         aggregatorRef.current,
         () => deltaStyleRef.current,
+        () => themeRef.current,
       );
       deltaSeries.attachPrimitive(deltaAsciiPrimitive);
       deltaAsciiPrimitiveRef.current = deltaAsciiPrimitive;

@@ -996,22 +996,45 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
       const vpMinDensity = isCoreNode ? 0.22 : inVa ? 0.14 : 0.04;
       const vpCurve = isCoreNode ? 1.35 : inVa ? 1.2 : 1.0;
 
+      const ditherMode = this.getOptions().theme.asciiDitherMode ?? "bayer8";
+      const ditherScale = Math.max(
+        0.3,
+        Math.min(
+          1.5,
+          (this.getOptions().theme.asciiDitherDensity ?? 100) / 100,
+        ),
+      );
+
       const buildVpDither = (
         growLeft: boolean,
         densityOverride = vpDensity,
         phaseX = 0,
         minD = vpMinDensity,
         maxD = 1,
-      ): DotMatrixDitherOptions => ({
-        density: densityOverride,
-        fade: growLeft ? "right-to-left" : "left-to-right",
-        minDensity: minD,
-        maxDensity: maxD,
-        curve: vpCurve,
-        matrixSize: 8,
-        phaseX,
-        phaseY: rowPhaseY,
-      });
+      ): DotMatrixDitherOptions => {
+        const scaledDensity = Math.max(
+          0.05,
+          Math.min(1, densityOverride * ditherScale),
+        );
+        if (ditherMode === "off") {
+          return {
+            density: ditherScale < 1 ? scaledDensity : 1,
+            fade: "none",
+            phaseX,
+            phaseY: rowPhaseY,
+          };
+        }
+        return {
+          density: scaledDensity,
+          fade: growLeft ? "right-to-left" : "left-to-right",
+          minDensity: Math.max(0.02, Math.min(1, minD * ditherScale)),
+          maxDensity: Math.max(0.05, Math.min(1, maxD * ditherScale)),
+          curve: vpCurve,
+          matrixSize: ditherMode === "bayer4" ? 4 : 8,
+          phaseX,
+          phaseY: rowPhaseY,
+        };
+      };
 
       if (mode === "volume") {
         const ratio =

@@ -12,7 +12,7 @@
 
 - **State Management:** Zustand v5 (persisted ke `localStorage`)
 
-- **Local Persistence:** IndexedDB (`tsh_orderflow_db_v2`, v3) untuk raw `aggTrade` (12 jam), 1m klines (14 hari), coverage intervals, `vp_minute_buckets` (30 hari), `notable_trades` (>= $2,500, 30 hari), dan `liquidations` (30 hari)
+- **Local Persistence:** IndexedDB (`tsh_orderflow_db_v2`, v3) untuk raw `aggTrade` (12 jam), 1m klines (14 hari), coverage intervals, `vp_minute_buckets` (30 hari), `notable_trades` (>= \$2,500, 30 hari), dan `liquidations` (30 hari)
 
 ## 2. Core Architecture & Data Flow
 
@@ -50,32 +50,29 @@ Arsitektur sengaja memisahkan **market data engine** dari **React render cycle**
 
 ## 3. Key Files
 
-| File                  | Responsibility                                                                                                                                                                                                                                                                                            |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/types/market.ts` | Seluruh kontrak TypeScript (`IndicatorId`, `IndicatorInstance`, `IndicatorPreset`, `FootprintCandle`, `OrderBookSnapshot`, `DrawingType`, `DrawingStyleValues`, `DrawingStylePreset`, `DrawingObject`, `AlertTriggerMode`, `PriceAlert`, `AsciiDitherMode`, `ChartThemeSettings`, settings & event types) |
-
-| `src/store/useTerminalStore.ts` | Zustand store, `ALL_INDICATOR_CATALOG`, default settings, persistence `localStorage` (`tsh-chart-layout-v1`, `tsh-chart-dom-threshold-v1`, `tsh-chart-bigtrades-map-v1`, `tsh-chart-alerts-v1`, `tsh-chart-indicator-presets-v1`, `tsh-chart-drawing-presets-v1`, dll.), `snapshotTrigger` + `requestChartSnapshot()`, CRUD indikator, preset indikator, drawing (+ undo/redo/clone & template style per `DrawingType`), & price alerts (`selectedAlertId`, `Once`/`Repeat` trigger mode) |
-
-| `src/utils/alertAudio.ts` | Utilitas Web Audio API (`unlockAlertAudio`, `playPriceAlertBeep`) untuk auto-unlock `AudioContext` pada interaksi user pertama dan menghasilkan chime 2-nada tanpa file audio eksternal |
-
-| `src/utils/asciiCanvas.ts` | Utilitas rendering dot-matrix / ASCII berbasis grid piksel presisi DPR + Ordered Dithering (`BAYER_4X4`, `BAYER_8X8`, `DitherFadeDirection`, `DotMatrixDitherOptions`, `getBayerThreshold`, `shouldDrawDitherDot`, `resolveDitherDensity`, `drawDotMatrixHorizontalBar`, `drawDotMatrixVerticalBar`, `drawDotMatrixCircle`, `drawDotMatrixSquare`, `drawDotMatrixDiamond`, `drawDotMatrixTriangle`) |
-| `src/core/BinanceStream.ts` | REST backfill, lazy-load older klines, server clock offset, WS `@aggTrade`, `@depth20@100ms` & `!forceOrder@arr`, OI hist/poller, IndexedDB v3 (`notable_trades`, `vp_minute_buckets`, `liquidations`), `getIndependentVpBins()` |
-| `src/core/CandleAggregator.ts` | Tick-to-candle pada resolusi `baseTick` (`getSymbolBaseTick(symbol)`), `ensureCurrentBucket()`, `FootprintCell` binning, `applyVpBucketsToCandle()`, `syncCachedOrderflowIntoCandles()`, `getBigTrades()`, `getAbsorptionEvents()`, OI & Liquidations aggregation/cache |
-| `src/core/vpAnalytics.ts` | Kalkulasi Session VWAP (`calculateSessionVwap`), deteksi HVN/LVN (`detectVolumeNodes`), dan helper level touch (`findLevelTouchCandleIdx`) |
-| `src/plugins/FootprintPrimitive.ts` | Canvas renderer utama (`resolveCanvasDither()`, Footprint `buildMergedCells` dari `baseTick` ke `effectiveStep`, Big Trades, Absorption, Liquidations, Auto VP + `priceAxisViews`, Auto VWAP, Footprint Table, `DeltaAsciiPaneRenderer`) |
-| `src/plugins/DrawingPrimitive.ts` | Canvas renderer untuk drawing tools, FRVP (dengan cache `getCachedVolumeProfileRange` & `hitTestDrawing` penuh), AVP, AVWAP |
-| `src/components/Header.tsx` | Topbar terminal: symbol search, timeframe bar, dropdown indikator (+ section Templates preset), status koneksi, tombol kamera Take Chart Snapshot (`.png`), settings, dan tombol toggle independen `DOM` & `T&S` |
-| `src/components/LeftDrawingToolbar.tsx` | Toolbar drawing kiri (11 tools, Add Price Alert `BellPlus`, Undo/Redo, Magnet, Stay in Mode, Lock, Hide, Clear) |
-| `src/components/FloatingDrawingBar.tsx` | Floating toolbar saat drawing dipilih (style/warna/VP mode, popover `Templates` per `DrawingType`, Clone `Ctrl+D`, Settings, Lock, Delete) |
-| `src/components/NumericInput.tsx` | Komponen input numerik berbasis `type="text"` yang membolehkan penghapusan nilai sampai kosong sebelum di-commit (`allowEmpty` & `onClear`) |
-| `src/components/DrawingSettingsModal.tsx` | Modal konfigurasi style & koordinat drawing (menggunakan `<NumericInput/>` & dropdown `Templates` per `DrawingType`) |
-| `src/components/ChartContainer.tsx` | Lifecycle chart, stream bindings, lazy scroll-left loader, Jump to Latest (`>>`), Quick Ruler, double-click scale reset, shortcut drawing, Price Alert placement/click-to-select/drag/inline-edit/delete (`Delete`/`Backspace`)/DOM-sync 60fps/crossing check (`Once` & `Repeat` cooldown), snapshot `.png` export (gabungan canvas + overlay + alert + stamp), countdown roll-over, sub-pane OI/Delta, `visible*` indicator memo & sync ke primitive |
-| `src/components/IndicatorSettingsModal.tsx` | Modal konfigurasi parameter & visual setiap indikator (termasuk `asciiRender` & sub-toggle `Ordered dither fade` / `asciiDither`) |
-| `src/components/SettingsModal.tsx` | Pengaturan tampilan chart, warna candle, skala, tema terminal, serta kontrol **Bayer Dither Matrix** (`Off`/`4x4`/`8x8`) & **Dot-Matrix Dither Density** (`30%–150%`) |
-| `src/components/SymbolSearchModal.tsx` | Pencarian dan perpindahan pair Binance Futures |
-| `src/components/TvColorPicker.tsx` | Color picker gaya Figma/TradingView dengan opacity & preset palette |
-| `src/components/OrderflowSidebar.tsx` | Panel kanan: L2 DOM ladder (20 level full-height dengan `Wall >= $...` threshold highlight, meteran Bid/Ask dot-matrix 2-baris Bayer dither fade saat `asciiUiEnabled` aktif) & Live Tape (Time & Sales, state `Big Only` dari store) dalam mode tunggal atau side-by-side (`flex-row`) |
-| `src/App.tsx` | Layout utama terminal, inisialisasi `CandleAggregator` dengan `symbol`, koordinasi visibilitas `<OrderflowSidebar />` (`showDomPanel` & `showTapePanel`) |
+| File                                        | Responsibility                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/types/market.ts`                       | Seluruh kontrak TypeScript (`IndicatorId`, `IndicatorInstance`, `IndicatorPreset`, `FootprintCandle`, `OrderBookSnapshot`, `DrawingType`, `DrawingStyleValues`, `DrawingStylePreset`, `DrawingObject`, `AlertTriggerMode`, `PriceAlert`, `AsciiDitherMode`, `ChartThemeSettings`, settings & event types)                                                                                                                               |
+| `src/store/useTerminalStore.ts`             | Zustand store, `ALL_INDICATOR_CATALOG`, default settings, persistence `localStorage` (`tsh-chart-layout-v1`, `tsh-chart-dom-threshold-v1`, `tsh-chart-bigtrades-map-v1`, `tsh-chart-alerts-v1`, `tsh-chart-indicator-presets-v1`, `tsh-chart-drawing-presets-v1`, dll.), `snapshotTrigger` + `requestChartSnapshot()`, CRUD indikator, preset indikator, drawing (+ undo/redo/clone & template style per `DrawingType`), & price alerts |
+| `src/utils/alertAudio.ts`                   | Utilitas Web Audio API (`unlockAlertAudio` pada interaksi user pertama & `playPriceAlertBeep`) untuk menghasilkan chime 2-nada tanpa file audio eksternal                                                                                                                                                                                                                                                                               |
+| `src/utils/asciiCanvas.ts`                  | Utilitas rendering dot-matrix / ASCII berbasis grid piksel presisi DPR + Ordered Dithering (`BAYER_4X4`, `BAYER_8X8`, `DitherFadeDirection`, `DotMatrixDitherOptions`, `getBayerThreshold`, `shouldDrawDitherDot`, `resolveDitherDensity`, `drawDotMatrixHorizontalBar`, `drawDotMatrixVerticalBar`, `drawDotMatrixCircle`, `drawDotMatrixSquare`, `drawDotMatrixDiamond`, `drawDotMatrixTriangle`)                                     |
+| `src/core/BinanceStream.ts`                 | REST backfill, lazy-load older klines, server clock offset, WS `@aggTrade`, `@depth20@100ms` & `!forceOrder@arr`, OI hist/poller, IndexedDB v3 (`notable_trades`, `vp_minute_buckets`, `liquidations`), `getIndependentVpBins()`                                                                                                                                                                                                        |
+| `src/core/CandleAggregator.ts`              | Tick-to-candle pada resolusi `baseTick` (`getSymbolBaseTick(symbol)`), `ensureCurrentBucket()`, `FootprintCell` binning, `applyVpBucketsToCandle()`, `syncCachedOrderflowIntoCandles()`, `getBigTrades()`, `getAbsorptionEvents()`, OI & Liquidations aggregation/cache                                                                                                                                                                 |
+| `src/core/vpAnalytics.ts`                   | Kalkulasi Session VWAP (`calculateSessionVwap`), deteksi HVN/LVN (`detectVolumeNodes`), dan helper level touch (`findLevelTouchCandleIdx`)                                                                                                                                                                                                                                                                                              |
+| `src/plugins/FootprintPrimitive.ts`         | Canvas renderer utama (`resolveCanvasDither()`, Footprint `buildMergedCells` dari `baseTick` ke `effectiveStep`, Big Trades, Absorption, Liquidations, Auto VP + `priceAxisViews`, Auto VWAP, Footprint Table, `DeltaAsciiPaneRenderer`)                                                                                                                                                                                                |
+| `src/plugins/DrawingPrimitive.ts`           | Canvas renderer untuk drawing tools, FRVP (dengan cache `getCachedVolumeProfileRange` & `hitTestDrawing` penuh), AVP, AVWAP                                                                                                                                                                                                                                                                                                             |
+| `src/components/Header.tsx`                 | Topbar terminal: symbol search, timeframe bar, dropdown indikator (+ section Templates preset), status koneksi, tombol kamera Take Chart Snapshot (`.png`), settings, dan tombol toggle independen `DOM` & `T&S`                                                                                                                                                                                                                        |
+| `src/components/LeftDrawingToolbar.tsx`     | Toolbar drawing kiri (11 tools, Add Price Alert `BellPlus`, Undo/Redo, Magnet, Stay in Mode, Lock, Hide, Clear)                                                                                                                                                                                                                                                                                                                         |
+| `src/components/FloatingDrawingBar.tsx`     | Floating toolbar saat drawing dipilih (style/warna/VP mode, popover `Templates` per `DrawingType`, Clone `Ctrl+D`, Settings, Lock, Delete)                                                                                                                                                                                                                                                                                              |
+| `src/components/NumericInput.tsx`           | Komponen input numerik berbasis `type="text"` yang membolehkan penghapusan nilai sampai kosong sebelum di-commit (`allowEmpty` & `onClear`)                                                                                                                                                                                                                                                                                             |
+| `src/components/DrawingSettingsModal.tsx`   | Modal konfigurasi style & koordinat drawing (menggunakan `<NumericInput/>` & dropdown `Templates` per `DrawingType`)                                                                                                                                                                                                                                                                                                                    |
+| `src/components/ChartContainer.tsx`         | Lifecycle chart, stream bindings, lazy scroll-left loader, Jump to Latest (`>>`), Quick Ruler, double-click scale reset, shortcut drawing, Price Alert placement/drag/DOM-sync 60fps/crossing check, snapshot `.png` export (gabungan canvas + overlay + alert + stamp), countdown roll-over, sub-pane OI/Delta, `visible*` indicator memo & sync ke primitive                                                                          |
+| `src/components/IndicatorSettingsModal.tsx` | Modal konfigurasi parameter & visual setiap indikator (termasuk `asciiRender` & sub-toggle `Ordered dither fade` / `asciiDither`)                                                                                                                                                                                                                                                                                                       |
+| `src/components/SettingsModal.tsx`          | Pengaturan tampilan chart, warna candle, skala, tema terminal, serta kontrol **Bayer Dither Matrix** (`Off`/`4x4`/`8x8`) & **Dot-Matrix Dither Density** (`30%–150%`)                                                                                                                                                                                                                                                                   |
+| `src/components/SymbolSearchModal.tsx`      | Pencarian dan perpindahan pair Binance Futures                                                                                                                                                                                                                                                                                                                                                                                          |
+| `src/components/TvColorPicker.tsx`          | Color picker gaya Figma/TradingView dengan opacity & preset palette                                                                                                                                                                                                                                                                                                                                                                     |
+| `src/components/OrderflowSidebar.tsx`       | Panel kanan: L2 DOM ladder (20 level full-height dengan `Wall >= $...` threshold highlight, meteran Bid/Ask dot-matrix 2-baris Bayer dither fade saat `asciiUiEnabled` aktif) & Live Tape (Time & Sales, state `Big Only` dari store) dalam mode tunggal atau side-by-side (`flex-row`)                                                                                                                                                 |
+| `src/App.tsx`                               | Layout utama terminal, inisialisasi `CandleAggregator` dengan `symbol`, koordinasi visibilitas `<OrderflowSidebar />` (`showDomPanel` & `showTapePanel`)                                                                                                                                                                                                                                                                                |
 
 ## 4. Checklist Menambah Indikator Baru
 
@@ -125,12 +122,12 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
   - Per-symbol Undo/Redo (`Ctrl+Z`, `Ctrl+Y`/`Ctrl+Shift+Z`), Clone (`Ctrl+D`), serta **Drawing Style Templates** per `DrawingType` (`tsh-chart-drawing-presets-v1`) di `FloatingDrawingBar` dan `DrawingSettingsModal`.
 
-- **Price Alerts:** Penempatan, click-to-select di canvas, hapus via `Delete`/`Backspace`, drag level langsung di chart, inline edit harga (double-click), re-arm, toggle mode trigger (`Once` / `1x` vs `Repeat` / `∞` dengan cooldown `1500ms`), sinkronisasi DOM transform 60fps (`syncAxisBadgesDom`), persistence per simbol (`tsh-chart-alerts-v1`), crossing detection di `onTrade`, toast notifikasi, serta auto-unlock `AudioContext` (`unlockAlertAudio`) dan chime 2-nada via Web Audio API (`alertAudio.ts`).
+  - **Price Alerts:** Penempatan, click-to-select, & drag level langsung di chart dengan sinkronisasi DOM transform 60fps (`syncAxisBadgesDom`), inline edit harga (double-click), toggle mode trigger `Once` (`1x`) / `Repeat` (`∞`, cooldown `1500ms`), re-arm (`↺`), hapus via tombol/`Delete`/`Backspace` (`selectedAlertId`), persistence per simbol (`tsh-chart-alerts-v1`), crossing detection di `onTrade`, toast notifikasi, serta `unlockAlertAudio()` + chime 2-nada via Web Audio API (`alertAudio.ts`).
 
 - **Navigation, Orderflow Sidebar & Workspace:**
   - **Navigasi Chart:** Tombol Jump to Latest (`>>`), Quick Ruler (`Shift + Drag` / Middle-Click Drag), dan Double-Click Scale Reset (Price Scale & Time Scale).
 
-  - **Split Sidebar (`DOM` & `T&S`):** Toggle independen `DOM` dan `T&S` (bisa tunggal atau side-by-side dengan resize hairline `1px`), L2 DOM 20 level full-height dengan `Wall >= $...` threshold highlight per pair, meteran Bid/Ask dot-matrix 2-baris dengan Bayer dither fade menuju titik keseimbangan saat `asciiUiEnabled` aktif, dan Live Tape dengan filter `Big Only`.
+  - **Split Sidebar (`DOM` & `T&S`):** Toggle independen `DOM` dan `T&S` (bisa tunggal atau side-by-side dengan resize hairline `1px`), L2 DOM 20 level full-height dengan `Wall >= $...` threshold highlight per pair, meteran Bid/Ask dot-matrix 2-baris (`getBayerThreshold`, `asciiDitherMode`, & `asciiDitherDensity`) menuju titik keseimbangan saat `asciiUiEnabled` aktif, dan Live Tape dengan filter `Big Only`.
 
   - **Workspace Tools:** Export **Chart Snapshot (`.png`)** beresolusi DPR penuh (gabungan canvas chart, orderflow, Price Alert, dan stamp pair/timeframe) serta **Indicator Presets / Templates** (save/delete preset kustom dengan preservasi `tickSize` per simbol).
 
@@ -143,15 +140,19 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 - **CVD Line Overlay & Delta Divergence / Exhaustion:**
   - **CVD Line Overlay (Sub-Pane Volume Delta):** Layer `LineSeries` (`priceScaleId: "cvd-overlay"`) di sub-pane Volume Delta dengan skala independen, toggle `Show Delta Bars` / `Show CVD Line`, warna kustom, serta opsi `Reset CVD per Session (UTC)` dengan sinkronisasi real-time, rollover, dan backfill (`cvdTrackerRef`).
+
   - **Delta Divergence & Exhaustion (`delta_exhaustion`):** Indikator terpisah di main chart (`ALL_INDICATOR_CATALOG`) dengan `getDeltaExhaustionEvents()` di `CandleAggregator.ts` berbasis `baseTick` untuk mendeteksi Delta Divergence di swing high/low lokal dan Aggressive Exhaustion di ujung wick, lengkap dengan marker segitiga reguler & dot-matrix ASCII, tag label (`DIV` / `EXH` / `DIV+EXH`), hover tooltip interaktif di `FootprintPrimitive.ts`, serta blok UI konfigurasi lengkap (`DEFAULT_DELTA_EXHAUSTION_SETTINGS`) di `IndicatorSettingsModal.tsx`.
 
 - **PWA Standalone, Fullscreen & Responsive Mobile Layout:**
   - **PWA Standalone:** Konfigurasi `public/manifest.webmanifest` (`standalone`), service worker network-first (`public/sw.js`) khusus same-origin shell, meta tags iOS/Android di `index.html`, dan generator ikon (`scripts/generate-pwa-icons.mjs`).
+
   - **Fullscreen Toggle:** Tombol toggle Fullscreen (`maximize`/`minimize`) di `Header.tsx` dengan listener `fullscreenchange` / `webkitfullscreenchange`.
+
   - **Responsive Mobile Layout (`< md`):** Root height `100dvh` & `@utility no-scrollbar` di `src/index.css`, header compact dengan dropdown `fixed` anti-clip di `Header.tsx`, toolbar drawing collapsible dengan floating toggle di `LeftDrawingToolbar.tsx`, serta bottom-split panel `DOM` & `T&S` (`h-[42dvh] border-t`) di `OrderflowSidebar.tsx` dan `App.tsx`.
 
 - **Upgraded Snapshot & Rectangle 50% Midline:**
   - **Snapshot (`Chart Only` & `Full Workspace`):** Popover menu di `Header.tsx` untuk memilih `Chart Only` vs `Full Workspace` (komposit penuh Header, Toolbar, Chart + badge sumbu harga + Price Alerts, DOM, T&S, Footer) dengan aksi `Save .png` maupun `Copy to Clipboard` (`ClipboardItem` + fallback download).
+
   - **Rectangle 50% Equilibrium Midline:** Opsi `showMidline` pada `DrawingObject` (`DrawingPrimitive.ts`) yang menggambar garis putus-putus horizontal 50%, disertai checkbox `Show Midline (50%)` di `DrawingSettingsModal.tsx` dan tombol toggle cepat `50%` di `FloatingDrawingBar.tsx`.
 
 ## 6. Architectural Notes
@@ -168,23 +169,37 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
 
 ## 7. Pending TODOs
 
-- [x] **1. Delta Exhaustion Settings UI & Preset Cleanup** (`src/components/IndicatorSettingsModal.tsx`, `src/store/useTerminalStore.ts`, `src/components/Header.tsx`)
+- $$
+  x
+  $$
+
+  **1. Delta Exhaustion Settings UI & Preset Cleanup** (`src/components/IndicatorSettingsModal.tsx`, `src/store/useTerminalStore.ts`, `src/components/Header.tsx`)
   - Menambahkan blok UI settings untuk `activeInstance.id === "delta_exhaustion"` di `IndicatorSettingsModal.tsx` (`enableDivergence`, `enableExhaustion`, `swingLookback`, `minDeltaPct`, `exhaustionZonePct`, `maxTipVolumeRatio`, `bullishColor`, `bearishColor`, `markerSize`, `showLabels`, `showTooltip`, `asciiRender`, `asciiDither`).
+
   - Membersihkan atau menghapus stub `getBuiltInIndicatorPresets()` di `useTerminalStore.ts` beserta pemanggilannya di `Header.tsx` (atau menggantinya dengan preset bawaan yang nyata jika diperlukan).
 
-- [x] **2. Price Alerts UX, Shortcut Hapus & Reliabilitas Audio** (`src/components/ChartContainer.tsx`, `src/store/useTerminalStore.ts`)
+- $$
+  x
+  $$
+
+  **2. Price Alerts UX, Shortcut Hapus & Reliabilitas Audio** (`src/types/market.ts`, `src/utils/alertAudio.ts`, `src/store/useTerminalStore.ts`, `src/components/ChartContainer.tsx`)
   - Menambahkan `selectedAlertId` + click-to-select garis Price Alert langsung di canvas chart serta shortcut `Backspace` / `Delete` untuk menghapus alert terpilih.
+
   - Menambahkan kontrol edit harga, re-arm (aktifkan ulang alert yang sudah triggered), dan opsi mode trigger (`Once` vs `Repeat`).
+
   - Melakukan unlock `AudioContext` pada interaksi user pertama agar `playPriceAlertBeep()` tidak diblokir autoplay browser.
 
-- [ ] **3. Propagasi Penuh `asciiDitherMode` & `asciiDitherDensity`** (`src/plugins/FootprintPrimitive.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/ChartContainer.tsx`)
+* [x] **3. Propagasi Penuh `asciiDitherMode` & `asciiDitherDensity`** (`src/plugins/FootprintPrimitive.ts`, `src/plugins/DrawingPrimitive.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/ChartContainer.tsx`)
   - Menghubungkan `DeltaAsciiPaneRenderer` di `FootprintPrimitive.ts` ke `theme.asciiDitherMode` dan `theme.asciiDitherDensity` (menghapus `matrixSize: 8` yang masih hardcoded).
+
   - Menerapkan `asciiDitherMode` & `asciiDitherDensity` ke **FRVP / AVP** di `DrawingPrimitive.ts`, **meteran Bid/Ask 2-baris** di `OrderflowSidebar.tsx`, dan **panel DOM Full Workspace Snapshot** di `ChartContainer.tsx`.
 
-- [ ] **4. Perbaikan Kontras `PAPER_LIGHT_THEME` (Sidebar & Modals)** (`src/types/market.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/IndicatorSettingsModal.tsx`, `src/components/DrawingSettingsModal.tsx`, `src/components/SymbolSearchModal.tsx`, `src/components/TvColorPicker.tsx`, `src/components/Header.tsx`, `src/components/LeftDrawingToolbar.tsx`, `src/components/FloatingDrawingBar.tsx`, `src/components/ChartContainer.tsx`)
+* [ ] **4. Perbaikan Kontras `PAPER_LIGHT_THEME` (Sidebar & Modals)** (`src/types/market.ts`, `src/components/OrderflowSidebar.tsx`, `src/components/IndicatorSettingsModal.tsx`, `src/components/DrawingSettingsModal.tsx`, `src/components/SymbolSearchModal.tsx`, `src/components/TvColorPicker.tsx`, `src/components/Header.tsx`, `src/components/LeftDrawingToolbar.tsx`, `src/components/FloatingDrawingBar.tsx`, `src/components/ChartContainer.tsx`)
   - Memisahkan warna teks Bid di Orderbook & Time & Sales dari `PAPER_LIGHT_THEME.upColor` (`#ffffff`) agar tetap terbaca kontras di atas background terang `#efefec` (termasuk label persentase meteran DOM).
+
   - Mengganti seluruh kelas hardcoded dark-mode `*-zinc-*` pada modal dan toolbar menjadi token theme dinamis (`theme.uiElevated`, `theme.uiBorder`, `theme.textPrimary`, `theme.textMuted`) agar seluruh elemen terbaca jelas di Paper Light.
 
-- [ ] **5. Favicon PWA & Pembersihan File Template Vite** (`index.html`, `public/favicon.svg`, `src/`, `public/`)
+* [ ] **5. Favicon PWA & Pembersihan File Template Vite** (`index.html`, `public/favicon.svg`, `src/`, `public/`)
   - Mengganti favicon default Vite di `index.html` / `public/favicon.svg` agar menggunakan ikon PWA (`/icon-192.png` atau SVG dari `scripts/generate-pwa-icons.mjs`).
+
   - Menghapus file template bawaan Vite yang tidak terpakai (`src/App.css`, `src/assets/hero.png`, `src/assets/react.svg`, `src/assets/vite.svg`, `public/icons.svg`).
