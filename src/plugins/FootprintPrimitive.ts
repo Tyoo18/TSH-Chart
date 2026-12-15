@@ -35,6 +35,7 @@ import {
 import type {
   AbsorptionEvent,
   AbsorptionSettings,
+  AsciiDitherMode,
   DeltaExhaustionEvent,
   DeltaExhaustionSettings,
   AggTrade,
@@ -57,6 +58,37 @@ import type {
 } from "../types/market";
 
 type CanvasTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
+
+function resolveCanvasDither(
+  base: DotMatrixDitherOptions,
+  ditherEnabled: boolean,
+  mode: AsciiDitherMode = "bayer8",
+  densityPct = 100,
+): DotMatrixDitherOptions {
+  const scale = Math.max(0.3, Math.min(1.5, densityPct / 100));
+  const scaledDensity = Math.max(
+    0.05,
+    Math.min(1, (base.density ?? 1) * scale),
+  );
+
+  if (!ditherEnabled || mode === "off") {
+    return {
+      ...base,
+      density: scale < 1 ? scaledDensity : 1,
+      fade: "none",
+    };
+  }
+
+  return {
+    ...base,
+    density: scaledDensity,
+    minDensity:
+      base.minDensity !== undefined
+        ? Math.max(0.02, Math.min(1, base.minDensity * scale))
+        : undefined,
+    matrixSize: mode === "bayer4" ? 4 : 8,
+  };
+}
 
 export const FOOTPRINT_ZOOM_MIN_SPACING = 18;
 export const FOOTPRINT_TEXT_MIN_SPACING = 44;
@@ -1070,16 +1102,22 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   phaseX = 0,
                   minD = vpMinDensity,
                   maxD = 1,
-                ): DotMatrixDitherOptions => ({
-                  density: densityOverride,
-                  fade: growLeft ? "right-to-left" : "left-to-right",
-                  minDensity: minD,
-                  maxDensity: maxD,
-                  curve: vpCurve,
-                  matrixSize: 8,
-                  phaseX,
-                  phaseY: rowPhaseY,
-                });
+                ): DotMatrixDitherOptions =>
+                  resolveCanvasDither(
+                    {
+                      density: densityOverride,
+                      fade: growLeft ? "right-to-left" : "left-to-right",
+                      minDensity: minD,
+                      maxDensity: maxD,
+                      curve: vpCurve,
+                      matrixSize: 8,
+                      phaseX,
+                      phaseY: rowPhaseY,
+                    },
+                    vp.asciiDither ?? true,
+                    theme.asciiDitherMode ?? "bayer8",
+                    theme.asciiDitherDensity ?? 100,
+                  );
 
                 if (vp.displayMode === "volume") {
                   const ratio =
@@ -1943,15 +1981,20 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
               vRatio,
               isUp ? theme.upColor : theme.downColor,
               isUp,
-              {
-                density: candleDensity,
-                fade: isUp ? "bottom-to-top" : "top-to-bottom",
-                minDensity: 0.72,
-                maxDensity: 1,
-                curve: 1,
-                matrixSize: 8,
-                phaseX: i * 3,
-              },
+              resolveCanvasDither(
+                {
+                  density: candleDensity,
+                  fade: isUp ? "bottom-to-top" : "top-to-bottom",
+                  minDensity: 0.72,
+                  maxDensity: 1,
+                  curve: 1,
+                  matrixSize: 8,
+                  phaseX: i * 3,
+                },
+                true,
+                theme.asciiDitherMode ?? "bayer8",
+                theme.asciiDitherDensity ?? 100,
+              ),
             );
           }
         }
@@ -2764,15 +2807,20 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                     vRatio,
                     hexToRgba(zCol, Math.min(0.85, zoneAlpha * 1.9)),
                     false,
-                    {
-                      density: Math.min(0.95, zoneAlpha * 2.6),
-                      fade: "left-to-right",
-                      minDensity: 0.05,
-                      maxDensity: 1,
-                      curve: 1.25,
-                      matrixSize: 8,
-                      phaseY: Math.round(zTop / Math.max(1, zH)),
-                    },
+                    resolveCanvasDither(
+                      {
+                        density: Math.min(0.95, zoneAlpha * 2.6),
+                        fade: "left-to-right",
+                        minDensity: 0.05,
+                        maxDensity: 1,
+                        curve: 1.25,
+                        matrixSize: 8,
+                        phaseY: Math.round(zTop / Math.max(1, zH)),
+                      },
+                      true,
+                      theme.asciiDitherMode ?? "bayer8",
+                      theme.asciiDitherDensity ?? 100,
+                    ),
                   );
                   ctx.save();
                   ctx.strokeStyle = hexToRgba(
@@ -2975,14 +3023,20 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                 if (bigTrades.asciiRender) {
                   const fillCol = hexToRgba(markerColor, fillAlpha);
                   const strokeCol = hexToRgba(markerColor, 0.92);
-                  const bubbleDither: DotMatrixDitherOptions = {
-                    density: 0.92,
-                    fade: "left-to-right",
-                    minDensity: 0.25,
-                    maxDensity: 1,
-                    curve: 1.1,
-                    matrixSize: 4,
-                  };
+                  const bubbleDither: DotMatrixDitherOptions =
+                    resolveCanvasDither(
+                      {
+                        density: 0.92,
+                        fade: "left-to-right",
+                        minDensity: 0.25,
+                        maxDensity: 1,
+                        curve: 1.1,
+                        matrixSize: 4,
+                      },
+                      bigTrades.asciiDither ?? true,
+                      theme.asciiDitherMode ?? "bayer8",
+                      theme.asciiDitherDensity ?? 100,
+                    );
                   if (bigTrades.marker === "square") {
                     drawDotMatrixSquare(
                       ctx,
@@ -3204,13 +3258,18 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
                   vRatio,
                   hexToRgba(markerColor, 0.9),
                   "#ffffff",
-                  {
-                    density: 0.95,
-                    fade: "left-to-right",
-                    minDensity: 0.35,
-                    maxDensity: 1,
-                    matrixSize: 4,
-                  },
+                  resolveCanvasDither(
+                    {
+                      density: 0.95,
+                      fade: "left-to-right",
+                      minDensity: 0.35,
+                      maxDensity: 1,
+                      matrixSize: 4,
+                    },
+                    absCfg.asciiDither ?? true,
+                    theme.asciiDitherMode ?? "bayer8",
+                    theme.asciiDitherDensity ?? 100,
+                  ),
                 );
               } else {
                 drawDiamond(ctx, xCenter, yCenter, radius);
@@ -3293,13 +3352,26 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
 
               ctx.save();
               if (deCfg.asciiRender) {
-                drawDotMatrixTriangle(ctx, xCenter, yCenter, r, isBull, color, {
-                  density: 0.95,
-                  fade: isBull ? "bottom-to-top" : "top-to-bottom",
-                  minDensity: 0.35,
-                  maxDensity: 1,
-                  matrixSize: 4,
-                });
+                drawDotMatrixTriangle(
+                  ctx,
+                  xCenter,
+                  yCenter,
+                  r,
+                  isBull,
+                  color,
+                  resolveCanvasDither(
+                    {
+                      density: 0.95,
+                      fade: isBull ? "bottom-to-top" : "top-to-bottom",
+                      minDensity: 0.35,
+                      maxDensity: 1,
+                      matrixSize: 4,
+                    },
+                    deCfg.asciiDither ?? true,
+                    theme.asciiDitherMode ?? "bayer8",
+                    theme.asciiDitherDensity ?? 100,
+                  ),
+                );
               } else {
                 drawTriangleMarker(
                   ctx,
@@ -4408,6 +4480,7 @@ class DeltaAsciiPaneRenderer implements IPrimitivePaneRenderer {
               : 0.75;
           const deltaDensity = 0.35 + 0.65 * Math.pow(deltaRatio, 0.55);
 
+          const useDeltaDither = deltaStyle.asciiDither ?? true;
           drawDotMatrixVerticalBar(
             ctx,
             barX,
@@ -4418,15 +4491,17 @@ class DeltaAsciiPaneRenderer implements IPrimitivePaneRenderer {
             vRatio,
             isPos ? upColor : downColor,
             isPos,
-            {
-              density: deltaDensity,
-              fade: isPos ? "bottom-to-top" : "top-to-bottom",
-              minDensity: 0.25,
-              maxDensity: 1,
-              curve: 1.1,
-              matrixSize: 8,
-              phaseX: i * 2,
-            },
+            useDeltaDither
+              ? {
+                  density: deltaDensity,
+                  fade: isPos ? "bottom-to-top" : "top-to-bottom",
+                  minDensity: 0.25,
+                  maxDensity: 1,
+                  curve: 1.1,
+                  matrixSize: 8,
+                  phaseX: i * 2,
+                }
+              : undefined,
           );
         }
         ctx.restore();

@@ -210,11 +210,14 @@ export interface IndicatorPreset {
   indicators: IndicatorInstance[];
 }
 
+export type AsciiDitherMode = "off" | "bayer4" | "bayer8";
+
 export interface DeltaSettings {
   upColor: string;
   downColor: string;
   opacity: number;
   asciiRender?: boolean;
+  asciiDither?: boolean;
   showHistogram?: boolean;
   showCvdLine?: boolean;
   cvdColor?: string;
@@ -276,6 +279,7 @@ export interface VolumeProfileSettings {
   vwapLineWidth: number;
   vwapHistogramOnly: boolean;
   asciiRender?: boolean;
+  asciiDither?: boolean;
   extendNakedVwap: boolean;
   showHvn: boolean;
   showLvn: boolean;
@@ -396,6 +400,7 @@ export interface BigTradesSettings {
   textColor: string;
   showTooltip?: boolean;
   asciiRender?: boolean;
+  asciiDither?: boolean;
 
   // Zones Settings
   enableZones: boolean;
@@ -439,6 +444,7 @@ export interface AbsorptionSettings {
   zoneOpacity: number;
   showTooltip?: boolean;
   asciiRender?: boolean;
+  asciiDither?: boolean;
 }
 
 export type AbsorptionLabelStyle = "participant" | "direction";
@@ -470,6 +476,7 @@ export interface DeltaExhaustionSettings {
   showLabels: boolean;
   showTooltip?: boolean;
   asciiRender?: boolean;
+  asciiDither?: boolean;
 }
 
 export type LiquidationSide = "BUY" | "SELL";
@@ -537,6 +544,8 @@ export interface ChartThemeSettings {
   wickUpColor: string;
   wickDownColor: string;
   asciiCandles?: boolean;
+  asciiDitherMode?: AsciiDitherMode;
+  asciiDitherDensity?: number;
 
   // Scales & Lines
   noOverlappingLabels: boolean;

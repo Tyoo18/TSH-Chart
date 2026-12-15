@@ -346,6 +346,8 @@ export const OBSIDIAN_DARK_THEME: ChartThemeSettings = {
   wickUpColor: "#a1a1aa",
   wickDownColor: "#71717a",
   asciiCandles: false,
+  asciiDitherMode: "bayer8",
+  asciiDitherDensity: 100,
 
   noOverlappingLabels: true,
   showLastPriceLine: true,
@@ -387,6 +389,8 @@ export const PAPER_LIGHT_THEME: ChartThemeSettings = {
   wickUpColor: "#3f3f46",
   wickDownColor: "#18181b",
   asciiCandles: false,
+  asciiDitherMode: "bayer8",
+  asciiDitherDensity: 100,
 
   noOverlappingLabels: true,
   showLastPriceLine: true,
@@ -505,6 +509,7 @@ export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
   textColor: "#ffffff",
   showTooltip: true,
   asciiRender: false,
+  asciiDither: true,
 
   enableZones: true,
   biggestOnly: false,
@@ -530,6 +535,7 @@ export const DEFAULT_ABSORPTION_SETTINGS: AbsorptionSettings = {
   zoneOpacity: 18,
   showTooltip: true,
   asciiRender: false,
+  asciiDither: true,
 };
 
 export const DEFAULT_DELTA_EXHAUSTION_SETTINGS: DeltaExhaustionSettings = {
@@ -545,6 +551,7 @@ export const DEFAULT_DELTA_EXHAUSTION_SETTINGS: DeltaExhaustionSettings = {
   showLabels: true,
   showTooltip: true,
   asciiRender: false,
+  asciiDither: true,
 };
 
 export const DEFAULT_DELTA_SETTINGS: DeltaSettings = {
@@ -552,6 +559,7 @@ export const DEFAULT_DELTA_SETTINGS: DeltaSettings = {
   downColor: "#7e22ce",
   opacity: 70,
   asciiRender: false,
+  asciiDither: true,
   showHistogram: true,
   showCvdLine: true,
   cvdColor: "#f59e0b",
@@ -585,6 +593,7 @@ export const DEFAULT_VOLUME_PROFILE_SETTINGS: VolumeProfileSettings = {
   vwapLineWidth: 2,
   vwapHistogramOnly: false,
   asciiRender: false,
+  asciiDither: true,
   extendNakedVwap: false,
   showHvn: false,
   showLvn: false,

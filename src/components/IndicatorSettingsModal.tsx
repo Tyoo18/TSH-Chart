@@ -1248,19 +1248,37 @@ export const IndicatorSettingsModal: React.FC = () => {
                     />
                   </div>
 
-                  <div className="flex items-center justify-between">
-                    <span className="text-zinc-300">
-                      Dot-matrix / ASCII render
-                    </span>
-                    <ToggleSwitch
-                      checked={Boolean(bigTrades.asciiRender)}
-                      onChange={(asciiRender) =>
-                        updateIndicatorInstance(activeInstanceId, {
-                          bigTrades: { asciiRender },
-                        })
-                      }
-                      accentColor={theme.uiAccent}
-                    />
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-300">
+                        Dot-matrix / ASCII render
+                      </span>
+                      <ToggleSwitch
+                        checked={Boolean(bigTrades.asciiRender)}
+                        onChange={(asciiRender) =>
+                          updateIndicatorInstance(activeInstanceId, {
+                            bigTrades: { asciiRender },
+                          })
+                        }
+                        accentColor={theme.uiAccent}
+                      />
+                    </div>
+                    {bigTrades.asciiRender && (
+                      <div className="flex items-center justify-between border-l border-zinc-800 pl-3">
+                        <span className="text-xs text-zinc-400">
+                          Ordered dither fade
+                        </span>
+                        <ToggleSwitch
+                          checked={bigTrades.asciiDither ?? true}
+                          onChange={(asciiDither) =>
+                            updateIndicatorInstance(activeInstanceId, {
+                              bigTrades: { asciiDither },
+                            })
+                          }
+                          accentColor={theme.uiAccent}
+                        />
+                      </div>
+                    )}
                   </div>
                 </>
               )}
@@ -1541,17 +1559,37 @@ export const IndicatorSettingsModal: React.FC = () => {
                 />
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Dot-matrix / ASCII render</span>
-                <ToggleSwitch
-                  checked={Boolean(absorption.asciiRender)}
-                  onChange={(asciiRender) =>
-                    updateIndicatorInstance(activeInstanceId, {
-                      absorption: { asciiRender },
-                    })
-                  }
-                  accentColor={theme.uiAccent}
-                />
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Dot-matrix / ASCII render
+                  </span>
+                  <ToggleSwitch
+                    checked={Boolean(absorption.asciiRender)}
+                    onChange={(asciiRender) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        absorption: { asciiRender },
+                      })
+                    }
+                    accentColor={theme.uiAccent}
+                  />
+                </div>
+                {absorption.asciiRender && (
+                  <div className="flex items-center justify-between border-l border-zinc-800 pl-3">
+                    <span className="text-xs text-zinc-400">
+                      Ordered dither fade
+                    </span>
+                    <ToggleSwitch
+                      checked={absorption.asciiDither ?? true}
+                      onChange={(asciiDither) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          absorption: { asciiDither },
+                        })
+                      }
+                      accentColor={theme.uiAccent}
+                    />
+                  </div>
+                )}
               </div>
 
               <div
@@ -1962,17 +2000,37 @@ export const IndicatorSettingsModal: React.FC = () => {
                 </>
               )}
 
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Dot-matrix / ASCII render</span>
-                <ToggleSwitch
-                  checked={Boolean(volumeProfile.asciiRender)}
-                  onChange={(asciiRender) =>
-                    updateIndicatorInstance(activeInstanceId, {
-                      volumeProfile: { asciiRender },
-                    })
-                  }
-                  accentColor={theme.uiAccent}
-                />
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Dot-matrix / ASCII render
+                  </span>
+                  <ToggleSwitch
+                    checked={Boolean(volumeProfile.asciiRender)}
+                    onChange={(asciiRender) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { asciiRender },
+                      })
+                    }
+                    accentColor={theme.uiAccent}
+                  />
+                </div>
+                {volumeProfile.asciiRender && (
+                  <div className="flex items-center justify-between border-l border-zinc-800 pl-3">
+                    <span className="text-xs text-zinc-400">
+                      Ordered dither fade
+                    </span>
+                    <ToggleSwitch
+                      checked={volumeProfile.asciiDither ?? true}
+                      onChange={(asciiDither) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          volumeProfile: { asciiDither },
+                        })
+                      }
+                      accentColor={theme.uiAccent}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* HVN & LVN Nodes */}
@@ -2305,17 +2363,37 @@ export const IndicatorSettingsModal: React.FC = () => {
                 />
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Dot-matrix / ASCII render</span>
-                <ToggleSwitch
-                  checked={Boolean(volumeProfile.asciiRender)}
-                  onChange={(asciiRender) =>
-                    updateIndicatorInstance(activeInstanceId, {
-                      volumeProfile: { asciiRender },
-                    })
-                  }
-                  accentColor={theme.uiAccent}
-                />
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Dot-matrix / ASCII render
+                  </span>
+                  <ToggleSwitch
+                    checked={Boolean(volumeProfile.asciiRender)}
+                    onChange={(asciiRender) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        volumeProfile: { asciiRender },
+                      })
+                    }
+                    accentColor={theme.uiAccent}
+                  />
+                </div>
+                {volumeProfile.asciiRender && (
+                  <div className="flex items-center justify-between border-l border-zinc-800 pl-3">
+                    <span className="text-xs text-zinc-400">
+                      Ordered dither fade
+                    </span>
+                    <ToggleSwitch
+                      checked={volumeProfile.asciiDither ?? true}
+                      onChange={(asciiDither) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          volumeProfile: { asciiDither },
+                        })
+                      }
+                      accentColor={theme.uiAccent}
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-between">
@@ -2563,17 +2641,37 @@ export const IndicatorSettingsModal: React.FC = () => {
                 />
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Dot-matrix / ASCII render</span>
-                <ToggleSwitch
-                  checked={Boolean(delta.asciiRender)}
-                  onChange={(asciiRender) =>
-                    updateIndicatorInstance(activeInstanceId, {
-                      delta: { asciiRender },
-                    })
-                  }
-                  accentColor={theme.uiAccent}
-                />
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Dot-matrix / ASCII render
+                  </span>
+                  <ToggleSwitch
+                    checked={Boolean(delta.asciiRender)}
+                    onChange={(asciiRender) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        delta: { asciiRender },
+                      })
+                    }
+                    accentColor={theme.uiAccent}
+                  />
+                </div>
+                {delta.asciiRender && (
+                  <div className="flex items-center justify-between border-l border-zinc-800 pl-3">
+                    <span className="text-xs text-zinc-400">
+                      Ordered dither fade
+                    </span>
+                    <ToggleSwitch
+                      checked={delta.asciiDither ?? true}
+                      onChange={(asciiDither) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          delta: { asciiDither },
+                        })
+                      }
+                      accentColor={theme.uiAccent}
+                    />
+                  </div>
+                )}
               </div>
 
               <div

@@ -5,6 +5,7 @@ import {
   useTerminalStore,
 } from "../store/useTerminalStore";
 import type {
+  AsciiDitherMode,
   ChartThemeSettings,
   LineStyleType,
   PriceLineLength,
@@ -201,6 +202,16 @@ export const SettingsModal: React.FC = () => {
                     />
                     <span>Dot-matrix / ASCII body</span>
                   </label>
+                  {theme.asciiCandles && (
+                    <span
+                      className="font-mono text-[10px] uppercase"
+                      style={{ color: theme.uiTextMuted }}
+                    >
+                      {(theme.asciiDitherMode ?? "bayer8") === "off"
+                        ? "Uniform"
+                        : `${theme.asciiDitherMode ?? "bayer8"} · ${theme.asciiDitherDensity ?? 100}%`}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between">
@@ -576,7 +587,7 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 <div
-                  className="space-y-2.5 border-t pt-3"
+                  className="space-y-3 border-t pt-3"
                   style={{ borderColor: theme.uiBorder }}
                 >
                   <div className="flex items-center justify-between">
@@ -588,7 +599,7 @@ export const SettingsModal: React.FC = () => {
                         className="text-[11px]"
                         style={{ color: theme.uiTextMuted }}
                       >
-                        Ganti ikon toolbar & modal ke grid pixel 16x16
+                        Ganti ikon toolbar & modal ke grid dot-matrix 14x14
                       </div>
                     </div>
                     <input
@@ -597,6 +608,99 @@ export const SettingsModal: React.FC = () => {
                       onChange={(e) => setAsciiUiEnabled(e.target.checked)}
                       className="h-4 w-4 rounded"
                       style={checkboxStyle}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div style={{ color: theme.uiTextPrimary }}>
+                        Bayer Dither Matrix
+                      </div>
+                      <div
+                        className="text-[11px]"
+                        style={{ color: theme.uiTextMuted }}
+                      >
+                        Pola gradasi titik untuk VP, candle, dan histogram
+                      </div>
+                    </div>
+                    <div
+                      className="inline-flex overflow-hidden rounded border"
+                      style={{ borderColor: theme.uiBorder }}
+                    >
+                      {(
+                        [
+                          { id: "off", label: "Off" },
+                          { id: "bayer4", label: "4x4" },
+                          { id: "bayer8", label: "8x8" },
+                        ] as const
+                      ).map((opt) => {
+                        const active =
+                          (theme.asciiDitherMode ?? "bayer8") === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateTheme({
+                                asciiDitherMode: opt.id as AsciiDitherMode,
+                              })
+                            }
+                            className="px-2.5 py-1 font-mono text-[11px] transition-colors"
+                            style={{
+                              backgroundColor: active
+                                ? theme.uiAccent
+                                : theme.uiSurface,
+                              color: active
+                                ? theme.uiAccent
+                                : theme.uiTextMuted,
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span style={{ color: theme.uiTextPrimary }}>
+                        Dot-Matrix Dither Density
+                      </span>
+                      <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                        <span style={{ color: theme.uiTextPrimary }}>
+                          {theme.asciiDitherDensity ?? 100}%
+                        </span>
+                        {(theme.asciiDitherDensity ?? 100) !== 100 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateTheme({ asciiDitherDensity: 100 })
+                            }
+                            className="underline"
+                            style={{ color: theme.uiTextMuted }}
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={30}
+                      max={150}
+                      step={5}
+                      value={theme.asciiDitherDensity ?? 100}
+                      onChange={(e) =>
+                        updateTheme({
+                          asciiDitherDensity: Number(e.target.value),
+                        })
+                      }
+                      className="h-1.5 w-full cursor-pointer appearance-none rounded"
+                      style={{
+                        backgroundColor: theme.uiSurface,
+                        accentColor: theme.uiAccent,
+                      }}
                     />
                   </div>
 

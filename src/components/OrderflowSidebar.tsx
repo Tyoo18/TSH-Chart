@@ -60,7 +60,6 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-const ASCII_METER_SEGMENTS = 12;
 
 export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
   ({ aggregatorRef, latestDepthRef }) => {
@@ -171,13 +170,6 @@ export const OrderflowSidebar: React.FC<OrderflowSidebarProps> = React.memo(
     const totalBookQty = totalAskQty + totalAskQty;
     const bidRatioPct =
       totalBookQty > 0 ? (totalBidQty / totalBookQty) * 100 : 50;
-    const filledAsciiSegments = Math.max(
-      0,
-      Math.min(
-        ASCII_METER_SEGMENTS,
-        Math.round((bidRatioPct / 100) * ASCII_METER_SEGMENTS),
-      ),
-    );
 
     const maxLevelQty = Math.max(
       ...asks.map((a) => a.qty),
