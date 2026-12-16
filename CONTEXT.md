@@ -181,9 +181,13 @@ Setiap indikator baru di TSH-Chart mengikuti alur standar berikut:
   - [x] **2B — Store & Canvas Renderer:** Daftarkan indikator di `src/store/useTerminalStore.ts` + render di `src/plugins/FootprintPrimitive.ts` sebagai strip tipis horizontal 1 price-bin menggunakan warna `uiBidColor`/`uiAskColor` (dengan fallback default) dan opacity / dot-matrix Ordered Dither (`src/utils/asciiCanvas.ts`), tag nominal wall aktif, dan penanda putus/`x` untuk _pulled wall_.
   - [x] **2C — Integrasi Chart & Settings UI:** Sambungkan stream data & `LiquidityHeatmapTracker` ke primitive di `src/components/ChartContainer.tsx` + tambah tab pengaturan `Liquidity Heatmap` di `src/components/IndicatorSettingsModal.tsx`.
 
-- [ ] **Priority 2 — Header Telemetry Pill: Funding Rate & Perp-Spot Basis**
-  - [ ] Subscribe `<symbol>@markPrice@1s` di `src/core/BinanceStream.ts` dan tampilkan sebagai pill informasi ringkas di `src/components/Header.tsx` (bukan indikator sub-pane).
-  - [ ] Sediakan 3 status kondisi otomatis (`Normal`, `Elevated`, `Warning`) beserta tooltip deskriptif singkat mengenai kondisi _crowded positioning_ atau potensi _trap/squeeze_.
+- [ ] **[SKIPPED] Priority 2 — Header Telemetry Pill: Funding Rate & Perp-Spot Basis**
+  - [ ] _(Skipped)_ **Step 2A — Kontrak Tipe & Stream `@markPrice@1s`:**
+    - `src/types/market.ts`: Menambah kontrak data telemetri (`MarkPriceTelemetry`: `markPrice`, `indexPrice`, `fundingRate`, `nextFundingTime`, `basisPct`).
+    - `src/core/BinanceStream.ts`: Subscribe WebSocket `<symbol>@markPrice@1s` lengkap dengan auto-reconnect, visibility recovery, dan cleanup di `disconnect()`.
+  - [ ] _(Skipped)_ **Step 2B — State Wiring & UI Pill di Header:**
+    - `src/components/ChartContainer.tsx` & `src/App.tsx` (atau `useTerminalStore.ts`): Menyambungkan callback telemetri dari `BinanceStream` ke `Header`.
+    - `src/components/Header.tsx`: Menampilkan pill ringkas Funding Rate & Perp-Spot Basis dengan 3 status otomatis (`Normal`, `Elevated`, `Warning`) serta tooltip deskriptif singkat mengenai kondisi _crowded positioning_ atau potensi _trap/squeeze_.
 
 - [ ] **Priority 3 — Paper Trading / Sim Execution (MT5 Ticket-Based + Anti-Clutter)**
   - [ ] Model _ticket-based_ ala MT5 (mendukung _layering_: tiap entry punya garis harga & SL/TP independen, tidak dilebur jadi satu harga rata-rata) dengan eksekusi `Buy/Sell Market` cepat maupun klik langsung di baris DOM (`src/components/OrderflowSidebar.tsx`) untuk pasang `Limit`/`Stop`.
