@@ -75,7 +75,8 @@ export type IndicatorId =
   | "absorption"
   | "delta_exhaustion"
   | "open_interest"
-  | "liquidations";
+  | "liquidations"
+  | "liquidity_heatmap";
 
 export type IndicatorCategory = "orderflow" | "volumes";
 
@@ -450,6 +451,37 @@ export interface AbsorptionSettings {
   asciiDither?: boolean;
 }
 
+export interface LiquidityHeatmapSettings {
+  minWallUsd: number; // 0 = auto per simbol
+  binMultiplier: number; // Kelipatan dari baseTick simbol
+  maxTracks: number; // Batas jumlah strip wall agar chart tetap bersih
+  minPersistBars: number; // Minimal durasi candle agar flicker terfilter
+  showLabels: boolean; // Tag nominal USD di ujung kanan wall aktif
+  showPulledMarkers: boolean; // Penanda 'x' jika wall ditarik sebelum tersentuh harga
+  pulledFadeBars: number; // Berapa bar marker pulled tetap terlihat setelah ditarik
+  bidColor: string;
+  askColor: string;
+  minOpacity: number;
+  maxOpacity: number;
+  asciiRender?: boolean;
+  asciiDither?: boolean;
+}
+
+export interface LiquidityWallTrack {
+  id: string;
+  side: "bid" | "ask";
+  priceLow: number;
+  priceHigh: number;
+  midPrice: number;
+  startTime: number; // Open time candle (detik) saat wall muncul
+  endTime: number; // Open time candle (detik) terakhir wall aktif
+  peakUsd: number;
+  currentUsd: number;
+  isActive: boolean;
+  isPulled: boolean;
+  pulledTime?: number;
+}
+
 export type AbsorptionLabelStyle = "participant" | "direction";
 
 export type DeltaExhaustionSide = "bullish" | "bearish";
@@ -532,6 +564,7 @@ export interface IndicatorInstance {
   deltaExhaustion?: DeltaExhaustionSettings;
   openInterest?: OpenInterestSettings;
   liquidations?: LiquidationsSettings;
+  liquidityHeatmap?: LiquidityHeatmapSettings;
 }
 
 export interface ChartThemeSettings {

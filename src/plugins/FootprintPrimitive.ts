@@ -55,6 +55,8 @@ import type {
   VolumeProfileSettings,
   VwapPeriod,
   VwapSettings,
+  LiquidityHeatmapSettings,
+  LiquidityWallTrack,
 } from "../types/market";
 
 type CanvasTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
@@ -103,6 +105,8 @@ export interface FootprintOverlayOptions {
   absorptions?: AbsorptionSettings[];
   deltaExhaustions?: DeltaExhaustionSettings[];
   liquidations?: LiquidationsSettings[];
+  liquidityHeatmaps?: LiquidityHeatmapSettings[];
+  liquidityWallTracks?: LiquidityWallTrack[];
   theme: ChartThemeSettings;
 }
 
@@ -884,6 +888,234 @@ class FootprintPaneRenderer implements IPrimitivePaneRenderer {
         verticalPixelRatio: vRatio,
       }) => {
         ctx.save();
+
+        // 0. RENDER WALL-ONLY LIQUIDITY HEATMAP
+        const heatmapConfigs = opts.liquidityHeatmaps ?? [];
+        const wallTracks = opts.liquidityWallTracks ?? [];
+        if (
+          heatmapConfigs.length > 0 &&
+          wallTracks.length > 0 &&
+          candles.length > 0
+        ) {
+          const hmCfg = heatmapConfigs[0];
+          const minOp = Math.max(
+            0.05,
+            Math.min(0.95, (hmCfg.minOpacity ?? 20) / 100),
+          );
+          const maxOp = Math.max(
+            minOp,
+            Math.min(1, (hmCfg.maxOpacity ?? 85) / 100),
+          );
+          const isAsciiHm = Boolean(hmCfg.asciiRender ?? theme.asciiCandles);
+          const useDitherHm = hmCfg.asciiDither ?? true;
+
+          let minPeakUsd = Number.POSITIVE_INFINITY;
+          let maxPeakUsd = 0;
+          for (const tr of wallTracks) {
+            if (tr.peakUsd < minPeakUsd) minPeakUsd = tr.peakUsd;
+            if (tr.peakUsd > maxPeakUsd) maxPeakUsd = tr.peakUsd;
+          }
+          if (!Number.isFinite(minPeakUsd)) minPeakUsd = 0;
+
+          const latestCandleTime = candles[candles.length - 1].time;
+          const tfSecEstimate =
+            candles.length >= 2
+              ? Math.max(
+                  1,
+                  candles[candles.length - 1].time -
+                    candles[candles.length - 2].time,
+                )
+              : 60;
+          const maxPulledAgeSec =
+            Math.max(1, hmCfg.pulledFadeBars ?? 6) * tfSecEstimate;
+
+          const formatWallUsd = (usd: number): string => {
+            if (usd >= 1_000_000) return `$${(usd / 1_000_000).toFixed(2)}M`;
+            if (usd >= 1_000) return `$${Math.round(usd / 1_000)}K`;
+            return `$${Math.round(usd)}`;
+          };
+
+          for (const track of wallTracks) {
+            if (
+              !track.isActive &&
+              track.isPulled &&
+              track.pulledTime !== undefined &&
+              latestCandleTime - track.pulledTime > maxPulledAgeSec
+            ) {
+              continue;
+            }
+
+            const startCoord = timeScale.timeToCoordinate(
+              track.startTime as Time,
+            );
+            let xStart: number;
+            if (startCoord !== null) {
+              xStart = startCoord * hRatio;
+            } else if (track.startTime < candles[0].time) {
+              xStart = 0;
+            } else {
+              continue;
+            }
+
+            let xEnd: number;
+            if (track.isActive) {
+              xEnd = bitmapSize.width;
+            } else {
+              const endCoord = timeScale.timeToCoordinate(
+                track.endTime as Time,
+              );
+              if (endCoord === null) continue;
+              xEnd = endCoord * hRatio + barSpacing * hRatio * 0.5;
+            }
+
+            if (xEnd <= Math.max(0, xStart)) continue;
+            const clampedStart = Math.max(0, xStart);
+            const stripW = xEnd - clampedStart;
+            if (stripW < 1) continue;
+
+            const yTopC = this.series.priceToCoordinate(track.priceHigh);
+            const yBotC = this.series.priceToCoordinate(track.priceLow);
+            if (yTopC === null || yBotC === null) continue;
+
+            const rawTop = Math.min(yTopC, yBotC) * vRatio;
+            const rawBot = Math.max(yTopC, yBotC) * vRatio;
+            const midY = (rawTop + rawBot) * 0.5;
+            const stripH = Math.max(
+              2.5 * vRatio,
+              Math.min(7 * vRatio, rawBot - rawTop),
+            );
+            const stripTop = midY - stripH * 0.5;
+
+            const baseColor =
+              track.side === "bid"
+                ? hmCfg.bidColor || theme.uiBidColor || "#10b981"
+                : hmCfg.askColor || theme.uiAskColor || "#f43f5e";
+
+            const strength =
+              maxPeakUsd > minPeakUsd
+                ? Math.max(
+                    0,
+                    Math.min(
+                      1,
+                      (track.peakUsd - minPeakUsd) / (maxPeakUsd - minPeakUsd),
+                    ),
+                  )
+                : 0.65;
+            const alpha =
+              (minOp + strength * (maxOp - minOp)) * (track.isActive ? 1 : 0.5);
+
+            if (isAsciiHm) {
+              const binSpan = Math.max(1e-8, track.priceHigh - track.priceLow);
+              drawDotMatrixHorizontalBar(
+                ctx,
+                clampedStart,
+                stripTop,
+                stripW,
+                stripH,
+                hRatio,
+                vRatio,
+                hexToRgba(baseColor, Math.min(0.95, alpha * 1.15)),
+                false,
+                resolveCanvasDither(
+                  {
+                    density: Math.max(0.3, Math.min(1, 0.35 + strength * 0.65)),
+                    fade: track.isActive ? "none" : "left-to-right",
+                    minDensity: 0.1,
+                    maxDensity: 1,
+                    curve: 1.15,
+                    matrixSize: 8,
+                    phaseY: Math.round(track.midPrice / binSpan),
+                  },
+                  useDitherHm,
+                  theme.asciiDitherMode ?? "bayer8",
+                  theme.asciiDitherDensity ?? 100,
+                ),
+              );
+            } else {
+              ctx.fillStyle = hexToRgba(baseColor, alpha);
+              ctx.fillRect(clampedStart, stripTop, stripW, stripH);
+
+              if (track.isActive) {
+                ctx.strokeStyle = hexToRgba(
+                  baseColor,
+                  Math.min(0.9, alpha * 1.35),
+                );
+                ctx.lineWidth = 0.75 * vRatio;
+                ctx.beginPath();
+                ctx.moveTo(clampedStart, stripTop);
+                ctx.lineTo(xEnd, stripTop);
+                ctx.stroke();
+              }
+            }
+
+            // Penanda Pulled Liquidity (wall ditarik sebelum tersentuh harga)
+            if (
+              !track.isActive &&
+              track.isPulled &&
+              (hmCfg.showPulledMarkers ?? true)
+            ) {
+              const markerR = 3.2 * hRatio;
+              const tailW = Math.min(
+                bitmapSize.width - xEnd,
+                barSpacing * hRatio * 2,
+              );
+
+              ctx.save();
+              ctx.strokeStyle = hexToRgba(
+                baseColor,
+                Math.min(0.92, alpha * 1.55),
+              );
+              ctx.lineWidth = 1.1 * vRatio;
+
+              if (tailW > 2) {
+                ctx.setLineDash([2 * hRatio, 2.5 * hRatio]);
+                ctx.beginPath();
+                ctx.moveTo(xEnd, midY);
+                ctx.lineTo(xEnd + tailW, midY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+              }
+
+              ctx.beginPath();
+              ctx.moveTo(xEnd - markerR, midY - markerR);
+              ctx.lineTo(xEnd + markerR, midY + markerR);
+              ctx.moveTo(xEnd + markerR, midY - markerR);
+              ctx.lineTo(xEnd - markerR, midY + markerR);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // Tag nominal USD untuk wall yang masih aktif di sisi kanan
+            if (track.isActive && (hmCfg.showLabels ?? true)) {
+              const usdVal =
+                track.currentUsd > 0 ? track.currentUsd : track.peakUsd;
+              const tagText = formatWallUsd(usdVal);
+              const fontSize = Math.round(9.5 * vRatio);
+              ctx.save();
+              ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+              const textW = ctx.measureText(tagText).width;
+              const padX = 4 * hRatio;
+              const boxH = fontSize + 4 * vRatio;
+              const boxW = textW + padX * 2;
+              const boxX = bitmapSize.width - boxW - 4 * hRatio;
+              const boxY = midY - boxH * 0.5;
+
+              if (boxX > clampedStart + 8 * hRatio) {
+                ctx.fillStyle = hexToRgba(theme.background, 0.86);
+                ctx.fillRect(boxX, boxY, boxW, boxH);
+                ctx.strokeStyle = hexToRgba(baseColor, 0.55);
+                ctx.lineWidth = 0.75 * vRatio;
+                ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+                ctx.fillStyle = baseColor;
+                ctx.textBaseline = "middle";
+                ctx.textAlign = "left";
+                ctx.fillText(tagText, boxX + padX, midY);
+              }
+              ctx.restore();
+            }
+          }
+        }
 
         // =========================================================================
         // 1. RENDER AUTO VOLUME PROFILE (FIXED TICKS PER ROW — NO ZOOM RE-BINNING)

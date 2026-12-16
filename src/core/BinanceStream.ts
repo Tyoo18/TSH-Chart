@@ -17,6 +17,7 @@ interface StreamCallbacks {
   onHistoricalTrades: (trades: AggTrade[]) => void;
   onTrade: (trade: AggTrade) => void;
   onDepth: (depth: OrderBookSnapshot) => void;
+  onDeepDepth?: (depth: OrderBookSnapshot) => void;
   onStatusChange: (status: ConnectionStatus) => void;
   onHistoricalOpenInterest?: (points: OpenInterestPoint[]) => void;
   onOpenInterest?: (point: OpenInterestPoint) => void;
@@ -1098,6 +1099,7 @@ export class BinanceStream {
   private depthWs: WebSocket | null = null;
   private tradeReconnectTimer: number | null = null;
   private depthReconnectTimer: number | null = null;
+  private deepDepthPollTimer: number | null = null;
   private fallbackPollTimer: number | null = null;
   private liveFlushTimer: number | null = null;
   private restAbortController: AbortController | null = null;
@@ -1261,6 +1263,7 @@ export class BinanceStream {
     this.startFallbackPoller(symbol, currentSession, abortController.signal);
 
     this.openLiquidationSocket(symbol, currentSession);
+    this.startDeepDepthPoller(symbol, currentSession, abortController.signal);
 
     // 2. Render instan dari memory cache saat ganti timeframe
     const cacheKey = `${symbol}_${timeframe}`;
@@ -2188,6 +2191,59 @@ export class BinanceStream {
         }
       }, delay);
     };
+  }
+
+  private startDeepDepthPoller(
+    symbol: PairSymbol,
+    session: number,
+    signal: AbortSignal,
+  ): void {
+    if (this.deepDepthPollTimer !== null) {
+      clearInterval(this.deepDepthPollTimer);
+      this.deepDepthPollTimer = null;
+    }
+
+    const poll = async () => {
+      if (session !== this.sessionId || this.isDestroyed) return;
+      if (!this.callbacks.onDeepDepth) return;
+
+      const data = await this.fetchJson<{
+        lastUpdateId?: number;
+        bids?: [string, string][];
+        asks?: [string, string][];
+      }>(
+        `${FAPI_BASE}/depth?symbol=${encodeURIComponent(symbol)}&limit=500`,
+        signal,
+        5000,
+      );
+
+      if (
+        !data ||
+        session !== this.sessionId ||
+        this.isDestroyed ||
+        !Array.isArray(data.bids) ||
+        !Array.isArray(data.asks)
+      ) {
+        return;
+      }
+
+      this.callbacks.onDeepDepth?.({
+        lastUpdateId: Number(data.lastUpdateId ?? 0),
+        bids: data.bids.map(([priceStr, qtyStr]) => ({
+          price: parseFloat(priceStr),
+          qty: parseFloat(qtyStr),
+        })),
+        asks: data.asks.map(([priceStr, qtyStr]) => ({
+          price: parseFloat(priceStr),
+          qty: parseFloat(qtyStr),
+        })),
+      });
+    };
+
+    void poll();
+    this.deepDepthPollTimer = window.setInterval(() => {
+      void poll();
+    }, 2000);
   }
 
   private openLiquidationSocket(symbol: PairSymbol, session: number): void {

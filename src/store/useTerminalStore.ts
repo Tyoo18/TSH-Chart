@@ -26,6 +26,7 @@ import type {
   Timeframe,
   VolumeProfileSettings,
   VwapSettings,
+  LiquidityHeatmapSettings,
 } from "../types/market";
 
 export interface SummaryBoxColorSettings {
@@ -304,6 +305,13 @@ export const ALL_INDICATOR_CATALOG: Array<{
       "Real-time forced liquidation markers & notional bubbles from Binance Futures",
   },
   {
+    id: "liquidity_heatmap",
+    name: "Liquidity Heatmap",
+    category: "orderflow",
+    description:
+      "Minimalist wall-only orderbook liquidity tracks with active USD tags & pulled wall markers",
+  },
+  {
     id: "volume_profile",
     name: "Auto Volume Profile",
     category: "volumes",
@@ -502,8 +510,8 @@ export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
   hollowFill: false,
   showText: true,
   stdDev: 2.5,
-  minSize: 7,
-  maxSize: 34,
+  minSize: 6,
+  maxSize: 32,
   minOpacity: 18,
   maxOpacity: 48,
   askColor: "#00e600",
@@ -514,8 +522,8 @@ export const DEFAULT_BIG_TRADES_SETTINGS: BigTradesSettings = {
   asciiRender: false,
   asciiDither: true,
 
-  enableZones: true,
-  biggestOnly: false,
+  enableZones: false,
+  biggestOnly: true,
   zoneAskColor: "#00e600",
   zoneBidColor: "#7e22ce",
   zoneOpacity: 24,
@@ -535,8 +543,24 @@ export const DEFAULT_ABSORPTION_SETTINGS: AbsorptionSettings = {
   showScoreLabels: true,
   enableZones: true,
   zoneBars: 0,
-  zoneOpacity: 18,
+  zoneOpacity: 10,
   showTooltip: true,
+  asciiRender: false,
+  asciiDither: true,
+};
+
+export const DEFAULT_LIQUIDITY_HEATMAP_SETTINGS: LiquidityHeatmapSettings = {
+  minWallUsd: 0, // 0 = auto per simbol
+  binMultiplier: 0, // 0 = auto per simbol
+  maxTracks: 40,
+  minPersistBars: 2,
+  showLabels: true,
+  showPulledMarkers: true,
+  pulledFadeBars: 6,
+  bidColor: "#10b981",
+  askColor: "#f43f5e",
+  minOpacity: 20,
+  maxOpacity: 85,
   asciiRender: false,
   asciiDither: true,
 };
@@ -662,6 +686,7 @@ export function formatIndicatorInstanceName(
     | "deltaExhaustion"
     | "openInterest"
     | "liquidations"
+    | "liquidityHeatmap"
   >,
 ): string {
   if (inst.id === "footprint") {
@@ -739,6 +764,19 @@ export function formatIndicatorInstanceName(
           )}k`
         : `$${liq.minNotionalUsd}`;
     return `Liquidations (≥ ${minLabel})`;
+  }
+  if (inst.id === "liquidity_heatmap") {
+    const lh = inst.liquidityHeatmap ?? DEFAULT_LIQUIDITY_HEATMAP_SETTINGS;
+    if (lh.minWallUsd > 0) {
+      const label =
+        lh.minWallUsd >= 1_000_000
+          ? `$${(lh.minWallUsd / 1_000_000).toFixed(1)}M`
+          : lh.minWallUsd >= 1000
+            ? `$${Math.round(lh.minWallUsd / 1000)}K`
+            : `$${lh.minWallUsd}`;
+      return `Liquidity Heatmap (≥ ${label})`;
+    }
+    return "Liquidity Heatmap (Auto)";
   }
   return "Volume Delta";
 }
@@ -862,6 +900,18 @@ function createDefaultInstance(
       name: formatIndicatorInstanceName({ id, liquidations }),
       visible: true,
       liquidations,
+    };
+  }
+  if (id === "liquidity_heatmap") {
+    const liquidityHeatmap: LiquidityHeatmapSettings = {
+      ...DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
+    };
+    return {
+      instanceId: createInstanceId(id),
+      id,
+      name: formatIndicatorInstanceName({ id, liquidityHeatmap }),
+      visible: true,
+      liquidityHeatmap,
     };
   }
   const delta: DeltaSettings = { ...DEFAULT_DELTA_SETTINGS };
@@ -1036,6 +1086,7 @@ interface TerminalState {
       deltaExhaustion?: Partial<DeltaExhaustionSettings>;
       openInterest?: Partial<OpenInterestSettings>;
       liquidations?: Partial<LiquidationsSettings>;
+      liquidityHeatmap?: Partial<LiquidityHeatmapSettings>;
     },
   ) => void;
   replaceIndicatorInstance: (
@@ -1278,6 +1329,21 @@ function loadInitialIndicators(): IndicatorInstance[] {
           name: formatIndicatorInstanceName({
             id: "liquidations",
             liquidations: liq,
+          }),
+        };
+      }
+      if (item.id === "liquidity_heatmap") {
+        const lh: LiquidityHeatmapSettings = {
+          ...DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
+          ...(item.liquidityHeatmap ?? {}),
+        };
+        return {
+          ...item,
+          instanceId,
+          liquidityHeatmap: lh,
+          name: formatIndicatorInstanceName({
+            id: "liquidity_heatmap",
+            liquidityHeatmap: lh,
           }),
         };
       }
@@ -1853,6 +1919,21 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
             name: formatIndicatorInstanceName({
               id: "liquidations",
               liquidations: updatedLiq,
+            }),
+          };
+        }
+
+        if (ind.id === "liquidity_heatmap" && payload.liquidityHeatmap) {
+          const updatedLh: LiquidityHeatmapSettings = {
+            ...(ind.liquidityHeatmap ?? DEFAULT_LIQUIDITY_HEATMAP_SETTINGS),
+            ...payload.liquidityHeatmap,
+          };
+          return {
+            ...ind,
+            liquidityHeatmap: updatedLh,
+            name: formatIndicatorInstanceName({
+              id: "liquidity_heatmap",
+              liquidityHeatmap: updatedLh,
             }),
           };
         }

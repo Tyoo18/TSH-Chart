@@ -12,6 +12,7 @@ import {
   DEFAULT_OPEN_INTEREST_SETTINGS,
   DEFAULT_VOLUME_PROFILE_SETTINGS,
   DEFAULT_VWAP_SETTINGS,
+  DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
   type ExtendedFootprintSettings,
   getDefaultVpTicksPerRow,
   getQuickVpTicksPerRow,
@@ -252,6 +253,11 @@ export const IndicatorSettingsModal: React.FC = () => {
   const absorption = {
     ...DEFAULT_ABSORPTION_SETTINGS,
     ...(activeInstance.absorption ?? {}),
+  };
+
+  const liquidityHeatmap = {
+    ...DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
+    ...(activeInstance.liquidityHeatmap ?? {}),
   };
 
   const volumeProfile = {
@@ -1653,6 +1659,243 @@ export const IndicatorSettingsModal: React.FC = () => {
                   </div>
                 </>
               )}
+            </>
+          )}
+
+          {activeInstance.id === "liquidity_heatmap" && (
+            <>
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-zinc-300">Min Wall Size (USD)</span>
+                  <p className="text-[10px] text-zinc-500">0 = Auto per pair</p>
+                </div>
+                <NumericInput
+                  value={liquidityHeatmap.minWallUsd}
+                  min={0}
+                  max={100000000}
+                  step="1000"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      liquidityHeatmap: { minWallUsd: val },
+                    })
+                  }
+                  className="w-28 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-zinc-300">Price Bin Multiplier</span>
+                  <p className="text-[10px] text-zinc-500">
+                    0 = Auto × base tick
+                  </p>
+                </div>
+                <NumericInput
+                  value={liquidityHeatmap.binMultiplier}
+                  min={0}
+                  max={500}
+                  step="1"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      liquidityHeatmap: { binMultiplier: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Min Persistence (Bars)</span>
+                <NumericInput
+                  value={liquidityHeatmap.minPersistBars}
+                  min={1}
+                  max={50}
+                  step="1"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      liquidityHeatmap: { minPersistBars: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Max Wall Tracks</span>
+                <NumericInput
+                  value={liquidityHeatmap.maxTracks}
+                  min={5}
+                  max={200}
+                  step="1"
+                  onCommit={(val) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      liquidityHeatmap: { maxTracks: Math.round(val) },
+                    })
+                  }
+                  className="w-24 rounded border px-2.5 py-1 font-mono text-xs text-zinc-100 outline-none"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Bid / Ask Wall Colors</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-zinc-400">Bid</span>
+                  <TvColorPicker
+                    value={liquidityHeatmap.bidColor}
+                    onChange={(bidColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        liquidityHeatmap: { bidColor },
+                      })
+                    }
+                  />
+                  <span className="text-[10px] text-zinc-400">Ask</span>
+                  <TvColorPicker
+                    value={liquidityHeatmap.askColor}
+                    onChange={(askColor) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        liquidityHeatmap: { askColor },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Min / Max Opacity (%)</span>
+                <div className="flex items-center gap-2">
+                  <NumericInput
+                    value={liquidityHeatmap.minOpacity}
+                    min={5}
+                    max={95}
+                    step="5"
+                    onCommit={(val) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        liquidityHeatmap: { minOpacity: Math.round(val) },
+                      })
+                    }
+                    className="w-16 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                    style={inputStyle}
+                  />
+                  <span className="text-xs text-zinc-500">–</span>
+                  <NumericInput
+                    value={liquidityHeatmap.maxOpacity}
+                    min={10}
+                    max={100}
+                    step="5"
+                    onCommit={(val) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        liquidityHeatmap: { maxOpacity: Math.round(val) },
+                      })
+                    }
+                    className="w-16 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                    style={inputStyle}
+                  />
+                </div>
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Show Active Wall USD Tag</span>
+                <ToggleSwitch
+                  checked={liquidityHeatmap.showLabels}
+                  onChange={(showLabels) =>
+                    updateIndicatorInstance(activeInstanceId, {
+                      liquidityHeatmap: { showLabels },
+                    })
+                  }
+                  accentColor={theme.uiAccent}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Show Pulled Wall Markers (×)
+                  </span>
+                  <ToggleSwitch
+                    checked={liquidityHeatmap.showPulledMarkers}
+                    onChange={(showPulledMarkers) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        liquidityHeatmap: { showPulledMarkers },
+                      })
+                    }
+                    accentColor={theme.uiAccent}
+                  />
+                </div>
+                {liquidityHeatmap.showPulledMarkers && (
+                  <div className="flex items-center justify-between border-l border-zinc-800 pl-3">
+                    <span className="text-xs text-zinc-400">
+                      Pulled Marker Fade (Bars)
+                    </span>
+                    <NumericInput
+                      value={liquidityHeatmap.pulledFadeBars}
+                      min={1}
+                      max={50}
+                      step="1"
+                      onCommit={(val) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          liquidityHeatmap: {
+                            pulledFadeBars: Math.round(val),
+                          },
+                        })
+                      }
+                      className="w-20 rounded border px-2 py-1 font-mono text-xs text-zinc-100 outline-none"
+                      style={inputStyle}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: theme.uiBorder }}
+              />
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">
+                    Dot-matrix / ASCII render
+                  </span>
+                  <ToggleSwitch
+                    checked={Boolean(liquidityHeatmap.asciiRender)}
+                    onChange={(asciiRender) =>
+                      updateIndicatorInstance(activeInstanceId, {
+                        liquidityHeatmap: { asciiRender },
+                      })
+                    }
+                    accentColor={theme.uiAccent}
+                  />
+                </div>
+                {liquidityHeatmap.asciiRender && (
+                  <div className="flex items-center justify-between border-l border-zinc-800 pl-3">
+                    <span className="text-xs text-zinc-400">
+                      Ordered dither fade
+                    </span>
+                    <ToggleSwitch
+                      checked={liquidityHeatmap.asciiDither ?? true}
+                      onChange={(asciiDither) =>
+                        updateIndicatorInstance(activeInstanceId, {
+                          liquidityHeatmap: { asciiDither },
+                        })
+                      }
+                      accentColor={theme.uiAccent}
+                    />
+                  </div>
+                )}
+              </div>
             </>
           )}
 

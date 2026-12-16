@@ -18,8 +18,9 @@ import {
   type Time,
   createChart,
 } from "lightweight-charts";
-import { BinanceStream } from "../core/BinanceStream";
+import { BinanceStream, getSymbolBaseTick } from "../core/BinanceStream";
 import { CandleAggregator, TIMEFRAME_SECONDS } from "../core/CandleAggregator";
+import { LiquidityHeatmapTracker } from "../core/LiquidityHeatmapTracker";
 import {
   type DrawingOverlayOptions,
   DrawingPrimitive,
@@ -37,6 +38,7 @@ import {
   DEFAULT_FOOTPRINT_SETTINGS,
   DEFAULT_FOOTPRINT_TABLE_SETTINGS,
   DEFAULT_LIQUIDATIONS_SETTINGS,
+  DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
   DEFAULT_OPEN_INTEREST_SETTINGS,
   DEFAULT_VOLUME_PROFILE_SETTINGS,
   DEFAULT_VWAP_SETTINGS,
@@ -1438,6 +1440,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       [indicators],
     );
 
+    const visibleLiquidityHeatmaps = useMemo(
+      () =>
+        indicators
+          .filter((i) => i.id === "liquidity_heatmap" && i.visible)
+          .map((i) => i.liquidityHeatmap ?? DEFAULT_LIQUIDITY_HEATMAP_SETTINGS),
+      [indicators],
+    );
+
     const activeDeltaInstance = useMemo(
       () => indicators.find((i) => i.id === "delta" && i.visible),
       [indicators],
@@ -1493,6 +1503,42 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
     const timeframeRef = useRef(timeframe);
     timeframeRef.current = timeframe;
 
+    const activeHeatmapCfg = visibleLiquidityHeatmaps[0] ?? null;
+    const activeHeatmapCfgRef = useRef(activeHeatmapCfg);
+    activeHeatmapCfgRef.current = activeHeatmapCfg;
+
+    const heatmapTrackerRef = useRef<LiquidityHeatmapTracker | null>(null);
+    if (!heatmapTrackerRef.current) {
+      const initCfg = activeHeatmapCfg ?? DEFAULT_LIQUIDITY_HEATMAP_SETTINGS;
+      heatmapTrackerRef.current = new LiquidityHeatmapTracker(
+        symbol,
+        getSymbolBaseTick(symbol),
+        timeframe,
+        initCfg.binMultiplier,
+        initCfg.minWallUsd,
+      );
+    }
+
+    const prevHeatmapSymbolRef = useRef(symbol);
+    const prevHeatmapTfRef = useRef(timeframe);
+    if (prevHeatmapSymbolRef.current !== symbol) {
+      heatmapTrackerRef.current.reset(
+        symbol,
+        getSymbolBaseTick(symbol),
+        timeframe,
+      );
+      prevHeatmapSymbolRef.current = symbol;
+      prevHeatmapTfRef.current = timeframe;
+    } else if (prevHeatmapTfRef.current !== timeframe) {
+      heatmapTrackerRef.current.setTimeframe(timeframe);
+      prevHeatmapTfRef.current = timeframe;
+    }
+
+    const currentWallTracks =
+      activeHeatmapCfg && heatmapTrackerRef.current
+        ? heatmapTrackerRef.current.getTracks(activeHeatmapCfg)
+        : [];
+
     const optionsRef = useRef({
       symbol,
       footprints: visibleFootprints,
@@ -1502,6 +1548,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       vwaps: visibleVwaps,
       absorptions: visibleAbsorptions,
       liquidations: visibleLiquidations,
+      liquidityHeatmaps: visibleLiquidityHeatmaps,
+      liquidityWallTracks: currentWallTracks,
       theme,
     });
     optionsRef.current = {
@@ -1513,6 +1561,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       vwaps: visibleVwaps,
       absorptions: visibleAbsorptions,
       liquidations: visibleLiquidations,
+      liquidityHeatmaps: visibleLiquidityHeatmaps,
+      liquidityWallTracks: currentWallTracks,
       theme,
     };
 
@@ -2734,6 +2784,16 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         };
       }
 
+      if (visibleLiquidityHeatmaps[0] && heatmapTrackerRef.current) {
+        heatmapTrackerRef.current.updateConfig(visibleLiquidityHeatmaps[0]);
+        optionsRef.current = {
+          ...optionsRef.current,
+          liquidityHeatmaps: visibleLiquidityHeatmaps,
+          liquidityWallTracks: heatmapTrackerRef.current.getTracks(
+            visibleLiquidityHeatmaps[0],
+          ),
+        };
+      }
       oiLineSeriesRef.current?.applyOptions({
         color: openInterestStyle.lineColor,
       });
@@ -2753,6 +2813,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
       visibleVwaps,
       visibleAbsorptions,
       visibleLiquidations,
+      visibleLiquidityHeatmaps,
       deltaStyle,
       showOpenInterest,
       openInterestStyle,
@@ -3144,6 +3205,21 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
           hudDirty = true;
         },
         onTrade: (trade) => {
+          const hmCfg = activeHeatmapCfgRef.current;
+          const hmTracker = heatmapTrackerRef.current;
+          if (hmCfg && hmTracker) {
+            const prevRev = hmTracker.getRevision();
+            hmTracker.onTradePrice(trade.price);
+            if (hmTracker.getRevision() !== prevRev) {
+              optionsRef.current = {
+                ...optionsRef.current,
+                liquidityHeatmaps: [hmCfg],
+                liquidityWallTracks: hmTracker.getTracks(hmCfg),
+              };
+              primitiveRef.current?.setOptions(optionsRef.current);
+            }
+          }
+
           const updatedCandle = aggregatorRef.current.processTrade(trade);
           const dl = deltaStyleRef.current;
           const isAsciiDl = Boolean(dl.asciiRender);
@@ -3291,6 +3367,35 @@ export const ChartContainer: React.FC<ChartContainerProps> = React.memo(
         onDepth: (depth) => {
           internalDepthRef.current = depth;
           onDepthUpdate(depth);
+
+          const hmCfg = activeHeatmapCfgRef.current;
+          const hmTracker = heatmapTrackerRef.current;
+          if (hmCfg && hmTracker) {
+            const prevRev = hmTracker.getRevision();
+            hmTracker.ingestTopDepth(depth);
+            if (hmTracker.getRevision() !== prevRev) {
+              optionsRef.current = {
+                ...optionsRef.current,
+                liquidityHeatmaps: [hmCfg],
+                liquidityWallTracks: hmTracker.getTracks(hmCfg),
+              };
+              primitiveRef.current?.setOptions(optionsRef.current);
+            }
+          }
+
+          primitiveDirtyRef.current = true;
+        },
+        onDeepDepth: (depth) => {
+          const hmCfg = activeHeatmapCfgRef.current;
+          const hmTracker = heatmapTrackerRef.current;
+          if (!hmCfg || !hmTracker) return;
+          hmTracker.ingestFullDepth(depth);
+          optionsRef.current = {
+            ...optionsRef.current,
+            liquidityHeatmaps: [hmCfg],
+            liquidityWallTracks: hmTracker.getTracks(hmCfg),
+          };
+          primitiveRef.current?.setOptions(optionsRef.current);
           primitiveDirtyRef.current = true;
         },
         onStatusChange: (status) => {
