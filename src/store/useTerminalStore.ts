@@ -179,6 +179,7 @@ const LAYOUT_STORAGE_KEY = "tsh-chart-layout-v1";
 const DOM_THRESHOLD_STORAGE_KEY = "tsh-chart-dom-threshold-v1";
 const BIG_TRADES_MAP_STORAGE_KEY = "tsh-chart-bigtrades-map-v1";
 const PRICE_ALERTS_STORAGE_KEY = "tsh-chart-alerts-v1";
+const ACTIVE_SESSION_STORAGE_KEY = "tsh-chart-active-session-v1";
 const MAX_DRAWING_HISTORY = 40;
 
 interface DrawingHistoryStack {
@@ -918,6 +919,28 @@ function loadBoolean(key: string, fallback: boolean): boolean {
   }
 }
 
+function loadActiveSession(): { symbol: string; timeframe: Timeframe } {
+  try {
+    const raw = localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+    if (!raw) return { symbol: "XAUUSDT", timeframe: "1m" };
+    const parsed = JSON.parse(raw) as Partial<{
+      symbol: unknown;
+      timeframe: unknown;
+    }>;
+    const symbol =
+      typeof parsed.symbol === "string" && parsed.symbol.trim().length > 0
+        ? parsed.symbol.trim().toUpperCase()
+        : "XAUUSDT";
+    const timeframe =
+      typeof parsed.timeframe === "string" && parsed.timeframe.trim().length > 0
+        ? (parsed.timeframe.trim() as Timeframe)
+        : "1m";
+    return { symbol, timeframe };
+  } catch {
+    return { symbol: "XAUUSDT", timeframe: "1m" };
+  }
+}
+
 function sanitizeTickForSymbol(
   symbol: string,
   candidateTick: number,
@@ -1079,7 +1102,9 @@ interface TerminalState {
   clearPriceAlertsForSymbol: (symbol: string) => void;
 }
 
-const INITIAL_SYMBOL = "XAUUSDT";
+const initialSession = loadActiveSession();
+const INITIAL_SYMBOL = initialSession.symbol;
+const INITIAL_TIMEFRAME = initialSession.timeframe;
 const initialTickMap = loadJson<Record<string, number>>(
   TICK_MAP_STORAGE_KEY,
   {},
@@ -1294,7 +1319,7 @@ const initialBigTradesMap = loadJson<Record<string, SymbolBigTradesFilter>>(
 
 export const useTerminalStore = create<TerminalState>((set, get) => ({
   symbol: INITIAL_SYMBOL,
-  timeframe: "1m",
+  timeframe: INITIAL_TIMEFRAME,
   favoriteTimeframes: loadJson(FAV_TIMEFRAMES_KEY, DEFAULT_FAVORITE_TIMEFRAMES),
   favoriteSymbols: loadJson(FAV_SYMBOLS_KEY, DEFAULT_FAVORITE_SYMBOLS),
   connectionStatus: "connecting",
@@ -1460,6 +1485,10 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         inputMode: resolvedBtFilter.inputMode,
       };
 
+      saveJson(ACTIVE_SESSION_STORAGE_KEY, {
+        symbol,
+        timeframe: s.timeframe,
+      });
       saveJson(INDICATORS_STORAGE_KEY, nextIndicators);
       saveJson(FOOTPRINT_STORAGE_KEY, nextFp);
       saveJson(BIG_TRADES_STORAGE_KEY, nextBt);
@@ -1479,7 +1508,14 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       };
     }),
 
-  setTimeframe: (timeframe) => set({ timeframe }),
+  setTimeframe: (timeframe) =>
+    set((s) => {
+      saveJson(ACTIVE_SESSION_STORAGE_KEY, {
+        symbol: s.symbol,
+        timeframe,
+      });
+      return { timeframe };
+    }),
 
   toggleFavoriteTimeframe: (tf) =>
     set((s) => {
