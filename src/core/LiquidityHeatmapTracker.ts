@@ -28,11 +28,11 @@ const RELEASE_HYSTERESIS_RATIO = 0.65;
 
 export function getDefaultHeatmapWallUsd(symbol: string): number {
   const sym = symbol.toUpperCase();
-  if (sym.startsWith("BTC")) return 500_000;
-  if (sym.startsWith("ETH")) return 250_000;
-  if (sym.startsWith("XAU")) return 150_000;
-  if (sym.startsWith("SOL")) return 150_000;
-  return 75_000;
+  if (sym.startsWith("BTC")) return 1_500_000;
+  if (sym.startsWith("ETH")) return 750_000;
+  if (sym.startsWith("XAU")) return 400_000;
+  if (sym.startsWith("SOL")) return 350_000;
+  return 150_000;
 }
 
 export function getDefaultHeatmapBinMultiplier(symbol: string): number {

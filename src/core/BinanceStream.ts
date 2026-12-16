@@ -2212,7 +2212,7 @@ export class BinanceStream {
         bids?: [string, string][];
         asks?: [string, string][];
       }>(
-        `${FAPI_BASE}/depth?symbol=${encodeURIComponent(symbol)}&limit=500`,
+        `${FAPI_BASE}/depth?symbol=${encodeURIComponent(symbol)}&limit=1000`,
         signal,
         5000,
       );
